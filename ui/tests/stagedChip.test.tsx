@@ -1,4 +1,5 @@
-export {};
+import { waitForDom } from "./waitForDom";
+import { drawerArmingClock } from "./drawerArmingClock";
 /**
  * CAD-2364: an answer that names a staged write by id shows a chip with its
  * title, app, kind and live status, and the chip opens the rail's own review
@@ -22,6 +23,7 @@ function assert(value: unknown, why: string): asserts value {
 async function main() {
 const { Window } = require("happy-dom");
 const win = new Window({ url: "http://localhost/" });
+const armingClock = drawerArmingClock(win);
 for (const name of ["window", "document", "Node", "Element", "HTMLElement", "HTMLInputElement", "HTMLSelectElement", "HTMLTextAreaElement", "SVGElement", "navigator", "MutationObserver", "ResizeObserver", "Event", "MouseEvent", "KeyboardEvent", "location", "history", "sessionStorage"])
   Object.defineProperty(globalThis, name, { value: name === "window" ? win : win[name], configurable: true, writable: true });
 for (const name of ["addEventListener", "removeEventListener"])
@@ -98,21 +100,12 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
   return json({});
 }) as typeof fetch;
 
-const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-const tick = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 12)); });
 async function settle(check: () => void) {
-  for (let i = 0; i < 80; i++) {
-    await flush();
-    await tick();
-    try { check(); return; } catch { /* keep polling */ }
-  }
-  await flush();
-  check();
+  await waitForDom(check, 960);
 }
 async function click(element: Element | undefined | null) {
   assert(element, "click target exists");
   await React.act(async () => { element.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 } as any)); });
-  await flush();
 }
 const text = (el: Element | null | undefined) => el?.textContent?.replace(/[⁨⁩]/g, "").replace(/\s+/g, " ").trim() ?? "";
 const drawerEl = () => document.querySelector('.crm-drawer[data-drawer="staged"]') as HTMLElement | null;
@@ -206,7 +199,7 @@ actions = [row(GIA, "Add contact Gia"), row(SF, "Add contact San Francisco"), ro
   assert(posts.length === 0 && listCalls === before, "opening sends nothing and reads nothing");
 
   // Deny on the card: the chip follows without a reload of the page.
-  await new Promise((resolve) => setTimeout(resolve, 850));
+  await React.act(async () => { armingClock.advance(); });
   await click(Array.from(drawerEl()!.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Deny"));
   await settle(() => assert(posts.length === 1 && posts[0].endsWith(`/${GIA}/deny`), "the card sent the deny"));
   await settle(() => assert(text(v.chips()[0].querySelector(".stagedchip-status")) === "Denied", "the chip now says Denied"));
@@ -236,6 +229,7 @@ actions = [row(GIA, "Add contact Gia"), row(SF, "Add contact San Francisco"), ro
   await v.done();
 }
 
+armingClock.restore();
 console.log("staged chip checks passed");
 }
 void main();

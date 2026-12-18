@@ -230,7 +230,7 @@ let state = loaded<import("../src/lib/types").AgentsPayload>({
 let issueState = loaded(issues);
 const flush = async () => {
   await React.act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await Promise.resolve();
   });
 };
 async function render() {
@@ -480,7 +480,8 @@ async function main() {
     ),
   );
   assert((tab as string) === "history", "closing the gear keeps the current section");
-  await new Promise((resolve) => setTimeout(resolve, 400));
+  const closingSettings = document.querySelector("[data-drawer][data-closing]");
+  if (closingSettings) await React.act(async () => { closingSettings.dispatchEvent(new Event("transitionend", { bubbles: true })); });
   await render();
   await React.act(() =>
     document.body.dispatchEvent(

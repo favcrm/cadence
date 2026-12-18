@@ -256,7 +256,7 @@ check(formatStepDuration(1000, 66000)?.label === "1m 5s" && formatStepDuration(1
   const useReminder = 'use_tool {"id":"cadence:reminder_propose","args":{"when":{"issueId":"DEMOQA-6","kind":"ticket_status","toStatus":"review"},"text":"DEMO-3018-DRAWER-CHECK"}}';
   check(unwrapUseTool(useReminder)?.id === "cadence:reminder_propose", "unwrapUseTool extracts inner id");
   const disp = stepDisplay(useReminder, useReminder, (s) => s);
-  check(disp.verb === "Propose a reminder" && disp.subject.includes("DEMOQA-6 → review"), `use_tool unwraps cleanly: ${disp.verb} · ${disp.subject}`);
+  check(disp.verb === "Set a reminder" && disp.subject.includes("DEMOQA-6 → review"), `use_tool unwraps cleanly: ${disp.verb} · ${disp.subject}`);
   const jsCall = 'run_js {"code":"return 17 + 25;"}';
   const jsDisp = stepDisplay(jsCall, jsCall, (s) => s);
   check(jsDisp.verb === "Run JavaScript" && jsDisp.subject === "return 17 + 25;", "run_js formats code preview");

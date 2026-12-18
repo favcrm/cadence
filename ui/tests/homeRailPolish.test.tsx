@@ -1,3 +1,4 @@
+import { waitForDom } from "./waitForDom";
 export {};
 /**
  * Home Activity regressions: drawer layout, staged cards, sidebar count
@@ -84,8 +85,6 @@ async function main() {
     require("../src/features/work-items/focus") as typeof import("../src/features/work-items/focus");
 
   const originalFetch = globalThis.fetch;
-  const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-  const tick = (ms = 20) => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
 
   try {
     // Drawer body padding overrides the shared unlayered drawer styles.
@@ -179,7 +178,6 @@ async function main() {
           ),
         ));
       });
-      await flush();
       const cards = host.querySelectorAll('[data-need="staged_write"]');
       assert(cards.length === 2, "two staged cards rendered");
       assert(
@@ -292,20 +290,19 @@ async function main() {
       await React.act(async () => {
         root.render(React.createElement(LocaleProvider, null, React.createElement(Probe)));
       });
-      await tick(30);
-      await flush();
+      await waitForDom(() => {
+        assert(cleanText(host.querySelector(".needbtn .chip")) === "6" && currentHomeCount() === 6, "template counts have loaded");
+      }, 960);
 
       const railCountText = cleanText(host.querySelector(".needbtn .chip"));
       assert(railCountText === "6", `Activity launcher counts 1 need + 3 routines + 1 doc + 1 draft template = 6 (got "${railCountText}")`);
       assert(currentHomeCount() === 6, `sidebar count matches the launcher (got ${currentHomeCount()})`);
 
       await React.act(async () => { decideRoutine("rt-hold"); });
-      await flush();
       assert(cleanText(host.querySelector(".needbtn .chip")) === "5", "Activity launcher count decrements immediately when the routine hold is decided");
       assert(currentHomeCount() === 5, "sidebar homeCount decrements in lockstep when routine hold decided");
 
       await React.act(async () => { pausePrivateReads(); });
-      await flush();
       // While paused, published template count clears to 0
       assert(currentHomeCount() === 4, `pausePrivateReads clears published template count (got ${currentHomeCount()})`);
 
@@ -330,17 +327,41 @@ async function main() {
       host.append(rail, needBtn);
 
       const disconnectedCard = document.createElement("button");
+      const originalFrame = globalThis.requestAnimationFrame;
+      const originalTimeout = win.setTimeout;
+      let frame: FrameRequestCallback | undefined;
+      let timeout: (() => void) | undefined;
+      Object.defineProperty(globalThis, "requestAnimationFrame", {
+        value: (callback: FrameRequestCallback) => { frame = callback; return 1; },
+        configurable: true,
+      });
+      win.setTimeout = ((callback: TimerHandler, delay?: number) => {
+        assert(delay === 0 && typeof callback === "function", "focus restore schedules its zero-delay callback");
+        timeout = callback as () => void;
+        return 1;
+      }) as typeof win.setTimeout;
+      const restore = async (opener: Element) => {
+        await React.act(async () => {
+          restoreDetailFocus(opener);
+          assert(frame, "focus restore requests a frame");
+          const runFrame = frame;
+          frame = undefined;
+          runFrame(0);
+          assert(timeout, "focus restore schedules after the frame");
+          const runTimeout = timeout;
+          timeout = undefined;
+          runTimeout();
+        });
+      };
 
       (win as unknown as { innerWidth: number }).innerWidth = 390;
       document.body.focus();
-      restoreDetailFocus(disconnectedCard);
-      await tick(30);
+      await restore(disconnectedCard);
       assert(document.activeElement === needBtn, "narrow Home focuses visible .needbtn when opener unmounted from .needsdrawer");
 
       (win as unknown as { innerWidth: number }).innerWidth = 1440;
       document.body.focus();
-      restoreDetailFocus(disconnectedCard);
-      await tick(30);
+      await restore(disconnectedCard);
       assert(document.activeElement === activityHeading, "wide Home focuses the Activity heading, never .needbtn");
 
       const drawer = document.createElement("div");
@@ -353,22 +374,21 @@ async function main() {
       host.append(drawer);
       (win as unknown as { innerWidth: number }).innerWidth = 390;
       document.body.focus();
-      restoreDetailFocus(drawerCard);
-      await tick(30);
+      await restore(drawerCard);
       assert(document.activeElement === drawerCard, "connected Activity drawer card regains focus");
       drawerCard.remove();
       document.body.focus();
-      restoreDetailFocus(drawerCard);
-      await tick(30);
+      await restore(drawerCard);
       assert(document.activeElement === close, "open Activity drawer close button receives fallback focus");
 
       const composer = document.createElement("textarea");
       host.append(composer);
       composer.focus();
-      restoreDetailFocus(disconnectedCard);
-      await tick(30);
+      await restore(disconnectedCard);
       assert(document.activeElement === composer, "live composer focus is never stolen");
 
+      Object.defineProperty(globalThis, "requestAnimationFrame", { value: originalFrame, configurable: true });
+      win.setTimeout = originalTimeout;
       host.remove();
     }
 

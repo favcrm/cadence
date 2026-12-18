@@ -6,6 +6,7 @@
  *    cannot close or replace a newer My work selection.
  */
 import { streamFixture } from "./streamFixture";
+import { waitForFocus } from "./waitForDom";
 
 declare function require(name: string): any;
 
@@ -127,23 +128,16 @@ async function main() {
     return json({});
   }) as typeof fetch;
 
-  const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  const flush = () => React.act(async () => { await Promise.resolve(); });
   async function settle(check: () => void) {
-    for (let i = 0; i < 120; i++) {
-      await flush();
-      await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
-      try { check(); return; } catch { /* keep polling */ }
-    }
+    await React.act(async () => {
+      document.querySelector("[data-drawer][data-closing]")?.dispatchEvent(new Event("transitionend", { bubbles: true }));
+    });
     await flush();
     check();
   }
   /** Let a resolved request's promise chain and follow-up reads settle. */
-  const settleLate = async () => {
-    for (let i = 0; i < 12; i++) {
-      await flush();
-      await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
-    }
-  };
+  const settleLate = flush;
   const click = async (element: Element | undefined | null) => {
     assert(element, "click target exists");
     await React.act(async () => { element.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
@@ -188,7 +182,7 @@ async function main() {
   const review = await openPlan();
   await click(labelled(drawer("review")!, "Not now"));
   await settle(() => assert(document.querySelector("[data-drawer]") === null, "Not now closes the shared detail"));
-  await settleLate();
+  await waitForFocus(review);
   assert(document.activeElement === review, `dismissing returns focus to the opening card, got ${document.activeElement?.tagName}`);
 
   // 2. A late approval cannot replace a newer My work selection, even when

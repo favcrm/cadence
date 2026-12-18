@@ -216,9 +216,6 @@ async function main() {
   await React.act(async () => {
     root.render(React.createElement(Harness));
   });
-  await React.act(async () => {
-    await new Promise((r) => setTimeout(r, 20));
-  });
   let out = await React.act(async () => doc!.saveEnabledTools(["cadence_writes"]));
   assert(out.kind === "saved", "the save lands");
   assert(
@@ -230,7 +227,7 @@ async function main() {
   out = await React.act(async () => doc!.saveEnabledTools([]));
   assert(out.kind === "conflict", "a 409 maps to conflict");
 
-  root.unmount();
+  await React.act(async () => { root.unmount(); });
   console.log("agentOptInTools checks passed");
 }
 

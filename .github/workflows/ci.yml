@@ -1,8 +1,7 @@
 name: ci
 
 on:
-  # Manual dispatch runs the same six-shard suite as a pull request.
-  # CAD-1073 retired the 4/8 width switch; it did not change the matrix.
+  # The full behavior suite is dispatched separately in tests.yml.
   # CAD-1970: the isolated C1 native-fixture proof is a deliberately separate
   # dispatch input rather than an unconditional manual-dispatch job. Its
   # constructor source lives in another lane, so a plain dispatch on main used
@@ -343,20 +342,13 @@ jobs:
         if: ${{ needs.change-scope.outputs.rust != 'false' && needs.change-scope.outputs.build != 'false' }}
         with:
           node-version: 22
-      # CAD-1970: a PR push proves the shipping profile *checks*; the queue and
-      # main prove it *links*. Linking, packaging and the seam assertions need
-      # the built artifact, so they stay where a broken merge is caught before
-      # it lands rather than weeks later at release.
-      - run: cargo check --profile ci --locked
-        if: ${{ needs.change-scope.outputs.rust != 'false' && needs.change-scope.outputs.build != 'false' && github.event_name == 'pull_request' }}
-      - run: cargo build --profile ci --locked
-        if: ${{ needs.change-scope.outputs.rust != 'false' && needs.change-scope.outputs.build != 'false' && github.event_name != 'pull_request' }}
-      # The private fixture target reuses the normal verifier without
-      # bringing in the old example's dev dependencies. The scheduled
-      # library test still calls the same assertions.
+      # Build the private fixture and default binaries in one Cargo graph.
+      # A separate cargo check followed by cargo run builds metadata twice.
+      - run: cargo build --profile ci --locked --workspace
+        if: ${{ needs.change-scope.outputs.rust != 'false' && needs.change-scope.outputs.build != 'false' }}
       - name: Verify the platform-minted board assertion fixture
         if: ${{ needs.change-scope.outputs.rust != 'false' && needs.change-scope.outputs.build != 'false' }}
-        run: cargo run --profile ci --locked -p cadence-board-assertion-fixture
+        run: target/ci/cadence-board-assertion-fixture
       - name: Package and clean-consumer check for the app toolchain
         if: ${{ needs.change-scope.outputs.rust != 'false' && needs.change-scope.outputs.build != 'false' && github.event_name != 'pull_request' }}
         run: scripts/app-toolchain-acceptance.sh "$GITHUB_WORKSPACE/target/ci/cadence"

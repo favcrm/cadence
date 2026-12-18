@@ -268,6 +268,10 @@ pub fn serve_with(state_dir: &Path, mut opts: ServeOptions) -> Result<()> {
         );
         return Err(e);
     }
+    #[cfg(feature = "test-seam")]
+    if let Some(ready) = opts.socket_bound_for_test.take() {
+        let _ = ready.send(());
+    }
     // Stall watch: a running turn that goes silent is reported to
     // whoever waits on it — never interrupted, never replayed.
     // CAD-1163: every execution-producing worker below is skipped in a

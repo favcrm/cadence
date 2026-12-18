@@ -330,12 +330,6 @@ async function main() {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  const flush = async () => {
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
-  };
-
   function ProjectHarness({ milestonesEnabled = true }: { milestonesEnabled?: boolean }) {
     const canvas = useCanvas();
     const tab = canvas.tabs.find((t) => t.id === pTabId);
@@ -396,7 +390,6 @@ async function main() {
     await act(async () => {
       root.render(React.createElement(ProjectHarness));
     });
-    await flush();
 
     check(container.querySelector('[data-project-drill-sheet="MOB-101"]') !== null, "drill-in sheet renders MOB-101");
     equal(container.querySelector('[data-queue-pos]')?.textContent?.trim(), "1 / 2", "queue stepper shows 1 / 2");
@@ -405,7 +398,6 @@ async function main() {
     await act(async () => {
       container.querySelector<HTMLButtonElement>("[data-queue-next]")!.click();
     });
-    await flush();
     check(container.querySelector('[data-project-drill-sheet="MOB-102"]') !== null, "Next steps to MOB-102");
     equal(container.querySelector('[data-queue-pos]')?.textContent?.trim(), "2 / 2", "queue stepper shows 2 / 2");
 
@@ -413,7 +405,6 @@ async function main() {
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
-    await flush();
     equal(canvasSnapshot().open, true, "Escape on drill-in sheet keeps Project Canvas open");
     equal(canvasSnapshot().tabs.find((t) => t.id === pTabId)?.project?.issueId, null, "Escape clears drill-in issueId");
     check(container.querySelector("[data-project-drill-layer]") === null, "drill-in sheet unmounted after Escape");
@@ -422,22 +413,19 @@ async function main() {
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-open-drill="MOB-101"]')!.click();
     });
-    await flush();
     check(container.querySelector('[data-project-drill-sheet="MOB-101"]') !== null, "row click opens drill-in sheet");
     check(container.querySelector("[data-issue-drill-bar]") !== null, "drill-in renders 36px breadcrumb strip");
     await act(async () => {
       container.querySelector<HTMLElement>("[data-project-peek-strip]")!.click();
     });
-    await flush();
     check(container.querySelector("[data-project-drill-layer]") === null, "peek strip click closes drill-in sheet");
     check(container.querySelector("[data-project-stat-strip]") !== null, "project renders inline summary strip");
     check(container.querySelectorAll(".cv-hairline-row").length >= 2, "project renders flat hairline issue rows");
 
-    openProjectView({ project: "mob", section: "milestones" });
     await act(async () => {
+      openProjectView({ project: "mob", section: "milestones" });
       root.render(React.createElement(ProjectHarness, { milestonesEnabled: false }));
     });
-    await flush();
     check(
       container.querySelector('[data-project-section="milestones"]') === null,
       "hides Milestones tab when milestonesEnabled=false",
@@ -455,18 +443,17 @@ async function main() {
         { name: "hosted:trace-shot.png", size: 420 },
       ],
     };
-    resetCanvas("c1", "comp1", "home");
-    resources.issue("MOB-101").write(() => mob101Detail);
-    openIssueView({
-      issue: "MOB-101",
-      project: "mob",
-      title: "Fix retry timeout",
-      trayArtifactId: "art-spec01",
-    });
     await act(async () => {
+      resetCanvas("c1", "comp1", "home");
+      resources.issue("MOB-101").write(() => mob101Detail);
+      openIssueView({
+        issue: "MOB-101",
+        project: "mob",
+        title: "Fix retry timeout",
+        trayArtifactId: "art-spec01",
+      });
       root.render(React.createElement(IssueHarness));
     });
-    await flush();
 
     check(container.querySelector("[data-reference-tray]") === null, "bottom split reference tray is removed");
     check(container.querySelector(".cv-tray") === null, "no .cv-tray element renders");
@@ -495,19 +482,16 @@ async function main() {
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-open-artifact-tab="art-spec01"]')!.click();
     });
-    await flush();
     equal(canvasSnapshot().active, "art-spec01", "clicking hairline artifact row focuses sibling artifact tab");
 
     await act(async () => {
       root.render(React.createElement(LocaleProvider, null, React.createElement(CanvasDrawer)));
     });
-    await flush();
     const backBtn = container.querySelector<HTMLButtonElement>('[data-artifact-back-issue="MOB-101"]');
     check(backBtn !== null, "CanvasDrawer shows ← MOB-101 back chip on linked artifact tab");
     await act(async () => {
       backBtn!.click();
     });
-    await flush();
     equal(canvasSnapshot().active, iTabId, "clicking ← MOB-101 chip returns focus to issue tab");
 
     await act(async () => {
@@ -517,9 +501,9 @@ async function main() {
     check(draft.refs.some((r) => r.kind === "issue" && r.id === "MOB-101"), "Ask about this adds issue ref to composer");
 
     // Verify unloaded issue renders single Loading issue… notice.
-    resources.issue("MOB-999").reset();
-    openIssueView({ issue: "MOB-999", project: "mob", title: "Loading check" });
     await act(async () => {
+      resources.issue("MOB-999").reset();
+      openIssueView({ issue: "MOB-999", project: "mob", title: "Loading check" });
       root.render(
         React.createElement(
           LocaleProvider,

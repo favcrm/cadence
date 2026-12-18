@@ -10,10 +10,8 @@ function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
 }
 
-async function flushUi(ticks = 6): Promise<void> {
-  for (let i = 0; i < ticks; i += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
+async function flushUi(): Promise<void> {
+  await Promise.resolve();
 }
 
 function jsonResponse(body: unknown, status = 200): Response {

@@ -15,6 +15,8 @@ import type * as LocaleModule from "../src/lib/locale";
 import type * as PrivateSessionModule from "../src/lib/privateSession";
 import type * as ResourcesModule from "../src/lib/resources";
 import type { MasterModels, MasterState } from "../src/lib/types";
+import type * as SseModule from "../src/lib/sse";
+import { waitForDom } from "./waitForDom";
 
 function assert(value: unknown, why: string): asserts value {
   if (!value) throw new Error(why);
@@ -66,21 +68,37 @@ async function main(): Promise<void> {
     Object.defineProperty(globalThis, name, { value: win[name].bind(win), configurable: true });
   }
   Object.defineProperty(globalThis, "requestAnimationFrame", {
-    value: (cb: (time: number) => void) => setTimeout(() => cb(Date.now()), 0),
+    value: win.requestAnimationFrame.bind(win),
     configurable: true,
   });
   Object.defineProperty(globalThis, "cancelAnimationFrame", {
-    value: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
+    value: win.cancelAnimationFrame.bind(win),
     configurable: true,
   });
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true, configurable: true });
 
   const loader = require<{ prototype: { require: (this: unknown, id: string) => unknown } }>("module");
   const originalRequire = loader.prototype.require;
+  let onMasterStreamEvent: (() => void) | undefined;
   loader.prototype.require = function (this: unknown, id: string) {
     if (id.endsWith(".css")) return {};
     if (id === "@hugeicons/core-free-icons") return new Proxy({}, { get: () => ({}) });
     if (id === "@hugeicons/react") return { HugeiconsIcon: () => null };
+    if (id.endsWith("/lib/sse")) {
+      const sse = originalRequire.call(this, id) as typeof SseModule;
+      return {
+        ...sse,
+        subscribeSse(options: Parameters<typeof sse.subscribeSse>[0]) {
+          return sse.subscribeSse({
+            ...options,
+            onEvent(event) {
+              options.onEvent(event);
+              if (event.type === "master") onMasterStreamEvent?.();
+            },
+          });
+        },
+      };
+    }
     return originalRequire.call(this, id);
   };
 
@@ -119,6 +137,7 @@ async function main(): Promise<void> {
   let holdMasterState: (() => void) | null = null;
   let masterStateGate: Promise<void> | null = null;
   const streamControllers: Array<ReadableStreamDefaultController<Uint8Array>> = [];
+  let onStreamOpened: (() => void) | undefined;
   const requests: Array<{ method: string; url: string; body?: unknown }> = [];
 
   const serverModelsPayload: MasterModels = {
@@ -292,6 +311,7 @@ async function main(): Promise<void> {
         const body = new ReadableStream<Uint8Array>({
           start(controller) {
             streamControllers.push(controller);
+            onStreamOpened?.();
             controller.enqueue(new TextEncoder().encode("event: open\ndata: {}\n\n"));
           },
         });
@@ -434,12 +454,6 @@ async function main(): Promise<void> {
   // 2. Mount MemberChat and verify attach + model select + effort pill render & work scoped to tc_member_home_1.
   const host: Element = win.document.createElement("div");
   win.document.body.appendChild(host);
-  const flush = async () => {
-    await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 25));
-    });
-  };
-
   const formPayload = {
     form: formRefs[0].form, form_seq: 42, form_state: "open",
     a2ui: { version: "1.0", createSurface: {
@@ -717,8 +731,7 @@ async function main(): Promise<void> {
       scope: "sess_missing_ref:user_member", readOnly: false, onOpenIssue: () => undefined,
     })));
   });
-  await flush();
-  await flush();
+  await waitForDom(() => assert(host.textContent?.includes("Readable fallback"), "fallback appears"), 2000);
   assert(host.textContent?.includes("Readable fallback") && !Array.from(host.querySelectorAll("button")).some((button) => button.textContent?.trim() === "Send answer"), "missing member form ref displays text without submit");
   await React.act(async () => { noRefRoot.unmount(); });
   historyEntries = [{ id: "csrid_read_only", role: "agent", kind: "surface", text: "Please answer", payload: formPayload }];
@@ -728,8 +741,7 @@ async function main(): Promise<void> {
       scope: "sess_read_only:user_member", readOnly: true, onOpenIssue: () => undefined,
     })));
   });
-  await flush();
-  await flush();
+  await waitForDom(() => assert(Array.from(host.querySelectorAll("button")).some((button) => button.textContent?.trim() === "Send answer"), "read-only form appears"), 2000);
   const readOnlyAnswer = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Send answer");
   assert(readOnlyAnswer?.disabled, "read-only member cannot submit the form");
   assert(!host.querySelector('a[href="/agents/assistant?tab=routines#reminders"]'), "read-only Home does not offer the Reminders shortcut");
@@ -963,9 +975,8 @@ async function main(): Promise<void> {
       ),
     );
   });
-  await flush();
-  await flush();
 
+  await waitForDom(() => assert(host.querySelector("[data-composer-model]") && host.querySelector("[data-composer-effort]"), "member composer capabilities load"), 2000);
   const attachBtn = host.querySelector(".app-chat-attach") as HTMLButtonElement | null;
   const modelBtn = host.querySelector("[data-composer-model]") as HTMLButtonElement | null;
   const effortBtn = host.querySelector("[data-composer-effort]") as HTMLButtonElement | null;
@@ -980,7 +991,6 @@ async function main(): Promise<void> {
   await React.act(async () => {
     effortBtn.click();
   });
-  await flush();
   const mediumItem = (
     Array.from(win.document.body.querySelectorAll(".composer-pop-item")) as HTMLButtonElement[]
   ).find((el) => el.textContent?.includes("Med"));
@@ -988,7 +998,6 @@ async function main(): Promise<void> {
   await React.act(async () => {
     mediumItem.click();
   });
-  await flush();
   assert(
     requests.some(
       (r) =>
@@ -1005,6 +1014,7 @@ async function main(): Promise<void> {
   historyEntries = [
     { id: "csrid_live_1", role: "operator", kind: "message", text: "Working task", message: "m_live_1", created: new Date().toISOString() },
   ];
+  const liveEvent = new Promise<void>((resolve) => { onMasterStreamEvent = resolve; });
   await React.act(async () => {
     memberStream.enqueue(
       new TextEncoder().encode(
@@ -1024,8 +1034,8 @@ async function main(): Promise<void> {
       ),
     );
   });
-  await flush();
-  await flush();
+  await React.act(async () => { await liveEvent; });
+  onMasterStreamEvent = undefined;
   const liveEffortBtn = host.querySelector("[data-composer-effort]") as HTMLButtonElement | null;
   assert(
     host.querySelector("[data-composer-model]") !== null &&
@@ -1041,7 +1051,6 @@ async function main(): Promise<void> {
   await React.act(async () => {
     stopBtn.click();
   });
-  await flush();
   assert(
     requests.some(
       (r) =>
@@ -1062,11 +1071,9 @@ async function main(): Promise<void> {
   await React.act(async () => {
     setTextarea("/effort high");
   });
-  await flush();
   await React.act(async () => {
     form.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
   });
-  await flush();
   assert(
     requests.some(
       (r) =>
@@ -1081,11 +1088,9 @@ async function main(): Promise<void> {
   await React.act(async () => {
     setTextarea("/new");
   });
-  await flush();
   await React.act(async () => {
     form.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
   });
-  await flush();
   assert(
     requests.filter((r) => r.url.startsWith("/api/master/command")).length === cmdCountBeforeNew,
     "MemberChat blocks /new slash command locally without calling backend",
@@ -1110,6 +1115,7 @@ async function main(): Promise<void> {
   const hostRace: Element = win.document.createElement("div");
   win.document.body.appendChild(hostRace);
   const rootRace = createRoot(hostRace);
+  const raceOpened = new Promise<void>((resolve) => { onStreamOpened = resolve; });
   await React.act(async () => {
     rootRace.render(
       React.createElement(
@@ -1123,9 +1129,13 @@ async function main(): Promise<void> {
       ),
     );
   });
-  await flush();
+  await raceOpened;
+  onStreamOpened = undefined;
   const raceStream = streamControllers.at(-1);
   assert(raceStream !== undefined, "race test opened SSE stream");
+  let streamHandled: () => void = () => {};
+  const streamEvent = new Promise<void>((resolve) => { streamHandled = resolve; });
+  onMasterStreamEvent = streamHandled;
   await React.act(async () => {
     raceStream.enqueue(
       new TextEncoder().encode(
@@ -1145,13 +1155,13 @@ async function main(): Promise<void> {
       ),
     );
   });
-  await flush();
+  await React.act(async () => { await streamEvent; });
+  onMasterStreamEvent = undefined;
   await React.act(async () => {
     holdMasterState?.();
     masterStateGate = null;
   });
-  await flush();
-  await flush();
+  await waitForDom(() => assert(hostRace.querySelector("[data-composer-model]") && hostRace.querySelector("[data-composer-effort]"), "canonical member capabilities load"), 2000);
   assert(
     hostRace.querySelector("[data-composer-model]") !== null &&
       hostRace.querySelector("[data-composer-effort]") !== null,
@@ -1185,8 +1195,6 @@ async function main(): Promise<void> {
       ),
     );
   });
-  await flush();
-  await flush();
   assert(
     hostLegacy.querySelector("[data-composer-model]") === null &&
       hostLegacy.querySelector("[data-composer-effort]") === null,
@@ -1203,18 +1211,15 @@ async function main(): Promise<void> {
   await React.act(async () => {
     setLegacyTextarea("/");
   });
-  await flush();
   const legacySlashMenuText = hostLegacy.querySelector('[role="listbox"]')?.textContent ?? "";
   assert(!legacySlashMenuText.includes("/new"), "MemberChat excludes /new from slash autocomplete even if server advertises new");
   const legacyCmdCountBeforeNew = requests.filter((r) => r.url.startsWith("/api/master/command")).length;
   await React.act(async () => {
     setLegacyTextarea("/new");
   });
-  await flush();
   await React.act(async () => {
     legacyForm.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
   });
-  await flush();
   assert(
     requests.filter((r) => r.url.startsWith("/api/master/command")).length === legacyCmdCountBeforeNew,
     "MemberChat refuses /new locally even when server advertises commands: ['new', 'stop']",
@@ -1254,7 +1259,6 @@ async function main(): Promise<void> {
       ),
     );
   });
-  await flush();
   assert(
     hostUnified.querySelector(".app-chat-attach") !== null &&
       hostUnified.querySelector("[data-composer-model]") !== null &&
@@ -1296,8 +1300,7 @@ async function main(): Promise<void> {
   async function mountReminderChat(scope = "sess_reminders:user_member") {
     const reminderRoot = createRoot(host);
     await React.act(async () => { reminderRoot.render(reminderChat(scope)); });
-    await flush();
-    await flush();
+    await waitForDom(() => assert(host.querySelector('[data-staged-review], [data-reminder-receipt], [data-card-kind="reminder-delivery"]'), "reminder appears"), 2000);
     return reminderRoot;
   }
   const originalNow = Date.now;
@@ -1332,11 +1335,11 @@ async function main(): Promise<void> {
   assert(approve !== undefined, "the edited reminder can be approved");
   now += 1000;
   await React.act(async () => { approve.click(); });
-  await flush();
+  await waitForDom(() => assert(drawer.textContent?.includes("The reminder was not scheduled."), "refusal is rendered"), 2000);
   assert(drawer.textContent?.includes("The reminder was not scheduled."), "an explicit access refusal does not claim another person decided");
   loseReminderResponse = true;
   await React.act(async () => { approve.click(); });
-  await flush();
+  await waitForDom(() => assert(drawer.textContent?.includes("Check again"), "lost response is rendered"), 2000);
   assert(drawer.textContent?.includes("Check again"), "a lost response calls for a status check");
   const approvalsBeforeRemount = requests.filter((r) => r.method === "POST" && r.url.includes(`/api/assist/actions/${fixture.proposal.id}/approve`)).length;
   assert(approvalsBeforeRemount === 2, "only the refused and lost approvals were submitted");
@@ -1384,7 +1387,6 @@ async function main(): Promise<void> {
   assert(eventApprove !== undefined, "event reminder can be approved");
   now += 1000;
   await React.act(async () => { eventApprove.click(); });
-  await flush();
   const eventRequest = requests.find((r) => r.method === "POST" && r.url.includes(`/api/assist/actions/${eventFixture.proposal.id}/approve`));
   assert(JSON.stringify(eventRequest?.body) === JSON.stringify({ reminder: { text: "Revised event reminder" } }), "event approval submits only edited text");
   await React.act(async () => { eventRoot.unmount(); });
@@ -1416,19 +1418,17 @@ async function main(): Promise<void> {
   if (!retry) throw new Error("expected a retry for the authoritative reminder lookup");
   failRoutineLookup = false;
   await React.act(async () => { retry.click(); });
-  await flush();
+  await waitForDom(() => assert(Array.from(receipt.querySelectorAll("button")).some((button) => button.textContent?.trim() === "Edit"), "reminder reload completes"), 2000);
   async function reminderButton(name: string, scope: ParentNode = document) {
     const button = Array.from(scope.querySelectorAll("button")).find((element) =>
       element.textContent?.trim() === name || element.getAttribute("aria-label") === name);
     if (!button) throw new Error(`expected '${name}' in the reminder flow`);
     await React.act(async () => { button.click(); });
-    await flush();
   }
   if (!directReminder) throw new Error("expected the saved reminder");
   const originalReminder = directReminder;
   const returnToChat = async (target: Window | Document) => {
     await React.act(async () => { target.dispatchEvent(new win.Event(target === window ? "focus" : "visibilitychange")); });
-    await flush();
   };
   const earlier = Promise.withResolvers<Response>();
   pendingLookup = earlier.promise;
@@ -1438,10 +1438,11 @@ async function main(): Promise<void> {
   pendingLookup = undefined;
   directReminder = { ...originalReminder, reminder_state: "cancelled", status: "paused" };
   await returnToChat(document);
-  await React.act(async () => { earlier.resolve(Response.json({ routine: originalReminder })); });
-  await flush();
-  assert(receipt.textContent?.includes("Cancelled") && !receipt.querySelector('[aria-label="Cancel reminder"]') &&
+  const assertCancelled = () => assert(receipt.textContent?.includes("Cancelled") && !receipt.querySelector('[aria-label="Cancel reminder"]') &&
     receipt.querySelector('[aria-label="Undo cancellation"]'), "returning to Home picks up another tab's cancellation");
+  await waitForDom(assertCancelled, 2000);
+  await React.act(async () => { earlier.resolve(Response.json({ routine: originalReminder })); });
+  assertCancelled();
   directReminder = originalReminder;
   await returnToChat(window);
   assert(receipt.textContent?.includes("Scheduled") && !receipt.querySelector('[aria-label="Undo cancellation"]'),
@@ -1488,7 +1489,6 @@ async function main(): Promise<void> {
     cancel.click();
     composer.focus();
   });
-  await flush();
   assert(document.activeElement === composer, "a cancellation response cannot move focus from the composer to Undo");
   assert(receipt.textContent?.includes("Reminder cancelled."), "the receipt announces its confirmed cancellation");
   await reminderButton("Undo cancellation");
@@ -1541,9 +1541,9 @@ async function main(): Promise<void> {
     { ...briefEntry, id: "csrid_posted_5", message: "morning_brief:sample:2030-02-03", role: "agent", text: "Untrusted brief text" },
   ];
   await React.act(async () => { await memberThreadStore("sess_direct_reminder:user_member").refresh(); });
-  await flush();
   assert(receipt.textContent?.includes("Posting"), "a receipt does not claim a posting reminder has settled");
   await React.act(async () => { await postingRechecked; });
+  await waitForDom(() => assert(receipt.textContent?.includes("Posted in Home"), "posted reminder appears"), 2000);
   assert(receipt.textContent?.includes("Posted in Home"), "the open scheduling receipt refreshes when the delivered occurrence arrives");
   const posted = host.querySelector('[data-card-kind="reminder-delivery"]');
   if (!posted) throw new Error("a private posted occurrence gets the delivery card");
@@ -1582,6 +1582,11 @@ async function main(): Promise<void> {
     if (!day || day.disabled) throw new Error("the edited repeat day must remain selectable for reconciliation");
     await React.act(async () => { day.click(); });
     await reminderButton("Repeat reminder", card);
+    // The repeat key is hashed asynchronously, outside React's click transaction.
+    await waitForDom(() => assert(
+      card.querySelector('[data-reminder-controls] > p:is([role="alert"], [role="status"])'),
+      "repeat reminder reports a refusal, validation error or scheduling outcome",
+    ), 2000);
   };
   loseRepeatReply = true;
   await repeatOnEditedDay(posted);

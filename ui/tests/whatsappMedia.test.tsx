@@ -95,13 +95,6 @@ function pickInputFile(el: HTMLInputElement, file: File): void {
   el.dispatchEvent(new win.Event("change", { bubbles: true }));
 }
 
-async function flush(turns = 8): Promise<void> {
-  for (let i = 0; i < turns; i++) {
-    await Promise.resolve();
-    await new Promise((r) => setTimeout(r, 0));
-  }
-}
-
 async function testProtocolAndChannel(): Promise<void> {
   assert(validLinkedMediaId("msg-1") && !validLinkedMediaId("") && !validLinkedMediaId("a\nb"), "validLinkedMediaId enforces non-empty printable strings");
 
@@ -209,16 +202,34 @@ async function testProtocolAndChannel(): Promise<void> {
       ...(opts.onSave ? { onWhatsAppMediaSave: opts.onSave } : {}),
     };
     const source = {} as Window;
-    const channel = new ScreenChannel(source, receipt, projection, () => {}, () => { failed += 1; }, () => { ready += 1; }, undefined, actions);
+    const events = new win.EventTarget();
+    const waitFor = (event: string) => new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error(`missing frame event: ${event}`)), 3000);
+      events.addEventListener(event, () => { clearTimeout(timeout); resolve(); }, { once: true });
+    });
+    const handshake = waitFor("handshake");
+    const failedHandshake = () => {
+      failed += 1;
+      events.dispatchEvent(new win.Event(ready ? "closed" : "handshake"));
+    };
+    const channel = new ScreenChannel(source, receipt, projection, () => {}, failedHandshake, () => {
+      ready += 1;
+      events.dispatchEvent(new win.Event("handshake"));
+    }, undefined, actions);
     const pair = new MessageChannel();
     const replies: Record<string, unknown>[] = [];
-    pair.port2.onmessage = (event) => { replies.push(event.data as Record<string, unknown>); };
+    pair.port2.onmessage = (event) => {
+      replies.push(event.data as Record<string, unknown>);
+      if (event.data.op === "whatsapp-media-reply") events.dispatchEvent(new win.Event(`reply:${event.data.id}`));
+    };
     pair.port2.start();
     channel.receive({ source, origin: "null", data: { v: 1, op: "init", tag: "waba", bridge_nonce: nonce, generation: 1 }, ports: [pair.port1] });
     pair.port2.postMessage({ v: 1, op: "ready", accepts: opts.accepts ?? ["screen.v2", "screen-records.v1", SCREEN_WHATSAPP_MEDIA_V1] });
     return {
       channel,
       port: pair.port2,
+      handshake,
+      waitFor,
       replies,
       providers: () => ({ download: lastDownloadProvider }),
       state: () => ({ ready, failed }),
@@ -233,16 +244,16 @@ async function testProtocolAndChannel(): Promise<void> {
     onSave: (_bytes, _mimeType, fileName) => officialSaved.push({ fileName }),
   });
   try {
-    await flush();
+    await member.handshake;
     assert(member.state().ready === 1 && member.state().failed === 0, "member frame with whatsapp.messages becomes ready");
     member.port.postMessage({ v: 2, op: "whatsapp-media", id: "dl1", conversation_id: "1555@s.whatsapp.net", message_id: "m1" });
-    await flush();
+    await member.waitFor("reply:dl1");
     const reply = member.replies.find((m) => m.op === "whatsapp-media-reply");
     assert(reply && reply.ok === true && reply.bytes instanceof ArrayBuffer && new TextDecoder().decode(reply.bytes) === "PNG-DATA" && reply.mime_type === "image/png" && reply.file_name === "shot.png", "ArrayBuffer transfers via whatsapp-media-reply");
     assert(member.providers().download === "linked", "default whatsapp-media routes to linked provider");
 
     member.port.postMessage({ v: 2, op: "whatsapp-media", id: "dl_off", conversation_id: "conv_off_1", message_id: "m_off_1", disposition: "download", provider: "official" });
-    await flush();
+    await member.waitFor("reply:dl_off");
     const offReply = member.replies.find((m) => m.op === "whatsapp-media-reply" && m.id === "dl_off");
     assert(
       offReply?.ok === true &&
@@ -257,9 +268,9 @@ async function testProtocolAndChannel(): Promise<void> {
   // Host-mediated save disposition: missing save handler refuses in-place; present handler saves explicit and fallback filenames
   const noSave = mountFrame({ ops: ["whatsapp.messages"] });
   try {
-    await flush();
+    await noSave.handshake;
     noSave.port.postMessage({ v: 2, op: "whatsapp-media", id: "sv0", conversation_id: "1555@s.whatsapp.net", message_id: "m1", disposition: "download" });
-    await flush();
+    await noSave.waitFor("reply:sv0");
     const noSaveReply = noSave.replies.find((m) => m.op === "whatsapp-media-reply" && m.id === "sv0");
     assert(noSaveReply && noSaveReply.ok === false && (noSaveReply.refusal as { code: string }).code === "unavailable" && noSave.state().failed === 0, "missing onWhatsAppMediaSave refuses in place");
   } finally {
@@ -273,9 +284,9 @@ async function testProtocolAndChannel(): Promise<void> {
     onSave: (bytes, mimeType, fileName) => savedCalls.push({ bytes, mimeType, fileName }),
   });
   try {
-    await flush();
+    await withSave.handshake;
     withSave.port.postMessage({ v: 2, op: "whatsapp-media", id: "sv1", conversation_id: "1555@s.whatsapp.net", message_id: "m1", disposition: "download" });
-    await flush();
+    await withSave.waitFor("reply:sv1");
     const saveReply = withSave.replies.find((m) => m.op === "whatsapp-media-reply" && m.id === "sv1");
     assert(
       saveReply && saveReply.ok === true && saveReply.saved === true && !("bytes" in saveReply) &&
@@ -294,9 +305,9 @@ async function testProtocolAndChannel(): Promise<void> {
     onSave: (_bytes, _mimeType, fileName) => fallbackSaveCalls.push({ fileName }),
   });
   try {
-    await flush();
+    await fallbackSave.handshake;
     fallbackSave.port.postMessage({ v: 2, op: "whatsapp-media", id: "sv2", conversation_id: "1555@s.whatsapp.net", message_id: "m2", disposition: "download" });
-    await flush();
+    await fallbackSave.waitFor("reply:sv2");
     const fbReply = fallbackSave.replies.find((m) => m.op === "whatsapp-media-reply" && m.id === "sv2");
     assert(fbReply && fbReply.ok === true && fbReply.saved === true && fbReply.file_name === "whatsapp-audio.ogg" && fallbackSaveCalls[0]?.fileName === "whatsapp-audio.ogg", "download disposition derives fallback filename when header filename is null");
   } finally {
@@ -306,10 +317,10 @@ async function testProtocolAndChannel(): Promise<void> {
   // Unnegotiated, non-WABA, and missing whatsapp.messages frames are refused / closed
   const noCap = mountFrame({ accepts: ["screen.v2", "screen-records.v1"] });
   try {
-    await flush();
+    await noCap.handshake;
     assert(noCap.state().ready === 1, "frame without SCREEN_WHATSAPP_MEDIA_V1 still mounts");
     noCap.port.postMessage({ v: 2, op: "whatsapp-media", id: "dl1", conversation_id: "1555@s.whatsapp.net", message_id: "m1" });
-    await flush();
+    await noCap.waitFor("closed");
     assert(noCap.state().failed === 1, "unnegotiated frame closes on whatsapp-media");
   } finally {
     noCap.close();
@@ -317,7 +328,7 @@ async function testProtocolAndChannel(): Promise<void> {
 
   const wrongApp = mountFrame({ app: "crm" });
   try {
-    await flush();
+    await wrongApp.handshake;
     assert(wrongApp.state().failed === 1 && wrongApp.state().ready === 0, "non-WABA frame cannot negotiate screen-whatsapp-media.v1");
   } finally {
     wrongApp.close();
@@ -325,7 +336,7 @@ async function testProtocolAndChannel(): Promise<void> {
 
   const missingOp = mountFrame({ ops: ["whatsapp.status"] });
   try {
-    await flush();
+    await missingOp.handshake;
     assert(missingOp.state().failed === 1 && missingOp.state().ready === 0, "mount without whatsapp.messages cannot negotiate screen-whatsapp-media.v1");
   } finally {
     missingOp.close();
@@ -336,11 +347,11 @@ async function testProtocolAndChannel(): Promise<void> {
   const signals: AbortSignal[] = [];
   const busyFrame = mountFrame({ resolvers, abortedSignals: signals });
   try {
-    await flush();
+    await busyFrame.handshake;
     for (let i = 1; i <= 5; i++) {
       busyFrame.port.postMessage({ v: 2, op: "whatsapp-media", id: `dl${i}`, conversation_id: "1555@s.whatsapp.net", message_id: `m${i}` });
     }
-    await flush();
+    await busyFrame.waitFor("reply:dl5");
     const busyMsg = busyFrame.replies.find((m) => m.op === "whatsapp-media-reply" && m.id === "dl5");
     assert(busyMsg && busyMsg.ok === false && (busyMsg.refusal as { code: string }).code === "busy", "5th concurrent download refuses with busy");
     busyFrame.close();
@@ -724,6 +735,7 @@ async function testComposerInteractions(): Promise<void> {
     announce: (dirty) => { dirtyStates.push(dirty); },
   };
 
+  let restorePollTimers = () => {};
   const realCreateObjectURL = URL.createObjectURL;
   const realRevokeObjectURL = URL.revokeObjectURL;
   URL.createObjectURL = () => "blob:mock-preview";
@@ -735,7 +747,6 @@ async function testComposerInteractions(): Promise<void> {
   try {
     await React.act(async () => {
       root.render(React.createElement(LocaleProvider, null, React.createElement(WhatsAppReplyComposer, { selection })));
-      await flush();
     });
 
     const fInput = container.querySelector('input[type="file"]') as HTMLInputElement;
@@ -758,7 +769,6 @@ async function testComposerInteractions(): Promise<void> {
     ] as const) {
       await React.act(async () => {
         pickInputFile(fInput, badFile);
-        await flush();
       });
       assert(
         stageCalls === stageBefore &&
@@ -772,13 +782,11 @@ async function testComposerInteractions(): Promise<void> {
     await React.act(async () => {
       pickInputFile(fInput, new File(["%PDF-1.7\nhi"], "invoice.pdf", { type: "application/pdf" }));
       setTextarea(tArea, "Invoice PDF");
-      await flush();
     });
     assert(container.querySelector(".wa-reply-att-name")?.textContent === "invoice.pdf", "PDF chip rendered");
 
     await React.act(async () => {
       trustedClick(sendBtn);
-      await flush();
     });
     const prepCall = callArgs.find((c) => c.op === "whatsapp.reply.prepare");
     assert(
@@ -795,21 +803,18 @@ async function testComposerInteractions(): Promise<void> {
     const removeBtn = container.querySelector("button.wa-reply-att-remove") as HTMLButtonElement;
     await React.act(async () => {
       removeBtn.click();
-      await flush();
     });
     assert(deletedIds.includes(pdfAttId) && !container.querySelector(".wa-reply-attachment"), "remove button deletes staged attachment");
 
     // 3. Stage PNG -> preview img -> facts_changed clears stale attachment, keeps caption
     await React.act(async () => {
       pickInputFile(fInput, new File([pngBytes], "photo.png", { type: "image/png" }));
-      await flush();
     });
     assert(container.querySelector("img.wa-reply-thumb")?.getAttribute("src") === "blob:mock-preview", "image thumbnail renders");
 
     prepareMode = "facts_changed";
     await React.act(async () => {
       trustedClick(sendBtn);
-      await flush();
     });
     assert(!container.querySelector(".wa-reply-attachment") && tArea.value === "Invoice PDF" && container.textContent?.includes("Re-attach"), "facts_changed clears stale attachment while keeping caption");
 
@@ -819,11 +824,9 @@ async function testComposerInteractions(): Promise<void> {
     const deletesBeforeUncertain = deletedIds.length;
     await React.act(async () => {
       pickInputFile(fInput, new File([pngBytes], "photo2.png", { type: "image/png" }));
-      await flush();
     });
     await React.act(async () => {
       trustedClick(sendBtn);
-      await flush();
     });
     assert(!container.querySelector(".wa-reply-attachment") && String(tArea.value) === "" && deletedIds.length === deletesBeforeUncertain, "uncertain outcome clears draft and does not delete via UI");
     assert(dirtyStates.includes(true) && dirtyStates.at(-1) === false, "dirty state announcements reflect draft and submit");
@@ -835,7 +838,6 @@ async function testComposerInteractions(): Promise<void> {
     };
     await React.act(async () => {
       root.render(React.createElement(LocaleProvider, null, React.createElement(WhatsAppReplyComposer, { key: "audio", selection: audioSelection })));
-      await flush();
     });
     const audioFileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
     const audioText = container.querySelector("textarea") as HTMLTextAreaElement;
@@ -843,14 +845,49 @@ async function testComposerInteractions(): Promise<void> {
     await React.act(async () => {
       setTextarea(audioText, "caption not allowed");
       pickInputFile(audioFileInput, new File(["OggS"], "voice.ogg", { type: "audio/ogg" }));
-      await flush();
     });
     assert(audioSendBtn.disabled && container.textContent?.includes("can’t include a caption"), "audio with caption disables send and warns");
     await React.act(async () => {
       setTextarea(audioText, "");
-      await flush();
     });
     assert(!audioSendBtn.disabled && audioText.readOnly, "audio with empty caption enables send and locks caption input");
+
+    // Drive the real poll callbacks on a virtual clock; zero-delay event-loop
+    // checkpoints still use the native timer.
+    const nativeSetTimeout = globalThis.setTimeout;
+    const nativeClearTimeout = globalThis.clearTimeout;
+    const pollDelays = new Set([300, 500, 700, 1_000, 1_200, 1_600, 2_000, 2_200, 3_500]);
+    const pollTimers = new Map<number, { at: number; run: () => void }>();
+    let pollNow = 0;
+    let nextPollId = -1;
+    globalThis.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+      if (typeof handler !== "function" || delay === undefined || !pollDelays.has(delay)) {
+        return nativeSetTimeout(handler as (...args: never[]) => void, delay, ...(args as never[]));
+      }
+      const id = nextPollId--;
+      pollTimers.set(id, { at: pollNow + delay, run: () => handler(...args) });
+      return id as unknown as ReturnType<typeof setTimeout>;
+    }) as typeof setTimeout;
+    globalThis.clearTimeout = ((id?: ReturnType<typeof setTimeout>) => {
+      if (typeof id === "number" && pollTimers.delete(id)) return;
+      nativeClearTimeout(id);
+    }) as typeof clearTimeout;
+    restorePollTimers = () => {
+      globalThis.setTimeout = nativeSetTimeout;
+      globalThis.clearTimeout = nativeClearTimeout;
+      pollTimers.clear();
+    };
+    async function advancePollTimers(ms: number) {
+      const end = pollNow + ms;
+      while (true) {
+        const next = [...pollTimers.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+        if (!next || next[1].at > end) break;
+        pollNow = next[1].at;
+        pollTimers.delete(next[0]);
+        await React.act(async () => { next[1].run(); });
+      }
+      pollNow = end;
+    }
 
     // 5. Bounded auto-poll resolves transient uncertain -> sent without alert lock
     statusOutcome = "sent";
@@ -862,17 +899,14 @@ async function testComposerInteractions(): Promise<void> {
     };
     await React.act(async () => {
       root.render(React.createElement(LocaleProvider, null, React.createElement(WhatsAppReplyComposer, { key: "autopoll", selection: autoPollSelection, bounds: [0, 10000], inset: { px: 96, seq: 1 } })));
-      await flush();
     });
     const apText = container.querySelector("textarea") as HTMLTextAreaElement;
     const apSend = container.querySelector("button.wa-reply-send") as HTMLButtonElement;
     await React.act(async () => {
       setTextarea(apText, "Auto poll confirm");
-      await flush();
     });
     await React.act(async () => {
       trustedClick(apSend);
-      await flush();
     });
     assert(
       !container.querySelector(".wa-reply-status") &&
@@ -886,10 +920,7 @@ async function testComposerInteractions(): Promise<void> {
         apSend.disabled,
       "initial uncertain starts confirming state on send button without banner or locking card or showing alert immediately",
     );
-    await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 700));
-      await flush();
-    });
+    await advancePollTimers(700);
     assert(
       !container.querySelector(".wa-reply-status") &&
         apSend.getAttribute("data-loading") !== "true" &&
@@ -906,17 +937,14 @@ async function testComposerInteractions(): Promise<void> {
     };
     await React.act(async () => {
       root.render(React.createElement(LocaleProvider, null, React.createElement(WhatsAppReplyComposer, { key: "escalate", selection: escalateSelection, bounds: [0, 10000], inset: { px: 96, seq: 1 } })));
-      await flush();
     });
     const esText = container.querySelector("textarea") as HTMLTextAreaElement;
     const esSend = container.querySelector("button.wa-reply-send") as HTMLButtonElement;
     await React.act(async () => {
       setTextarea(esText, "Escalation check");
-      await flush();
     });
     await React.act(async () => {
       trustedClick(esSend);
-      await flush();
     });
     assert(
       !container.querySelector(".wa-reply-status") &&
@@ -928,10 +956,7 @@ async function testComposerInteractions(): Promise<void> {
         esSend.disabled,
       "escalate scenario keeps data-locked off while showing loading spinner on Send button during auto-poll confirmation",
     );
-    await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 6_400));
-      await flush();
-    });
+    await advancePollTimers(6_400);
     const checkBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Check status");
     assert(
       container.querySelector(".wa-reply-status")?.getAttribute("data-tone") === "uncertain" &&
@@ -943,7 +968,6 @@ async function testComposerInteractions(): Promise<void> {
     statusOutcome = "sent";
     await React.act(async () => {
       checkBtn!.click();
-      await flush();
     });
     assert(
       !container.querySelector(".wa-reply-status") &&
@@ -965,17 +989,14 @@ async function testComposerInteractions(): Promise<void> {
     };
     await React.act(async () => {
       root.render(React.createElement(LocaleProvider, null, React.createElement(WhatsAppReplyComposer, { key: "accepted", selection: acceptedSelection })));
-      await flush();
     });
     const acText = container.querySelector("textarea") as HTMLTextAreaElement;
     const acSend = container.querySelector("button.wa-reply-send") as HTMLButtonElement;
     await React.act(async () => {
       setTextarea(acText, "Accepted test");
-      await flush();
     });
     await React.act(async () => {
       trustedClick(acSend);
-      await flush();
     });
     assert(
       !container.querySelector(".wa-reply-status") &&
@@ -990,13 +1011,9 @@ async function testComposerInteractions(): Promise<void> {
     const refreshesRightAfterSend = acceptedRefreshes;
     await React.act(async () => {
       setTextarea(acText, "Draft typed before delivery receipt");
-      await flush();
     });
     statusOutcome = "sent";
-    await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 600));
-      await flush();
-    });
+    await advancePollTimers(600);
     assert(
       !container.querySelector(".wa-reply-status") &&
         acceptedRefreshes > refreshesRightAfterSend &&
@@ -1014,20 +1031,16 @@ async function testComposerInteractions(): Promise<void> {
     };
     await React.act(async () => {
       root.render(React.createElement(LocaleProvider, null, React.createElement(WhatsAppReplyComposer, { key: "offline-1", selection: offlineSelection })));
-      await flush();
     });
     await React.act(async () => {
       setTextarea(container.querySelector("textarea") as HTMLTextAreaElement, "Offline send");
-      await flush();
     });
     await React.act(async () => {
       trustedClick(container.querySelector("button.wa-reply-send") as HTMLButtonElement);
-      await flush();
     });
     assert(!container.querySelector(".wa-reply-status"), "accepted outcome renders no status pill");
     await React.act(async () => {
       root.render(React.createElement(LocaleProvider, null, React.createElement(WhatsAppReplyComposer, { key: "offline-2", selection: { ...offlineSelection } })));
-      await flush();
     });
     assert(!container.querySelector(".wa-reply-status"), "accepted receipt does not resurrect after conversation remount");
 
@@ -1036,22 +1049,16 @@ async function testComposerInteractions(): Promise<void> {
     statusOutcome = "accepted";
     await React.act(async () => {
       root.render(React.createElement(LocaleProvider, null, React.createElement(WhatsAppReplyComposer, { key: "post-fail", selection: { ...selection, receiptScope: "scope-post-accept-fail" } })));
-      await flush();
     });
     await React.act(async () => {
       setTextarea(container.querySelector("textarea") as HTMLTextAreaElement, "Fail after accept");
-      await flush();
     });
     await React.act(async () => {
       trustedClick(container.querySelector("button.wa-reply-send") as HTMLButtonElement);
-      await flush();
     });
     assert(!container.querySelector(".wa-reply-status"), "no pill immediately on accepted");
     statusOutcome = "failed";
-    await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 600));
-      await flush();
-    });
+    await advancePollTimers(600);
     assert(
       container.querySelector(".wa-reply-status")?.getAttribute("data-tone") === "failed",
       "silent background poll still surfaces error banner if delivery subsequently fails",
@@ -1066,19 +1073,15 @@ async function testComposerInteractions(): Promise<void> {
     };
     await React.act(async () => {
       root.render(React.createElement(LocaleProvider, null, React.createElement(WhatsAppReplyComposer, { key: "up-1", selection: uncertainPersistScope })));
-      await flush();
     });
     await React.act(async () => {
       setTextarea(container.querySelector("textarea") as HTMLTextAreaElement, "Uncertain persistence");
-      await flush();
     });
     await React.act(async () => {
       trustedClick(container.querySelector("button.wa-reply-send") as HTMLButtonElement);
-      await flush();
     });
     await React.act(async () => {
       root.render(React.createElement(LocaleProvider, null, React.createElement(WhatsAppReplyComposer, { key: "up-2", selection: { ...uncertainPersistScope } })));
-      await flush();
     });
     assert(
       container.querySelector(".wa-reply-status")?.getAttribute("data-tone") === "uncertain" &&
@@ -1103,17 +1106,14 @@ async function testComposerInteractions(): Promise<void> {
     };
     await React.act(async () => {
       root.render(React.createElement(LocaleProvider, null, React.createElement(WhatsAppReplyComposer, { key: "loading", selection: loadingSelection, bounds: [0, 10000], inset: { px: 96, seq: 1 } })));
-      await flush();
     });
     const ldText = container.querySelector("textarea") as HTMLTextAreaElement;
     const ldSend = container.querySelector("button.wa-reply-send") as HTMLButtonElement;
     await React.act(async () => {
       setTextarea(ldText, "Sending spinner test");
-      await flush();
     });
     await React.act(async () => {
       trustedClick(ldSend);
-      await flush();
     });
     assert(
       !container.querySelector(".wa-reply-status") &&
@@ -1128,12 +1128,8 @@ async function testComposerInteractions(): Promise<void> {
     confirmOutcome = "uncertain";
     await React.act(async () => {
       sendGate.resolve();
-      await flush();
     });
-    await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 6_400));
-      await flush();
-    });
+    await advancePollTimers(6_400);
     const manualCheckBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Check status");
     assert(!!manualCheckBtn, "uncertain outcome renders Check status button");
     const checkGate = defer();
@@ -1141,7 +1137,6 @@ async function testComposerInteractions(): Promise<void> {
     statusOutcome = "sent";
     await React.act(async () => {
       manualCheckBtn!.click();
-      await flush();
     });
     const busyCheckBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Check status");
     assert(
@@ -1151,13 +1146,15 @@ async function testComposerInteractions(): Promise<void> {
     );
     await React.act(async () => {
       checkGate.resolve();
-      await flush();
     });
     assert(
       !container.querySelector(".wa-reply-status") &&
         container.querySelector(".wa-reply-card")?.getAttribute("data-locked") !== "true",
       "resolved Check status unlocks composer cleanly without Delivered pill",
     );
+
+    restorePollTimers();
+    restorePollTimers = () => {};
 
     // 9. Overlay mode delays 'Verifying recipient…' placeholder by 300ms deterministically while keeping
     //    read-only safety; fast (<300ms) and blocked conversations cancel the timer and settle cleanly.
@@ -1201,7 +1198,6 @@ async function testComposerInteractions(): Promise<void> {
       };
       await React.act(async () => {
         root.render(React.createElement(LocaleProvider, null, React.createElement(WhatsAppReplyComposer, { key: "verify-delay", selection: delaySelection, bounds: [0, 10000], inset: { px: 96, seq: 1 } })));
-        await flush();
       });
       const vdText = container.querySelector("textarea") as HTMLTextAreaElement;
       const vdSend = container.querySelector("button.wa-reply-send") as HTMLButtonElement;
@@ -1216,7 +1212,6 @@ async function testComposerInteractions(): Promise<void> {
       delayTimers.clear();
       await React.act(async () => {
         fireDelay();
-        await flush();
       });
       assert(
         vdText.getAttribute("placeholder") === "Verifying recipient…" && vdText.readOnly && vdSend.disabled,
@@ -1225,7 +1220,6 @@ async function testComposerInteractions(): Promise<void> {
       await React.act(async () => {
         showGate!.resolve();
         showGate = null;
-        await flush();
       });
       assert(
         vdText.getAttribute("placeholder") === "Write a reply…" && !vdText.readOnly,
@@ -1242,13 +1236,11 @@ async function testComposerInteractions(): Promise<void> {
       };
       await React.act(async () => {
         root.render(React.createElement(LocaleProvider, null, React.createElement(WhatsAppReplyComposer, { key: "verify-fast", selection: fastSelection, bounds: [0, 10000], inset: { px: 96, seq: 1 } })));
-        await flush();
       });
       assert(timerCount() === 1, "pending fast check arms one 300ms timer");
       await React.act(async () => {
         showGate!.resolve();
         showGate = null;
-        await flush();
       });
       const vfText = container.querySelector("textarea") as HTMLTextAreaElement;
       assert(
@@ -1266,7 +1258,6 @@ async function testComposerInteractions(): Promise<void> {
       };
       await React.act(async () => {
         root.render(React.createElement(LocaleProvider, null, React.createElement(WhatsAppReplyComposer, { key: "verify-blocked", selection: blockedDelaySelection, bounds: [0, 10000], inset: { px: 96, seq: 1 } })));
-        await flush();
       });
       const vbText = container.querySelector("textarea") as HTMLTextAreaElement;
       const vbSend = container.querySelector("button.wa-reply-send") as HTMLButtonElement;
@@ -1284,6 +1275,7 @@ async function testComposerInteractions(): Promise<void> {
     }
   } finally {
     React.act(() => { root.unmount(); });
+    restorePollTimers();
     container.remove();
     URL.createObjectURL = realCreateObjectURL;
     URL.revokeObjectURL = realRevokeObjectURL;

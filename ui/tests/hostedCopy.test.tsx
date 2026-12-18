@@ -56,23 +56,48 @@ const seedAway = () => globalThis.localStorage.setItem(KEY, String(Math.floor(Da
 // not the away window — is what suppresses it.
 seedAway();
 const calls: string[] = [];
+let signalRequest!: () => void;
+const requestStarted = new Promise<void>((resolve) => { signalRequest = resolve; });
 globalThis.fetch = (async (url: string) => {
   calls.push(String(url));
+  signalRequest();
   return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
 }) as typeof fetch;
 
 const host = document.createElement("div");
 document.body.appendChild(host);
 const root = createRoot(host);
-await React.act(async () => {
-  root.render(React.createElement(LocaleProvider, null,
-    React.createElement(SinceCard, { onOpenIssue: () => {}, hosted: true })));
-});
-await new Promise((resolve) => setTimeout(resolve, 50));
-await React.act(async () => {});
-assert(host.textContent === "", "a hosted board renders no since-you-left card");
-assert(calls.length === 0, "a hosted board never requests the daemon summary");
-await React.act(async () => { root.unmount(); });
+// Capture timers throughout the hosted mount, including cleanup. A delayed
+// request must not escape the negative assertion after the component unmounts.
+const timerNames = ["setTimeout", "setInterval"] as const;
+const timerDescriptors = timerNames.map((name) => ({
+  name,
+  global: Object.getOwnPropertyDescriptor(globalThis, name),
+  window: Object.getOwnPropertyDescriptor(win, name),
+}));
+const scheduledTimers: string[] = [];
+for (const name of timerNames) {
+  const capture = () => { scheduledTimers.push(name); return 1; };
+  Object.defineProperty(globalThis, name, { value: capture, configurable: true, writable: true });
+  Object.defineProperty(win, name, { value: capture, configurable: true, writable: true });
+}
+try {
+  await React.act(async () => {
+    root.render(React.createElement(LocaleProvider, null,
+      React.createElement(SinceCard, { onOpenIssue: () => {}, hosted: true })));
+  });
+  assert(host.textContent === "", "a hosted board renders no since-you-left card");
+  await React.act(async () => { root.unmount(); });
+  assert(calls.length === 0, "a hosted board never requests the daemon summary, including during unmount");
+  assert(scheduledTimers.length === 0, "a hosted board schedules no delayed work that could request the summary");
+} finally {
+  for (const descriptor of timerDescriptors) {
+    if (descriptor.global) Object.defineProperty(globalThis, descriptor.name, descriptor.global);
+    else Reflect.deleteProperty(globalThis, descriptor.name);
+    if (descriptor.window) Object.defineProperty(win, descriptor.name, descriptor.window);
+    else Reflect.deleteProperty(win, descriptor.name);
+  }
+}
 
 // The same away state without `hosted` must fetch and render: otherwise the
 // hosted assertions above would pass on a card that never had a premise.
@@ -84,7 +109,7 @@ await React.act(async () => {
   localRoot.render(React.createElement(LocaleProvider, null,
     React.createElement(SinceCard, { onOpenIssue: () => {} })));
 });
-await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+await React.act(async () => { await requestStarted; });
 assert(calls.length > 0, "a local return visit requests the daemon summary");
 assert(local.textContent !== "", "a local return visit renders the card");
 await React.act(async () => { localRoot.unmount(); });

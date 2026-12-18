@@ -9,6 +9,8 @@
  * types again, the roster (names, an unreadable roster, `approver_unavailable`
  * and a 503 `capability_unavailable`), and a draft that survives a re-read.
  */
+import { waitForDom } from "./waitForDom";
+
 declare function require(name: string): any;
 export {};
 
@@ -122,16 +124,17 @@ async function main() {
   const host = document.createElement("div");
   document.body.append(host);
   let root = createRoot(host);
-  const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-  /** A drawer's close waits out its exit transition (a 320ms fallback here). */
-  const closed = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });
+  /** Complete an exit transition when a drawer is closing. */
+  const closed = () => React.act(async () => {
+    const closing = document.querySelector("[data-drawer][data-closing]");
+    if (closing) closing.dispatchEvent(new Event("transitionend", { bubbles: true }));
+  });
   async function settle(check: () => void, what: string) {
-    let last: unknown;
-    for (let i = 0; i < 60; i++) {
-      await flush();
-      try { check(); return; } catch (error) { last = error; }
+    try {
+      await waitForDom(check, 2000);
+    } catch (error) {
+      throw new Error(`${what}: ${error instanceof Error ? error.message : String(error)}`);
     }
-    throw new Error(`${what}: ${last instanceof Error ? last.message : String(last)}`);
   }
 
   type Props = { hosted?: boolean; viewer?: Viewer; sub?: string | null };
@@ -204,7 +207,6 @@ async function main() {
       (element as HTMLElement).focus();
       (element as HTMLElement).click();
     });
-    await flush();
   }
   async function fill(input: HTMLInputElement | null, next: string) {
     ok(input, "the field exists");
@@ -212,7 +214,6 @@ async function main() {
       Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(input, next);
       input.dispatchEvent(new win.Event("input", { bubbles: true }));
     });
-    await flush();
   }
   async function chooseApprover(label: string) {
     await click(approverTrigger());
@@ -222,7 +223,6 @@ async function main() {
   }
   async function save() {
     await click(buttonIn(drawer(), "Save"));
-    await flush();
   }
   const listed = () => settle(() => ok(row("brief"), "the types rendered"), "types");
   /** After a refused or failed save the drawer stays open and focus stays in it
@@ -431,7 +431,6 @@ async function main() {
     }
     // A platform session never asks the roster, so it never fails: approvers
     // show as the owner role or their id, with a quiet note and no retry.
-    for (let i = 0; i < 5; i++) await flush();
     equal(gets("/api/team/members"), 0, "an operator session does not read the roster");
     equal(
       [value(row("brief"), "Approver"), value(row("contract"), "Approver"), value(row("memo"), "Approver")],
@@ -456,7 +455,6 @@ async function main() {
   await React.act(async () => {
     dialog()!.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   });
-  await flush();
   ok(!dialog(), "Escape closes the dialog");
   focused(buttonIn(row("contract"), "Confirm"), "focus returns to Confirm");
 
@@ -802,9 +800,7 @@ async function main() {
   await React.act(async () => {
     buttonIn(row("contract"), "Edit")!.click();
     releaseSave(json({ type: racedRow }));
-    for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  await flush();
   await settle(() => equal(value(row("brief"), "Archive after"), "34 days after delivery", "the raced receipt still applies"), "raced receipt");
   ok(drawer(), "the drawer opened before the commit stays open");
   equal(drawer()!.getAttribute("aria-label"), "contract", "it is the newer opening's drawer");
@@ -981,8 +977,4 @@ async function main() {
   console.log("document types checks passed");
 }
 
-void main().catch((err: unknown) => {
-  setTimeout(() => {
-    throw err;
-  }, 0);
-});
+void main();

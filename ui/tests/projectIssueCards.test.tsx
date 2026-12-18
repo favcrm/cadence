@@ -279,7 +279,7 @@ async function main() {
 
   const flush = async () => {
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 15));
+      await Promise.resolve();
     });
   };
 

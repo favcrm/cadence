@@ -44,12 +44,15 @@ struct Issuer {
     revoked: Arc<AtomicBool>,
     granted: Arc<AtomicUsize>,
     denied: Arc<AtomicUsize>,
+    address: std::net::SocketAddr,
     thread: Option<std::thread::JoinHandle<()>>,
     _tls: crate::test_web_issuer_tls::TestWebIssuerTlsGuard,
 }
 impl Drop for Issuer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        // Wake the blocking accept so shutdown does not depend on polling.
+        let _ = std::net::TcpStream::connect(self.address);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -155,10 +158,10 @@ fn issuer(dir: &Path, public_key: String, jti: String, verifier: String) -> Issu
         .unwrap(),
     );
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap();
     let tls = crate::test_web_issuer_tls::TestWebIssuerTls::install(
         crate::test_web_issuer_tls::ISSUER,
-        listener.local_addr().unwrap(),
+        address,
         &std::fs::read(dir.join("ca.pem")).unwrap(),
     )
     .unwrap();
@@ -174,10 +177,10 @@ fn issuer(dir: &Path, public_key: String, jti: String, verifier: String) -> Issu
     );
     let thread = std::thread::spawn(move || {
         while !s.load(Ordering::SeqCst) {
-            let Ok((tcp, _)) = listener.accept() else {
-                std::thread::sleep(Duration::from_millis(10));
-                continue;
-            };
+            let (tcp, _) = listener.accept().expect("issuer accept");
+            if s.load(Ordering::SeqCst) {
+                break;
+            }
             tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let mut wire = rustls::StreamOwned::new(
                 rustls::ServerConnection::new(config.clone()).unwrap(),
@@ -209,6 +212,7 @@ fn issuer(dir: &Path, public_key: String, jti: String, verifier: String) -> Issu
         revoked,
         granted,
         denied,
+        address,
         thread: Some(thread),
         _tls: tls,
     }

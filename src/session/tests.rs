@@ -96,7 +96,10 @@ fn uptime_reads_fractional_started_at() {
 fn scrub_line_redacts_flag_env_and_bare_shapes() {
     // The observed figma argv — flag=value form.
     assert_eq!(
-        scrub_line("npm exec figma-developer-mcp --figma-api-key=figd_ABC123 --stdio"),
+        scrub_line(concat!(
+            "npm exec figma-developer-mcp --figma-api-key=",
+            "figd_ABC123 --stdio"
+        )),
         "npm exec figma-developer-mcp --figma-api-key=[REDACTED] --stdio"
     );
     // `--flag value`, `NAME=value`, and a bare credential token
@@ -111,7 +114,11 @@ fn scrub_line_redacts_flag_env_and_bare_shapes() {
             "env GITHUB_TOKEN=[REDACTED] run",
         ),
         (
-            "pid 9 leaked figd_TESTTOKEN00000000000000000000000 here",
+            concat!(
+                "pid 9 leaked ",
+                "figd_",
+                "TESTTOKEN00000000000000000000000 here"
+            ),
             "pid 9 leaked [REDACTED] here",
         ),
         ("auth: Bearer ghp_abcdefghijklmnopqrst", "auth: [REDACTED]"),

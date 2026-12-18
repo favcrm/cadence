@@ -375,6 +375,7 @@ globalThis.fetch = async (input, init) => {
             target_kind: "markdown",
             markdown_path: "wiki:global/playbooks/digest.md",
             status: "on",
+            last_run_state: null,
             thread_id: "c1",
           },
         ],
@@ -408,9 +409,7 @@ const loaded = <T>(data: T): import("../src/lib/cache").ResourceState<T> => ({
   data, status: "ok", error: null, asOf: Date.now(), inFlight: false,
 });
 const flush = async () => {
-  await React.act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
+  await React.act(async () => { await Promise.resolve(); });
 };
 let payload: AgentsPayload = roster();
 let hostedBoard = true;
@@ -891,7 +890,7 @@ async function main() {
 
   // Memory tab: inspect SOUL.md / MEMORY.md / topics, save edit with expected_sha, Undo, and 409 conflict recovery.
   await at("/agents/assistant?tab=memory");
-  await new Promise((r) => setTimeout(r, 0));
+  await flush();
   assert(
     host.textContent?.includes("SOUL.md") &&
       host.textContent?.includes("MEMORY.md") &&
@@ -927,13 +926,16 @@ async function main() {
   });
   const saveMemBtn2 = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Save");
   await click(saveMemBtn2);
-  assert(host.textContent?.includes("changed on disk"), "409 conflict displays reload banner");
-  const reloadBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Reload latest");
-  await click(reloadBtn);
+  const conflict = host.querySelector("[data-memory-conflict-card]");
+  assert(
+    conflict !== null && conflict.textContent?.includes("Stale client edit.") && conflict.textContent.includes("External edit."),
+    "409 conflict shows both the draft and the latest server text",
+  );
+  await click(Array.from(conflict.querySelectorAll("button")).find((b) => b.textContent === "Keep Old"));
   assert(
     host.querySelector<HTMLTextAreaElement>("textarea[aria-label='MEMORY.md']")?.value.includes("External edit.") &&
       staleSha !== memoryFiles["MEMORY.md"]!.sha,
-    "Reload latest refreshes content and SHA after conflict",
+    "Keep Old restores latest server content and SHA after conflict",
   );
 
   const histUndoBtn = host.querySelector<HTMLButtonElement>(".ap-mem-hlist button.ap-link");

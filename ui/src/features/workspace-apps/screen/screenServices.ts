@@ -113,7 +113,7 @@ const WRITES = new Set([
   "mcp.write", "mcp.connect",
 ]);
 const SLOTS = new Set<string>(RECORD_SLOT_VERBS);
-/** Native `ScreenOperation::is_screen_read` plus hosted reads (`brands.list`, `brands.show`, `media.artifact.read`, `whatsapp.ai_rules.list`). */
+/** Native screen reads except generic tool calls, plus the hosted reads. */
 export const SCREEN_READ_VERBS: ReadonlySet<string> = new Set([
   "records.list", "records.show", "catalog.status", "segments.list", "segments.show",
   "exclusions.list", "exclusions.show", "suppressions.list", "audience.preview",
@@ -125,7 +125,7 @@ export const SCREEN_READ_VERBS: ReadonlySet<string> = new Set([
   "whatsapp.templates.list", "whatsapp.template.show", "whatsapp.template.status",
   "whatsapp.broadcasts.list", "whatsapp.broadcast.show", "whatsapp.broadcast.estimate",
   "whatsapp.broadcast.results", "whatsapp.draft.show", "whatsapp.ai_rules.list", "campaign-work.show", "calendar.query", "records.aggregate", "works.query", "works.get",
-  "brands.list", "brands.show", "media.artifact.read",
+  "brands.list", "brands.show", "media.artifact.read", "mcp.connections.list",
 ]);
 const READ_ONLY_CALL_MESSAGE = "a read-only screen admits only read operations";
 

@@ -154,7 +154,7 @@ async function main() {
   }
   const host = document.createElement("div");
   document.body.appendChild(host);
-  const flush = async () => { await React.act(async () => { await new Promise((r) => setTimeout(r, 20)); }); };
+  const flush = () => React.act(async () => { await Promise.resolve(); });
   const area = () => host.querySelector("textarea") as HTMLTextAreaElement;
   const button = (label: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLButtonElement | undefined;
   const lines = () => JSON.parse(host.querySelector("output")!.textContent!) as { size: string; count?: number }[];

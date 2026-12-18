@@ -284,8 +284,9 @@ pub mod store;
 pub mod tailnet_proof;
 #[doc(hidden)]
 pub mod task_acceptance;
-#[cfg(test)]
-pub(crate) mod test_ports;
+#[cfg(any(test, feature = "test-seam"))]
+#[doc(hidden)]
+pub mod test_ports;
 pub mod test_seam;
 #[cfg(feature = "test-seam")]
 #[doc(hidden)]

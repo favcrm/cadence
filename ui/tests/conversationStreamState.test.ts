@@ -19,7 +19,6 @@ const win = new Window({ url: "http://localhost/" });
 for (const name of ["window", "document", "navigator", "Node", "HTMLElement", "Event", "MouseEvent", "location", "history", "localStorage", "sessionStorage"] as const)
   Object.defineProperty(globalThis, name, { value: name === "window" ? win : win[name], configurable: true });
 Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true });
-const { setImmediate: nextTurn } = require<{ setImmediate: () => Promise<void> }>("node:timers/promises");
 const React = require<typeof ReactModule>("react");
 const { createRoot } = require<typeof ReactDOM>("react-dom/client");
 const { LocaleProvider } = require<typeof Locale>("../src/lib/locale");
@@ -102,10 +101,8 @@ async function main() {
   assert(ownPending.kind === "working" && ownPending.stopMessage === "m-unthreaded", "an unresolved draft retains controls for its own pending message");
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
-  const settle = async () => { for (let i = 0; i < 6; i++) await React.act(async () => { await nextTurn(); }); };
   const mount = async () => {
     await React.act(async () => { root.render(React.createElement(LocaleProvider, null, React.createElement(Harness))); });
-    await settle();
   };
   const emit = (text: string) => streams.at(-1)!.controller.enqueue(new TextEncoder().encode(text));
   const entry = (seq: number): ThreadEntry => ({ seq, role: "agent", kind: "tool_result", text: `Step ${seq}`, message: "m-new" });
@@ -121,7 +118,6 @@ async function main() {
   await React.act(async () => {
     emit(`event: master\ndata: ${JSON.stringify(snapshot("m-new"))}\n\nid: 11\nevent: entry\ndata: ${JSON.stringify(entry(11))}\n\n`);
   });
-  await settle();
   assert(host.querySelector("main")?.getAttribute("data-link") === "live" && host.querySelector('[aria-label="Stop this turn"]'), "the authoritative snapshot enables the correct current turn");
   assert(observed.some((row) => row.seq === 11) && observed.filter((row) => row.seq === 11).every((row) => row.master === "m-new"), "entry replay observes current master state, never the cached old turn");
   await React.act(async () => { root.render(null); });
@@ -132,32 +128,36 @@ async function main() {
   await React.act(async () => {
     emit(`event: master\ndata: ${JSON.stringify(snapshot("m-next"))}\n\nid: 11\nevent: entry\ndata: ${JSON.stringify(entry(11))}\n\nid: 12\nevent: entry\ndata: ${JSON.stringify(entry(12))}\n\n`);
   });
-  await settle();
   assert(JSON.stringify(thread.get().data?.entries.map((row) => row.seq)) === "[10,11,12]", "resume has no gap or duplicate despite overlapping replay");
   assert(observed.some((row) => row.seq === 12) && observed.filter((row) => row.seq === 12).every((row) => row.master === "m-next"), "reconnected replay follows the new current-state snapshot");
   // CAD-2012: a live stream dropping, or a first attempt failing, is an outage.
   await React.act(async () => { streams.at(-1)!.controller.close(); });
-  await settle();
   const dropped = host.querySelector("main")?.getAttribute("data-link");
   assert(dropped !== "live" && dropped !== "connecting", `a dropped live stream reports an outage (got ${dropped})`);
   await React.act(async () => { root.render(null); });
   await mount();
   await React.act(async () => { streams.at(-1)!.controller.close(); });
-  await settle();
   const failed = host.querySelector("main")?.getAttribute("data-link");
   assert(failed !== "live" && failed !== "connecting", `a failed first attempt reports an outage (got ${failed})`);
   // A first attempt that hangs must not read as healthy forever.
   await React.act(async () => { root.render(null); });
-  await settle();
   graceMs = 1;
+  const nativeSetTimeout = globalThis.setTimeout;
+  let expireGrace: (() => void) | undefined;
+  globalThis.setTimeout = ((callback: TimerHandler, delay?: number, ...args: unknown[]) => {
+    if (delay === graceMs && typeof callback === "function") {
+      expireGrace = () => callback(...args);
+      return -1 as unknown as ReturnType<typeof setTimeout>;
+    }
+    return nativeSetTimeout(callback as (...args: never[]) => void, delay, ...(args as never[]));
+  }) as typeof setTimeout;
   await mount();
-  const silentSince = Date.now();
-  while (host.querySelector("main")?.getAttribute("data-link") === "connecting" && Date.now() - silentSince < 2000) {
-    await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
-  }
+  assert(expireGrace, "the first-connect grace timer is scheduled");
+  const runGrace = expireGrace as () => void;
+  await React.act(async () => { runGrace(); });
+  globalThis.setTimeout = nativeSetTimeout;
   assert(host.querySelector("main")?.getAttribute("data-link") === "reconnecting", "a silent first attempt becomes an outage after its grace");
   await React.act(async () => { emit(`event: master\ndata: ${JSON.stringify(snapshot("m-next"))}\n\n`); });
-  await settle();
   assert(host.querySelector("main")?.getAttribute("data-link") === "live", "a late first frame still goes live");
   // An empty hosted app thread has no persisted thread id yet. Its selected
   // conversation must be proved by the stream before live text can appear.
@@ -176,7 +176,6 @@ async function main() {
     return React.createElement("main", { "data-link": link }, preview);
   }
   await React.act(async () => { root.render(React.createElement(FreshHarness)); });
-  await settle();
   const freshSnapshot: MasterState = {
     ...snapshot("m-fresh"),
     turn: { state: "working", message: "m-fresh", conversation: "conv-fresh" },
@@ -186,12 +185,10 @@ async function main() {
   await React.act(async () => {
     emit(`event: master\ndata: ${JSON.stringify({ ...freshSnapshot, session: { id: "other-conversation" } })}\n\nevent: preview\ndata: {"text":"foreign text"}\n\n`);
   });
-  await settle();
   assert(host.querySelector("main")?.getAttribute("data-link") === "reconnecting" && !host.textContent?.includes("foreign text"), "an empty thread refuses a mismatched session and its preview");
   await React.act(async () => {
     emit(`event: master\ndata: ${JSON.stringify(freshSnapshot)}\n\nevent: preview\ndata: {"text":"first live answer"}\n\n`);
   });
-  await settle();
   assert(host.querySelector("main")?.getAttribute("data-link") === "live" && host.textContent?.includes("first live answer"), "a proved empty app thread shows its first live answer");
 
   // Warm masterConversation: steady-state WS master frames update turn/queue
@@ -239,7 +236,6 @@ async function main() {
     return React.createElement("main", { "data-link": link });
   }
   await React.act(async () => { root.render(React.createElement(WarmHarness)); });
-  await settle();
   const warmSameIdentity: MasterState = {
     alias: "master",
     identity: { name: null, tone: null, look: "robot", revision: "fixture" },
@@ -261,7 +257,6 @@ async function main() {
     emit(`event: master\ndata: ${JSON.stringify(warmSameIdentity)}\n\n`);
     emit(`event: master\ndata: ${JSON.stringify({ ...warmSameIdentity, turn: null })}\n\n`);
   });
-  await settle();
   assert(masterFetchCount() === 1, `steady-state master frames skip redundant GET /api/master/state (got ${masterFetchCount()})`);
   assert(warmConvMaster.get().data?.turn === null && warmConvMaster.get().data?.actor_identity?.identity.revision === 5, "live turn updates apply in place");
 
@@ -277,13 +272,11 @@ async function main() {
   await React.act(async () => {
     emit(`event: master\ndata: ${JSON.stringify(warmStaleIdentity)}\n\n`);
   });
-  await settle();
   assert(masterFetchCount() === 2, `mismatched actor_identity triggers one reconciliation fetch (got ${masterFetchCount()})`);
   assert(warmConvMaster.get().data?.actor_identity?.identity.revision === 5, "canonical actor_identity revision 5 is never rolled back");
   await React.act(async () => {
     emit(`event: master\ndata: ${JSON.stringify({ ...warmStaleIdentity, turn: null })}\n\n`);
   });
-  await settle();
   assert(masterFetchCount() === 2, `repeated frames from same pinned stream do not re-fetch (got ${masterFetchCount()})`);
   await React.act(async () => {
     emit(`event: entry\ndata: ${JSON.stringify({ ...entry(70), payload: { cloud_agent: {} } })}\n\n`);
@@ -291,14 +284,12 @@ async function main() {
     emit(`id: 71\nevent: entry\ndata: ${JSON.stringify(entry(71))}\n\n`);
     emit(`event: cloud_withheld\ndata: {"cloud_withheld":"revoked"}\n\nevent: cloud_withheld\ndata: {"cloud_withheld":null}\n\n`);
   });
-  await settle();
   assert(host.querySelector("main")?.getAttribute("data-link") === "reconnecting" &&
     !warm.get().data?.entries.some((e) => e.seq === 71), "a rejected projection cannot add a durable tool result");
   await React.act(async () => {
     emit(`event: master\ndata: ${JSON.stringify(warmSameIdentity)}\n\n`);
     emit(`event: entry\ndata: ${JSON.stringify(entry(72))}\n\n`);
   });
-  await settle();
   assert(warm.get().data?.entries.some((e) => e.seq === 72), "a matching snapshot reopens the live thread");
   assert(warm.get().data?.cloudWithheld === "revoked" && !warm.get().data?.entries.some((e) => e.seq === 70),
     "a rejected stream can revoke cloud history but cannot restore it");

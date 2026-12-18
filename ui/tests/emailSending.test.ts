@@ -1,4 +1,4 @@
-export {};
+import { waitForDom } from "./waitForDom";
 /**
  * Settings → Connections → Email, mounted.
  * One page chooses the CRM sender (SMTP or hosted AgenticOS), binds or
@@ -62,7 +62,7 @@ async function mount(world: World, viewer = { operator: true, readOnly: false },
   for (const name of ["addEventListener", "removeEventListener"])
     Object.defineProperty(globalThis, name, { value: win[name].bind(win), configurable: true });
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true, configurable: true });
-  Object.defineProperty(globalThis, "requestAnimationFrame", { value: (fn: () => void) => setTimeout(fn, 0), configurable: true });
+  Object.defineProperty(globalThis, "requestAnimationFrame", { value: win.requestAnimationFrame.bind(win), configurable: true });
   const loader = require("module"), originalRequire = loader.prototype.require;
   loader.prototype.require = function (this: unknown, id: string) {
     if (id.endsWith(".css")) return {};
@@ -157,14 +157,10 @@ world.origin = { unsubscribe_origin: body.unsubscribe_origin, stored: body.unsub
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  const flush = () => React.act(async () => { await sleep(0); });
+  const flush = () => React.act(async () => { await Promise.resolve(); });
   const settle = async (check: () => void, budget = 6000) => {
-    const end = Date.now() + budget;
-    for (;;) {
-      await flush();
-      try { check(); return; } catch (e) { if (Date.now() > end) throw e; await sleep(60); }
-    }
+    await flush();
+    await waitForDom(check, budget);
   };
   const click = async (el: Element | null | undefined) => {
     assert(el, "click target exists");
@@ -189,7 +185,8 @@ world.origin = { unsubscribe_origin: body.unsubscribe_origin, stored: body.unsub
     Array.from(host.querySelectorAll("button.settings-row")).find((b) => b.querySelector("b")?.textContent === name);
   const closeDrawer = async () => {
     await click(Array.from(document.querySelectorAll("button")).find((b) => /close/i.test(b.getAttribute("aria-label") ?? b.textContent ?? "")));
-    await sleep(320);
+    const closing = document.querySelector("[data-drawer][data-closing]");
+    if (closing) await React.act(async () => { closing.dispatchEvent(new Event("transitionend", { bubbles: true })); });
     await flush();
   };
   const mainText = () => {
@@ -205,7 +202,6 @@ world.origin = { unsubscribe_origin: body.unsubscribe_origin, stored: body.unsub
     open,
     rowFor,
     closeDrawer,
-    sleep,
     flush,
     React,
     mainText,

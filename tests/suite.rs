@@ -737,8 +737,11 @@ jobs:
 // The hosted row reader is covered in src/delivery/hosted_gate.rs.
 mod cad2081_workflow_verdicts {
     use serde_json::{json, Value};
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::io::{BufRead, BufReader, Write};
     use std::path::{Path, PathBuf};
-    use std::process::Command;
+    use std::process::{Child, ChildStdout, Command, Stdio};
 
     const STUB: &str = include_str!("fixtures/cad2081_gate_stub.py");
     /// CAD-2257: a `cadence` that answers the ticket scope route (`audit scope`, and the
@@ -778,8 +781,22 @@ sys.exit(p.returncode)
         [principals.svc_spec]\nkind = \"spec-security\"\n\
         workflow = \".github/workflows/review-spec.yml\"\n";
 
+    struct DirectGate {
+        child: Child,
+        stdout: BufReader<ChildStdout>,
+    }
+
+    impl Drop for DirectGate {
+        fn drop(&mut self) {
+            drop(self.child.stdin.take());
+            let _ = self.child.wait();
+        }
+    }
+
     struct Fixture {
         dir: tempfile::TempDir,
+        direct: RefCell<Option<DirectGate>>,
+        touched: RefCell<HashMap<String, String>>,
         base: String,
         head: String,
         self_edit_head: String,
@@ -912,6 +929,8 @@ sys.exit(p.returncode)
             let head = commit(d, "an allowlisted change");
             Fixture {
                 dir,
+                direct: RefCell::new(None),
+                touched: RefCell::new(HashMap::new()),
                 base,
                 head,
                 self_edit_head,
@@ -938,11 +957,18 @@ sys.exit(p.returncode)
 
         /// A head off the PR's base that adds or rewrites only `path`.
         fn touch(&self, path: &str) -> String {
+            if let Some(head) = self.touched.borrow().get(path) {
+                return head.clone();
+            }
             let name: String = path
                 .chars()
                 .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
                 .collect();
-            self.make_head(&format!("touch-{name}"), |d| put(d, path, "// x\n"))
+            let head = self.make_head(&format!("touch-{name}"), |d| put(d, path, "// x\n"));
+            self.touched
+                .borrow_mut()
+                .insert(path.to_owned(), head.clone());
+            head
         }
 
         /// A branch that merged main's tip and then put `restore` back to its old copy,
@@ -1067,34 +1093,26 @@ sys.exit(p.returncode)
                    {"github_login": "bob", "subject_id": "usr_bob"}])
         }
 
+        /// Enable the in-process command adapters for a repeated scenario matrix.
+        fn use_direct_gate(&self) {
+            let mut command = Command::new("python3");
+            command
+                .arg(crate::repo_root().join("tests/fixtures/cad2081_direct.py"))
+                .arg(crate::repo_root())
+                .current_dir(self.work())
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("HOME", self.dir.path())
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped());
+            let mut child = cadence_agent::reaper::spawn(&mut command).unwrap();
+            let stdout = BufReader::new(child.stdout.take().unwrap());
+            *self.direct.borrow_mut() = Some(DirectGate { child, stdout });
+        }
+
         /// Run the real gate in dry-run mode: (exit code, stdout, stderr).
         fn gate(&self, case: &Scenario) -> (i32, String, String) {
-            let bin = self.dir.path().join(".stubs");
-            std::fs::create_dir_all(&bin).unwrap();
-            for name in ["gh", "cadence"] {
-                let path = bin.join(name);
-                std::fs::write(&path, STUB).unwrap();
-                std::fs::set_permissions(
-                    &path,
-                    std::os::unix::fs::PermissionsExt::from_mode(0o755),
-                )
-                .unwrap();
-            }
-            if case.scope.is_some() {
-                let real = bin.join("real");
-                std::fs::create_dir_all(&real).unwrap();
-                for (path, text) in [
-                    (real.join("cadence"), STUB),
-                    (bin.join("cadence"), SCOPE_CADENCE),
-                ] {
-                    std::fs::write(&path, text).unwrap();
-                    std::fs::set_permissions(
-                        &path,
-                        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-                    )
-                    .unwrap();
-                }
-            }
             let head = case.head.clone().unwrap_or_else(|| self.head.clone());
             let mut by_ref = serde_json::Map::new();
             by_ref.insert(
@@ -1123,6 +1141,57 @@ sys.exit(p.returncode)
                     case.identities.clone().unwrap_or_else(Self::identities) },
             });
             let scenario_path = self.dir.path().join(".scenario.json");
+            if let Some(direct) = self.direct.borrow_mut().as_mut() {
+                let mut args = vec![
+                    "7".to_string(),
+                    "--head".into(),
+                    head.clone(),
+                    "--repo".into(),
+                    REPO.into(),
+                    "--dry-run".into(),
+                    "--notes-dir".into(),
+                    "/nonexistent".into(),
+                ];
+                args.extend(case.extra_args.iter().cloned());
+                let request = json!({"scenario": scenario, "args": args});
+                let stdin = direct.child.stdin.as_mut().unwrap();
+                serde_json::to_writer(&mut *stdin, &request).unwrap();
+                writeln!(stdin).unwrap();
+                stdin.flush().unwrap();
+                let mut line = String::new();
+                assert_ne!(
+                    direct.stdout.read_line(&mut line).unwrap(),
+                    0,
+                    "direct gate exited"
+                );
+                return serde_json::from_str(&line).unwrap();
+            }
+            let bin = self.dir.path().join(".stubs");
+            std::fs::create_dir_all(&bin).unwrap();
+            for name in ["gh", "cadence"] {
+                let path = bin.join(name);
+                std::fs::write(&path, STUB).unwrap();
+                std::fs::set_permissions(
+                    &path,
+                    std::os::unix::fs::PermissionsExt::from_mode(0o755),
+                )
+                .unwrap();
+            }
+            if case.scope.is_some() {
+                let real = bin.join("real");
+                std::fs::create_dir_all(&real).unwrap();
+                for (path, text) in [
+                    (real.join("cadence"), STUB),
+                    (bin.join("cadence"), SCOPE_CADENCE),
+                ] {
+                    std::fs::write(&path, text).unwrap();
+                    std::fs::set_permissions(
+                        &path,
+                        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+                    )
+                    .unwrap();
+                }
+            }
             std::fs::write(&scenario_path, serde_json::to_vec(&scenario).unwrap()).unwrap();
             let script: PathBuf = crate::repo_root().join("scripts/enqueue-reviewed");
             let out = cadence_agent::reaper::output(
@@ -2316,6 +2385,7 @@ sys.exit(p.returncode)
     #[test]
     fn instruction_files_and_dot_paths_are_never_eligible_whatever_the_list_says() {
         let f = Fixture::new();
+        f.use_direct_gate();
         for list in ["design-plans/**", "**"] {
             let case = |head: String| {
                 let mut case = unapproved(&f, head);
@@ -2539,6 +2609,7 @@ sys.exit(p.returncode)
         let (code, stdout, stderr) = f.gate(&routine(vec![f.std(), f.spec()]));
         assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
         assert!(stdout.contains("class: human"), "{stdout}");
+        f.use_direct_gate();
 
         // Without the approval the workflow rows carry, it refuses.
         let mut unapproved = routine(vec![f.std(), f.spec()]);
@@ -2715,6 +2786,7 @@ sys.exit(p.returncode)
         }
         assert!(!stdout.contains("EXCEPTION"), "{stdout}");
         assert!(!stdout.contains("routine outcome:"), "{stdout}");
+        f.use_direct_gate();
 
         // Reviews missing. A dispatch is named only for a review not yet filed.
         let said = check(
@@ -2780,7 +2852,9 @@ sys.exit(p.returncode)
         check(
             "the author's login beside two workflow passes",
             routine(vec![by_author, f.std(), f.spec()]),
-            &["verdict by authorlogin (20261103-000300-author.md) is not independent: the owner attested that login as the PR author"],
+            &[
+                "verdict by authorlogin (20261103-000300-author.md) is not independent: the owner attested that login as the PR author",
+            ],
         );
         let by_second_login = f.owner(
             "20261103-000300-author.md",
@@ -2792,7 +2866,9 @@ sys.exit(p.returncode)
         check(
             "the author's principal under another login beside two workflow passes",
             routine(vec![by_second_login, f.std(), f.spec()]),
-            &["verdict by secondlogin (20261103-000300-author.md) is not independent: its principal is the PR author's (usr_author)"],
+            &[
+                "verdict by secondlogin (20261103-000300-author.md) is not independent: its principal is the PR author's (usr_author)",
+            ],
         );
 
         // A row that only claims or only names the workflow is neither.
@@ -3127,6 +3203,15 @@ sys.exit(p.returncode)
                 )));
             }
         };
+
+        // Exercise the executable as well as the repeated in-process policy path.
+        passes("executable good case", good_case());
+        exactly(
+            "executable invalid comment",
+            saying("not a QA pass"),
+            &[EXACT, NO_QA],
+        );
+        f.use_direct_gate();
 
         // The good case, as GitHub's web form stores it, and with the report around it.
         passes("the good case", good_case());
@@ -4418,6 +4503,7 @@ sys.exit(p.returncode)
         #[test]
         fn a_case_alias_of_a_protected_path_never_reaches_class_auto() {
             let f = Fixture::new();
+            f.use_direct_gate();
             for path in ALIASES {
                 // Under the real list, and under a wide served list.
                 operator(&f, case_on(&f, f.touch(path), f.base_files()), &[*path]);
@@ -4737,6 +4823,7 @@ sys.exit(p.returncode)
         #[test]
         fn trigger_list_paths_size_deletes_renames_and_mode_changes_still_need_the_operator() {
             let f = Fixture::new();
+            f.use_direct_gate();
             for list in [AUTO_LIST, EVERYTHING] {
                 // Risk trigger-list paths (4, 7 and exact names), listed or not.
                 for path in [
@@ -7939,8 +8026,13 @@ mod cad2009_hosted_app_acceptance {
                         }
                         let header = String::from_utf8(header).unwrap();
                         let mut lines = header.split("\r\n");
-                        assert_eq!(lines.next().unwrap(), format!(
-                            "POST /__platform/hosted-cadence/{WORKSPACE}/app-installations{} HTTP/1.1", mutation.suffix()));
+                        assert_eq!(
+                            lines.next().unwrap(),
+                            format!(
+                                "POST /__platform/hosted-cadence/{WORKSPACE}/app-installations{} HTTP/1.1",
+                                mutation.suffix()
+                            )
+                        );
                         let mut length = None;
                         let mut authorization = None;
                         for line in lines.filter(|line| !line.is_empty()) {
@@ -8215,10 +8307,16 @@ mod cad2009_hosted_app_acceptance {
                                         status = code_status;
                                         let message = match (status, code) {
                                             (400, "invalid_request") => "Enter a valid app action.",
-                                            (403, "owner_only") => "Current owner authority is required.",
+                                            (403, "owner_only") => {
+                                                "Current owner authority is required."
+                                            }
                                             (404, "not_found") => "This app is not available.",
-                                            (409, "operation_not_dispatched") => "The operation was cancelled or workspace authority changed.",
-                                            (409, "release_unavailable") => "This app release is not available to install.",
+                                            (409, "operation_not_dispatched") => {
+                                                "The operation was cancelled or workspace authority changed."
+                                            }
+                                            (409, "release_unavailable") => {
+                                                "This app release is not available to install."
+                                            }
                                             _ => panic!("not a source-proven pre-effect control"),
                                         };
                                         envelope = json!({"ok": false, "error": {
@@ -8495,7 +8593,10 @@ mod cad2009_hosted_app_acceptance {
                         };
                         // Existing unusable-response cases omit the header;
                         // new controls select their explicit correlation header.
-                        let _ = write!(stream, "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {advertised}\r\nConnection: close\r\n{extra}\r\n");
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {advertised}\r\nConnection: close\r\n{extra}\r\n"
+                        );
                         let _ = stream.write_all(&bytes);
                         let _ = stream.flush();
                     } else if descriptors[1].revents != 0 {
@@ -8641,7 +8742,9 @@ mod cad2009_hosted_app_acceptance {
                     let mut lines = header.split("\r\n");
                     assert_eq!(
                         lines.next().unwrap(),
-                        format!("POST /__platform/hosted-cadence/{WORKSPACE}/local-assignments/hla_test/reassign HTTP/1.1")
+                        format!(
+                            "POST /__platform/hosted-cadence/{WORKSPACE}/local-assignments/hla_test/reassign HTTP/1.1"
+                        )
                     );
                     let mut length = None;
                     let mut authorization = None;
@@ -8977,8 +9080,14 @@ mod cad2009_hosted_app_acceptance {
             issued, 1,
             "the one-shot session was not issued exactly once"
         );
-        assert_eq!(requests, ["/v1/hosted-cadence/device/code", "/v1/hosted-cadence/device/token"],
-        "registration must neither request fresh consent nor replay/renew/revoke the issued grant");
+        assert_eq!(
+            requests,
+            [
+                "/v1/hosted-cadence/device/code",
+                "/v1/hosted-cadence/device/token"
+            ],
+            "registration must neither request fresh consent nor replay/renew/revoke the issued grant"
+        );
         assert!(
             fs::symlink_metadata(&protected)
                 .unwrap()
@@ -9513,7 +9622,11 @@ mod cad2009_hosted_app_acceptance {
                 for fault in [BlockerFault::None, BlockerFault::ForeignApp] {
                     let reply = Reply::Action4xx(Action4xxReply::Blocking(state, fault));
                     let (output, requests, effects) = fixture.exercise_counted(mutation, reply);
-                    assert_eq!(requests, vec![mutation.body()], "{mutation:?}/{state}/{fault:?}: no replay, substituted action or extra catalogue read");
+                    assert_eq!(
+                        requests,
+                        vec![mutation.body()],
+                        "{mutation:?}/{state}/{fault:?}: no replay, substituted action or extra catalogue read"
+                    );
                     assert_eq!(
                         effects,
                         vec![mutation.body()],
@@ -11202,7 +11315,9 @@ mod cad2088_review_workflows {
     // A marker followed by lines that would be workflow commands if a log
     // ever printed them, with every line terminator JavaScript knows.
     fn inj() -> String {
-        format!("{M}\n::error::{M}\n::warning::{M}\r::warning::{M}\u{2028}::error::{M}\u{2029}::notice::{M}")
+        format!(
+            "{M}\n::error::{M}\n::warning::{M}\r::warning::{M}\u{2028}::error::{M}\u{2029}::notice::{M}"
+        )
     }
 
     // A scripted fetch. Routes are matched by URL substring, in order; each
@@ -12402,8 +12517,12 @@ if (mode === 'keys') {
     #[test]
     fn prepare_refuses_an_unreadable_diff_or_an_oversize_text_before_any_model_call() {
         let one = "diff --git a/src/a.rs b/src/a.rs\nindex 1..2 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,1 +1,2 @@\n fn a() {}\n+fn b() {}\n";
-        let binary = format!("{one}diff --git a/img.png b/img.png\nnew file mode 100644\nindex 0000000..1111111\nBinary files /dev/null and b/img.png differ\n");
-        let git_binary = format!("{one}diff --git a/img.png b/img.png\nnew file mode 100644\nindex 0000000..1111111\nGIT binary patch\nliteral 0\n");
+        let binary = format!(
+            "{one}diff --git a/img.png b/img.png\nnew file mode 100644\nindex 0000000..1111111\nBinary files /dev/null and b/img.png differ\n"
+        );
+        let git_binary = format!(
+            "{one}diff --git a/img.png b/img.png\nnew file mode 100644\nindex 0000000..1111111\nGIT binary patch\nliteral 0\n"
+        );
         let short_hunk = "diff --git a/src/a.rs b/src/a.rs\nindex 1..2 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,3 +1,4 @@\n fn a() {}\n+fn b() {}\n".to_string();
         let no_newline = one.trim_end().to_string();
         let cases: Vec<(&str, Value, u32, &str)> = vec![
@@ -12608,7 +12727,9 @@ if (mode === 'keys') {
         // JavaScript's `^` in a multiline regex also matches after CR, U+2028 and U+2029.
         for wf in all() {
             for (name, sep) in [("CR", "\r"), ("U+2028", "\u{2028}"), ("U+2029", "\u{2029}")] {
-                let diff = format!("diff --git a/src/a.rs b/src/a.rs\nindex 1..2 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,1 +1,2 @@\n fn a() {{}}\n+x{sep}diff --git a/fake b/fake\n");
+                let diff = format!(
+                    "diff --git a/src/a.rs b/src/a.rs\nindex 1..2 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,1 +1,2 @@\n fn a() {{}}\n+x{sep}diff --git a/fake b/fake\n"
+                );
                 let mut w = world(&wf);
                 w["diff"] = json!(diff);
                 w["cmp"]["files_n"] = json!(2);
@@ -13444,7 +13565,9 @@ if (mode === 'keys') {
                     world_edit(Box::new({
                         let p = p.clone();
                         move |w| {
-                            w["diff"] = json!(format!("diff --git a/x b/x\nnew file mode 100644\nBinary files /dev/null and b/{p} differ\n"));
+                            w["diff"] = json!(format!(
+                                "diff --git a/x b/x\nnew file mode 100644\nBinary files /dev/null and b/{p} differ\n"
+                            ));
                             w["cmp"]["files_n"] = json!(1);
                         }
                     })),
@@ -16910,84 +17033,90 @@ mod cad2102_paid_read_unknown {
             let (send, calls) = mpsc::channel();
             let stop = Arc::new(AtomicBool::new(false));
             let thread_stop = Arc::clone(&stop);
-            let thread = std::thread::spawn(move || loop {
-                // Blocking accept; Drop wakes this with one sentinel
-                // connection, consumed before any frame is read.
-                let (mut stream, _) = listener.accept().expect("stub daemon accept");
-                if thread_stop.load(Ordering::SeqCst) {
-                    return;
-                }
-                // The real daemon serves several frames on one connection; the
-                // CLI keeps one connection for the listing and the paid call.
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let thread = std::thread::spawn(move || {
                 loop {
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap() == 0 {
-                        break;
+                    // Blocking accept; Drop wakes this with one sentinel
+                    // connection, consumed before any frame is read.
+                    let (mut stream, _) = listener.accept().expect("stub daemon accept");
+                    if thread_stop.load(Ordering::SeqCst) {
+                        return;
                     }
-                    let frame: Value =
-                        serde_json::from_str(&line).expect("stub daemon request frame");
-                    match frame["method"].as_str() {
-                        Some("platform_tools") => {
-                            let answer = json!({
-                                "ok": true,
-                                "result": tools_listing(connected_read_recovery)
-                            });
-                            writeln!(stream, "{answer}").unwrap();
+                    // The real daemon serves several frames on one connection; the
+                    // CLI keeps one connection for the listing and the paid call.
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).unwrap() == 0 {
+                            break;
                         }
-                        Some("platform_call") => {
-                            if send.send(frame["params"].clone()).is_err() {
-                                return;
+                        let frame: Value =
+                            serde_json::from_str(&line).expect("stub daemon request frame");
+                        match frame["method"].as_str() {
+                            Some("platform_tools") => {
+                                let answer = json!({
+                                    "ok": true,
+                                    "result": tools_listing(connected_read_recovery)
+                                });
+                                writeln!(stream, "{answer}").unwrap();
                             }
-                            match &mode {
-                                StubMode::Lost => {
-                                    let _ = stream.shutdown(std::net::Shutdown::Both);
-                                    break;
+                            Some("platform_call") => {
+                                if send.send(frame["params"].clone()).is_err() {
+                                    return;
                                 }
-                                StubMode::NullReceipt => {
-                                    writeln!(
-                                        stream,
-                                        "{}",
-                                        json!({"ok": true, "result": {
+                                match &mode {
+                                    StubMode::Lost => {
+                                        let _ = stream.shutdown(std::net::Shutdown::Both);
+                                        break;
+                                    }
+                                    StubMode::NullReceipt => {
+                                        writeln!(
+                                            stream,
+                                            "{}",
+                                            json!({"ok": true, "result": {
+                                                "result": "executed",
+                                                "effect": "read",
+                                                "platform_result": null
+                                            }})
+                                        )
+                                        .unwrap();
+                                    }
+                                    StubMode::Malformed => {
+                                        writeln!(
+                                            stream,
+                                            "{}",
+                                            json!({"error": {"kind": "rejected"}})
+                                        )
+                                        .unwrap();
+                                    }
+                                    StubMode::Oversized => {
+                                        // A structurally valid success receipt padded
+                                        // past the 4 MiB frame bound. The client may
+                                        // close mid-write; that broken pipe is expected.
+                                        let blob = "x".repeat(5 * 1024 * 1024);
+                                        let frame = json!({"ok": true, "result": {
                                             "result": "executed",
                                             "effect": "read",
-                                            "platform_result": null
-                                        }})
-                                    )
-                                    .unwrap();
-                                }
-                                StubMode::Malformed => {
-                                    writeln!(stream, "{}", json!({"error": {"kind": "rejected"}}))
-                                        .unwrap();
-                                }
-                                StubMode::Oversized => {
-                                    // A structurally valid success receipt padded
-                                    // past the 4 MiB frame bound. The client may
-                                    // close mid-write; that broken pipe is expected.
-                                    let blob = "x".repeat(5 * 1024 * 1024);
-                                    let frame = json!({"ok": true, "result": {
-                                        "result": "executed",
-                                        "effect": "read",
-                                        "platform_result": {
-                                            "ok": true,
-                                            "data": {
-                                                "effect": "read",
-                                                "price": {
-                                                    "currency": "USD",
-                                                    "scale": 6,
-                                                    "amount": "0.000250"
-                                                },
-                                                "result": { "blob": blob },
-                                                "repeated": false
+                                            "platform_result": {
+                                                "ok": true,
+                                                "data": {
+                                                    "effect": "read",
+                                                    "price": {
+                                                        "currency": "USD",
+                                                        "scale": 6,
+                                                        "amount": "0.000250"
+                                                    },
+                                                    "result": { "blob": blob },
+                                                    "repeated": false
+                                                }
                                             }
-                                        }
-                                    }});
-                                    let _ = writeln!(stream, "{frame}");
+                                        }});
+                                        let _ = writeln!(stream, "{frame}");
+                                    }
                                 }
                             }
-                        }
-                        other => {
-                            panic!("CAD-2102 stub daemon got {other:?}: {frame}");
+                            other => {
+                                panic!("CAD-2102 stub daemon got {other:?}: {frame}");
+                            }
                         }
                     }
                 }
@@ -20098,8 +20227,8 @@ fn cad224_completed_plain_dispatch_compares_full_approved_scope() {
         .unwrap();
     let revision = |previous: &str| {
         format!(
-        "---\ntitle: Carry capability\ngoal: Deliver capability\nintake:\n  constraints: [Preserve integration]\n  success_criteria: [Capability available]\n  unknowns: []\n  revises: {previous}\n---\n\n## Implement capability\nsources: scope\npaths: src/module.rs\nreuse: {issue}\n\n### Acceptance\n- [ ] {criterion}\n"
-    )
+            "---\ntitle: Carry capability\ngoal: Deliver capability\nintake:\n  constraints: [Preserve integration]\n  success_criteria: [Capability available]\n  unknowns: []\n  revises: {previous}\n---\n\n## Implement capability\nsources: scope\npaths: src/module.rs\nreuse: {issue}\n\n### Acceptance\n- [ ] {criterion}\n"
+        )
     };
     let second = plan::propose(
         &pm,

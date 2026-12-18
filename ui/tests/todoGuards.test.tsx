@@ -102,17 +102,13 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
   return json({});
 }) as typeof fetch;
 
-const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-// The shared detail closes through DrawerShell's exit transition (its 320ms
-// fallback when no transition runs, as in happy-dom), so a settle that waits
-// for it must let real time pass inside act.
-const tick = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 12)); });
+const flush = () => React.act(async () => { await Promise.resolve(); });
 async function settle(check: () => void) {
-  for (let i = 0; i < 80; i++) {
-    await flush();
-    await tick();
-    try { check(); return; } catch { /* keep polling */ }
-  }
+  await React.act(async () => {
+    document.querySelectorAll("[data-drawer][data-closing]").forEach((panel) => {
+      panel.dispatchEvent(new Event("transitionend", { bubbles: true }));
+    });
+  });
   await flush();
   check();
 }

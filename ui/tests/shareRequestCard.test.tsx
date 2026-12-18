@@ -77,13 +77,9 @@ const html = () => {
   const host = document.createElement("div");
   return { host, root: createRoot(host) };
 };
-const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+const flush = () => React.act(async () => { await Promise.resolve(); });
 async function settle(check: () => void) {
-  for (let i = 0; i < 80; i++) {
-    await flush();
-    try { check(); return; } catch { /* keep polling */ }
-    await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 12)); });
-  }
+  await flush();
   check();
 }
 const text = (el: Element | null) => el?.textContent?.replace(/\s+/g, " ").trim() ?? "";

@@ -93,7 +93,7 @@ async function main() {
     }
   }) as typeof fetch;
 
-  const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  const flush = () => React.act(async () => { await Promise.resolve(); });
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -111,9 +111,9 @@ async function main() {
   await React.act(async () => {
     document.querySelector<HTMLElement>('[aria-label="Close work item"]')?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   });
-  for (let i = 0; i < 60 && document.querySelector("[data-drawer]") !== null; i++) {
-    await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
-  }
+  await React.act(async () => {
+    drawer.dispatchEvent(new Event("transitionend", { bubbles: true }));
+  });
   assert(document.querySelector("[data-drawer]") === null, "closing the detail removes the overlay");
   assert(!window.location.search.includes("issue="), `closing removes only the issue selection, got ${window.location.search}`);
   const scopeAfter = readThreadsUrl(window.location.search);

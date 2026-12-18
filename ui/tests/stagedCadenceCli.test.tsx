@@ -1,4 +1,4 @@
-export {};
+import { waitForDom } from "./waitForDom";
 /**
  * AOS-679 / CAD-2544: a hosted Cadence CLI write staged from Home
  * (`tool: "cadence_cli"`), read and shown for the owner's decision.
@@ -22,6 +22,7 @@ function assert(value: unknown, why: string): asserts value {
 async function main() {
 const { Window } = require("happy-dom");
 const win = new Window({ url: "http://localhost/" });
+const armingClock = (require("./drawerArmingClock") as typeof import("./drawerArmingClock")).drawerArmingClock(win);
 for (const name of ["window", "document", "Node", "Element", "HTMLElement", "HTMLInputElement", "HTMLSelectElement", "HTMLTextAreaElement", "SVGElement", "navigator", "MutationObserver", "ResizeObserver", "Event", "MouseEvent", "KeyboardEvent", "location", "history", "sessionStorage"])
   Object.defineProperty(globalThis, name, { value: name === "window" ? win : win[name], configurable: true, writable: true });
 for (const name of ["addEventListener", "removeEventListener"])
@@ -119,22 +120,15 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
   return json({});
 }) as typeof fetch;
 
-const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-const tick = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 12)); });
+const flush = () => React.act(async () => { await Promise.resolve(); });
 async function settle(check: () => void) {
-  for (let i = 0; i < 80; i++) {
-    await flush();
-    await tick();
-    try { check(); return; } catch { /* keep polling */ }
-  }
   await flush();
-  check();
+  await waitForDom(check, 960);
 }
-const sleep = (ms: number) => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
 async function click(element: Element | undefined | null, detail = 1) {
   assert(element, "click target exists");
   const label = element.textContent?.trim();
-  if (element.closest('[data-drawer="staged"]') && (label === "Approve" || label === "Deny")) await sleep(850);
+  if (element.closest('[data-drawer="staged"]') && (label === "Approve" || label === "Deny")) await React.act(async () => { armingClock.advance(); });
   await React.act(async () => { element.dispatchEvent(new MouseEvent("click", { bubbles: true, detail } as any)); });
   await flush();
 }
@@ -241,6 +235,7 @@ async function render() {
   await v.done();
 }
 
+armingClock.restore();
 console.log("staged cadence_cli checks passed");
 }
 void main();

@@ -231,11 +231,6 @@ async function main() {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  const flush = async () => {
-    await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 25));
-    });
-  };
   const findBtn = (label: string) =>
     Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
   const setInput = async (el: HTMLInputElement | HTMLTextAreaElement, val: string) => {
@@ -251,7 +246,6 @@ async function main() {
     await React.act(async () => {
       el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
-    await flush();
   };
 
   // 1. Hosted Company Master hero + hidden Settings gear + empty-state Guided setup CTA
@@ -308,7 +302,6 @@ async function main() {
         }),
       );
     });
-    await flush();
   };
 
   await renderAgentPage(true, "master", masterObserved, true);
@@ -385,7 +378,6 @@ async function main() {
   await React.act(async () => {
     root.render(React.createElement(LocaleProvider, null, React.createElement(EditorHarness)));
   });
-  await flush();
   assert(findBtn("Refine in chat") !== undefined, "non-empty editable editor shows Refine in chat");
   assert(findBtn("Start guided setup →") === undefined, "non-empty editor hides empty-state checklist prompt");
   assert(host.querySelector(".ap-doc-count")?.textContent === "13 chars", "live char count matches text length");
@@ -429,7 +421,6 @@ async function main() {
       }),
     );
   });
-  await flush();
   assert(
     host.querySelector("textarea.ap-doc-text")?.getAttribute("placeholder")?.includes("Tell your assistant how you work"),
     "MyAssistantPage passes personal assistant placeholder",
@@ -500,7 +491,6 @@ async function main() {
       }),
     );
   });
-  await flush();
 
   assert(
     host.textContent?.includes("Run approved playbooks on a schedule or when an event happens.") &&
@@ -586,7 +576,6 @@ async function main() {
         }),
       );
     });
-    await flush();
     assert(
       host.querySelector("[data-morning-brief]") === null && !host.textContent?.includes("Daily Morning Brief"),
       `Morning Brief hides quietly on ${status}`,

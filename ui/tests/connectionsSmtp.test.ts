@@ -14,6 +14,7 @@
 declare function require(name: string): any;
 import type { ConnectionProvider } from "../src/lib/types";
 import type { act as reactAct } from "react";
+import { waitForDom } from "./waitForDom";
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`assert: ${msg}`);
@@ -22,23 +23,13 @@ function equal(a: unknown, e: unknown, msg: string) {
   if (JSON.stringify(a) !== JSON.stringify(e))
     throw new Error(`${msg}: expected ${JSON.stringify(e)}, got ${JSON.stringify(a)}`);
 }
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // React's real `act` is overloaded for sync and async callbacks; assign
 // its actual type so every caller (sync act(() => …) and awaited
 // act(async () => …)) typechecks — a hand-narrowed signature rejects
 // valid callers.
 let act: typeof reactAct;
 async function settle(fn: () => void, ms = 12000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    try {
-      fn();
-      return;
-    } catch (e) {
-      if (Date.now() > end) throw e;
-      await act(async () => sleep(25));
-    }
-  }
+  await waitForDom(fn, ms);
 }
 
 
@@ -204,7 +195,7 @@ async function main() {
   fill("Sender address", "news@example.com");
   const addBtn = () => byText("button", "Add connection") as HTMLButtonElement | null;
   await act(async () => addBtn()!.click());
-  await settle(() => assert(posts.length === 1, "one connection create posted"));
+  assert(posts.length === 1, "one connection create posted");
   equal(posts[0].body.scopes, ["email:send"], "SMTP enrolls only the send scope");
   equal(posts[0].body.shape, "smtp", "smtp shape sent");
   assert(posts[0].body.secret === undefined || posts[0].body.secret === "s3cret-password", "secret crosses only in the request body");
@@ -323,7 +314,7 @@ async function main() {
   // no host/port/tls_mode and NO scopes in the body.
   fill2("New SMTP password", "rotate-secret-1");
   await submitRotate();
-  await settle(() => assert(rotatePosts.length === 1, "rotate posted once"), 30000);
+  equal(rotatePosts.length, 1, "rotate posted once");
   const b0 = rotatePosts[0].body;
   equal(b0.secret, "rotate-secret-1", "rotate sends the new password as secret");
   assert(b0.host === undefined && b0.port === undefined && b0.tls_mode === undefined, "blank details inherit live host/port/tls — nothing sent");
@@ -339,7 +330,7 @@ async function main() {
   });
   fill2("New SMTP password", "rotate-secret-2");
   await submitRotate();
-  await settle(() => assert(rotatePosts.length === 2, "second rotate posted"), 30000);
+  equal(rotatePosts.length, 2, "second rotate posted");
   const b1 = rotatePosts[1].body;
   equal(b1.port, 587, "paired selector sends port 587");
   equal(b1.tls_mode, "starttls", "paired selector sends tls_mode starttls");
@@ -356,7 +347,7 @@ async function main() {
   fill2("Server host", "smtp2.example.com");
   fill2("New SMTP password", "rotate-secret-3");
   await submitRotate();
-  await settle(() => assert(rotatePosts.length === 3, "host-only rotate posted"), 30000);
+  equal(rotatePosts.length, 3, "host-only rotate posted");
   const b2 = rotatePosts[2].body;
   equal(b2.host, "smtp2.example.com", "a changed host is sent");
   assert(b2.port === undefined && b2.tls_mode === undefined, "host-only change inherits the live port/tls pair — none sent");
@@ -438,14 +429,14 @@ async function main() {
   set4("New SMTP password", "pw-one-two-three");
   await act(async () => replace4().click());
   await settle(() => assert((host4.textContent ?? "").includes("Enter the server host"), "missing fields are named"));
-  assert(rotatePosts3.length === 0, "nothing posts until every field is entered");
+  equal(rotatePosts3.length, 0, "nothing posts until every field is entered");
   set4("Server host", "mail.example.com");
   set4("Port & security", "implicit", "Select");
   set4("Username", "mailer");
   set4("Sender address", "news@example.com");
   set4("New SMTP password", "pw-one-two-three");
   await act(async () => replace4().click());
-  await settle(() => assert(rotatePosts3.length === 1, "full re-entry posts"));
+  equal(rotatePosts3.length, 1, "full re-entry posts");
   const full = rotatePosts3[0];
   equal(
     { host: full.host, port: full.port, tls_mode: full.tls_mode, username: full.username, sender: full.sender, secret: full.secret },
@@ -641,7 +632,7 @@ async function main() {
     await act(async () => {
       hostR.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
     });
-    await settle(() => assert(hostedPosts.length === 1, "the hosted update posted"), 30000);
+    assert(hostedPosts.length === 1, "the hosted update posted");
     globalThis.fetch = earlierFetch;
     const sent = hostedPosts[0];
     equal(sent.secret, "hosted-secret", "hosted update sends the new password");

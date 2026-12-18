@@ -11,9 +11,11 @@ import os
 import re
 import sys
 
-S = json.load(open(os.environ["CAD2081_SCENARIO"]))
-NAME = os.path.basename(sys.argv[0])
-ARGS = sys.argv[1:]
+if "S" not in globals():
+    with open(os.environ["CAD2081_SCENARIO"]) as scenario_file:
+        S = json.load(scenario_file)
+    NAME = os.path.basename(sys.argv[0])
+    ARGS = sys.argv[1:]
 RUN_URL = f"https://github.com/{S['repo']}/actions/runs/101"
 
 

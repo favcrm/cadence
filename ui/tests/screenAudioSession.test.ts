@@ -308,11 +308,14 @@ void (async () => {
     // 5. Aborting an individual callSignal mid-transcribe resolves waitForDrain immediately without hanging.
     const mountAbort2 = new AbortController();
     let hangTranscribe = true;
+    let markTranscribing!: () => void;
+    const transcribing = new Promise<void>((resolve) => { markTranscribing = resolve; });
     const origFetch = globalThis.fetch;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = typeof input === "string" ? input : input.toString();
       if (url === "/api/app-screen-audio/transcribe" && hangTranscribe) {
         return await new Promise<Response>((_resolve, reject) => {
+          markTranscribing();
           init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {
             once: true,
           });
@@ -339,7 +342,7 @@ void (async () => {
       },
       perCallAbort.signal,
     );
-    await new Promise((r) => setTimeout(r, 25));
+    await transcribing;
     perCallAbort.abort();
     const abortedUploadRes = await pendingUpload;
     check(

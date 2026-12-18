@@ -88,10 +88,8 @@ async function main() {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
-  const flush = async () => { await React.act(async () => { await new Promise((r) => setTimeout(r, 20)); }); };
   const render = async (writable: boolean, tick = 0) => {
     await React.act(async () => { root.render(React.createElement(Harness, { writable, tick })); });
-    await flush();
   };
   const area = () => host.querySelector("textarea") as HTMLTextAreaElement;
   const button = (label: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLButtonElement | undefined;
@@ -104,7 +102,6 @@ async function main() {
     const b = button(label);
     assert(b, `a ${label} button`);
     await React.act(async () => { b.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
-    await flush();
   };
   const primaries = () => host.querySelectorAll(".btn-primary").length;
 
@@ -227,7 +224,6 @@ async function main() {
   await React.act(async () => { root.unmount(); });
   const root2 = createRoot(host);
   await React.act(async () => { root2.render(React.createElement(Harness, { writable: true, tick: 9 })); });
-  await flush();
   await type("native edit");
   nativeFails = () => new ApiError("conflict", 409);
   await click("Save");
@@ -245,7 +241,6 @@ async function main() {
   await React.act(async () => { root2.unmount(); });
   const root3 = createRoot(host);
   await React.act(async () => { root3.render(React.createElement(Harness, { writable: true, tick: 10 })); });
-  await flush();
   nativeFails = null;
   nativeStored = "native text";
   reloads = 0;

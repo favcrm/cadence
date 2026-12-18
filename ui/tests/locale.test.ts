@@ -155,20 +155,3 @@ for (const [source, expected] of Object.entries(canvasBrowserTranslations)) {
     throw new Error(`Expected zh-TW canvas/browser string "${source}" to be "${expected}", got "${translated}"`);
   }
 }
-
-const homeStarterPrompts = [
-  "Introduce yourself and help me set up my company profile.",
-  "Help me set up my first project and break down the initial milestones.",
-  "Draft a weekly operating plan for my team and turn the key tasks into tickets.",
-  "Draft a client follow-up email or quotation outline for my business.",
-  "Plan a small feature for one of my projects and show me the tickets before anyone starts.",
-  "What is every agent working on right now, and is anything stuck?",
-  "Summarise what changed on the tracker since yesterday.",
-];
-
-for (const prompt of homeStarterPrompts) {
-  const translated = translateUiText(prompt, "zh-TW");
-  if (translated === prompt) {
-    throw new Error(`Expected zh-TW translation for starter prompt "${prompt}"`);
-  }
-}

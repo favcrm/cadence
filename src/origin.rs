@@ -61,6 +61,42 @@ mod tests {
         assert_eq!(slug(root), None);
     }
 
+    #[test]
+    fn new_git_blank_url_fallback_is_distinguished_from_a_literal_origin() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::{ExitStatus, Output};
+
+        for (configured, blank) in [
+            (&b"\0"[..], true),
+            (&b"old\0\0"[..], true),
+            (&b"origin\0"[..], false),
+            (&b"origin\n\0"[..], false),
+        ] {
+            let mut calls = 0;
+            let result = cadence_git::origin::read_with(Path::new("."), |_, _, _| {
+                calls += 1;
+                Some((
+                    Output {
+                        status: ExitStatus::from_raw(0),
+                        stdout: if calls == 1 {
+                            b"origin\n".to_vec()
+                        } else {
+                            configured.to_vec()
+                        },
+                        stderr: Vec::new(),
+                    },
+                    false,
+                ))
+            });
+            assert_eq!(calls, 2);
+            if blank {
+                assert!(matches!(result, OriginUrl::Blank));
+            } else {
+                assert!(matches!(result, OriginUrl::Complete(value) if value == "origin"));
+            }
+        }
+    }
+
     /// An over-limit value is present but unusable: callers must not fall
     /// into the missing-origin branch, and no truncated prefix may reach a
     /// URL parser that could name a different repository.

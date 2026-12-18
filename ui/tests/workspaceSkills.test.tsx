@@ -239,12 +239,10 @@ async function main() {
   const host = document.createElement("div");
   document.body.appendChild(host);
   let root = createRoot(host);
-  const flush = async () => { await React.act(async () => { await new Promise((r) => setTimeout(r, 20)); }); };
   const mount = async (writable: boolean, scopedRoster = false) => {
     await React.act(async () => { root.unmount(); });
     root = createRoot(host);
     await React.act(async () => { root.render(React.createElement(Harness, { writable, scopedRoster })); });
-    await flush();
   };
   const all = () => document.body.textContent ?? "";
   const button = (label: string) => [...document.body.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLButtonElement | undefined;
@@ -253,7 +251,6 @@ async function main() {
     // A real click focuses what it presses; a dialog's opener is whatever has focus.
     (el as HTMLElement).focus();
     await React.act(async () => { (el as HTMLElement).click(); });
-    await flush();
   };
   const focusedId = (): string => document.activeElement?.id ?? "";
   const row = (name: string) => host.querySelector(`[data-record-id="wskill-${name}"]`);
@@ -263,14 +260,15 @@ async function main() {
   const tabButton = (label: RegExp) => [...document.body.querySelectorAll<HTMLButtonElement>("[role=tab]")].find((b) => label.test(b.textContent ?? ""));
   const closeDrawer = async () => {
     await React.act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
-    // The drawer finishes closing on its transition, or 320 ms without one.
-    await React.act(async () => { await new Promise((r) => setTimeout(r, 360)); });
+    // Complete the drawer's exit transition without waiting for its fallback timer.
+    const closing = drawer();
+    assert(closing, "the closing drawer exists");
+    await React.act(async () => { closing.dispatchEvent(new Event("transitionend", { bubbles: true })); });
     assert(!drawer(), "the drawer closed");
   };
   const key = async (el: Element | null | undefined, k: string) => {
     assert(el, `an element to press ${k} on`);
     await React.act(async () => { el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); });
-    await flush();
   };
   const dialog = () => document.body.querySelector<HTMLElement>(".s-confirm[role=dialog]");
   const dialogButton = (label: string) => [...(dialog()?.querySelectorAll("button") ?? [])].find((b) => b.textContent === label) as HTMLButtonElement | undefined;
@@ -297,7 +295,6 @@ async function main() {
     await React.act(async () => { root.unmount(); });
     root = createRoot(host);
     await React.act(async () => { root.render(React.createElement(AgentTabBody, { tab: "skills", c })); });
-    await flush();
     return host.textContent ?? "";
   };
   for (const status of [404, 501]) {
@@ -486,9 +483,10 @@ async function main() {
   box.focus();
   await click(box, "the tone-guide toggle");
   assert(!box.disabled && box.getAttribute("aria-disabled") === "true" && document.activeElement === box, "a saving toggle stays focusable and focused");
-  holdWrite = null;
-  release();
-  await flush();
+  await React.act(async () => {
+    holdWrite = null;
+    release();
+  });
   assert(document.activeElement === toggle("tone-guide"), "the toggle keeps focus after the save");
   const assign = profileWrites[profileWrites.length - 1] as { skills: string[]; expectedRevision: number; responsibilities: string };
   assert(JSON.stringify(assign.skills) === JSON.stringify(["weekly-report", "copywriting", "tone-guide"]), "assigning appends the skill");
@@ -726,7 +724,6 @@ async function main() {
       Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value);
       el.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await flush();
   };
   const submitEditForm = async (formId: string) => {
     const form = document.body.querySelector<HTMLFormElement>(`form#${formId}`);
@@ -734,7 +731,6 @@ async function main() {
     await React.act(async () => {
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
-    await flush();
   };
 
   await mount(true);
@@ -803,7 +799,6 @@ async function main() {
         ),
       );
     });
-    await flush();
   };
 
   // Member sees drafts sorted before approved skills, no New skill button, and read-only SkillDrawer.
@@ -873,7 +868,6 @@ async function main() {
       ),
     );
   });
-  await flush();
   const options = [...host.querySelectorAll("[role=option]")].map((o) => o.textContent ?? "");
   assert(
     options.some((t) => t.includes("weekly-report")) && !options.some((t) => t.includes("pricing-check")),
@@ -933,7 +927,6 @@ async function main() {
         ),
       );
     });
-    await flush();
   };
 
   // Non-owner boundary: listProfiles never called and no assignment pickers/selects render.
@@ -1015,7 +1008,6 @@ async function main() {
     assignSelect!.value = "ap_1";
     assignSelect!.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
   });
-  await flush();
   await click(button("Assign"), "assign tone-guide to ads-agent from Used by tab");
   const usedByWrite = profileWrites.slice(writesBeforeUsedBy)[0] as { id: string; skills: string[]; expectedRevision: number };
   assert(usedByWrite.id === "ap_1" && usedByWrite.skills.includes("tone-guide"), "Used by Assign writes ads-agent profile");

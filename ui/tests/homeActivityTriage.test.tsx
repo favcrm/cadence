@@ -1,4 +1,5 @@
 import { streamFixture } from "./streamFixture";
+import { waitForDom } from "./waitForDom";
 export {};
 
 /**
@@ -82,16 +83,10 @@ async function main() {
     return json({});
   }) as typeof fetch;
 
-  const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-  const tick = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 12)); });
+  const flush = () => React.act(async () => { await Promise.resolve(); });
   async function settle(check: () => void) {
-    for (let i = 0; i < 80; i++) {
-      await flush();
-      await tick();
-      try { check(); return; } catch { /* keep polling */ }
-    }
     await flush();
-    check();
+    await waitForDom(check, 960);
   }
   async function click(element: Element | undefined | null) {
     assert(element, "click target exists");

@@ -555,7 +555,7 @@ async function main() {
 
   const flush = async () => {
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
+      await Promise.resolve();
     });
   };
 

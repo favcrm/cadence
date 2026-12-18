@@ -5,20 +5,15 @@
  */
 declare function require(name: string): any;
 import type { act as reactAct } from "react";
+import { waitForDom } from "./waitForDom";
 
 function assert(value: unknown, why: string): asserts value {
   if (!value) throw new Error(why);
 }
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let act: typeof reactAct;
 async function settle(fn: () => void, ms = 8000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    try { fn(); return; } catch (e) {
-      if (Date.now() > end) throw e;
-      await act(async () => sleep(20));
-    }
-  }
+  await act(async () => { await Promise.resolve(); });
+  await waitForDom(fn, ms);
 }
 
 async function main() {
@@ -29,7 +24,7 @@ async function main() {
   for (const name of ["addEventListener", "removeEventListener"])
     Object.defineProperty(globalThis, name, { value: win[name].bind(win), configurable: true });
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true });
-  Object.defineProperty(globalThis, "requestAnimationFrame", { value: (fn: () => void) => setTimeout(fn, 0), configurable: true });
+  Object.defineProperty(globalThis, "requestAnimationFrame", { value: win.requestAnimationFrame.bind(win), configurable: true });
   const loader = require("module"), originalRequire = loader.prototype.require;
   loader.prototype.require = function (this: unknown, id: string) {
     if (id.endsWith(".css")) return {};

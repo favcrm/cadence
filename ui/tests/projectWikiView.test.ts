@@ -1,4 +1,5 @@
 /** Exercise the shared Wiki against the daemon's real JSON shapes. */
+import { waitForDom } from "./waitForDom";
 declare function require(name: string): any;
 const { Window } = require("happy-dom");
 const win = new Window({ url: "http://localhost/projects/cadence/context" });
@@ -94,7 +95,7 @@ function renderWithNavigation(children: React.ReactNode) {
   view.render(React.createElement(NavigationProvider, { adapter: hostNavigation, children }));
 }
 const props = { project: "cadence", readOnly: false, actor: "master", onToast: () => {}, navHref: () => "/" };
-const flush = async () => { await new Promise((resolve) => setTimeout(resolve, 10)); };
+const flush = () => Promise.resolve();
 async function render(extra: Partial<typeof props> = {}) { await React.act(async () => { renderWithNavigation(React.createElement(Context, { ...props, ...extra })); await flush(); }); await React.act(flush); }
 async function go(href: string) { await React.act(async () => { navigate(href); await flush(); }); await React.act(flush); }
 async function run() {
@@ -211,10 +212,8 @@ async function run() {
   await render({ project: "assets" });
   sessionStorage.setItem("cadence.sessionKey", "synthetic-unit-tab-key");
   await go("/projects/assets/context?file=logo.png");
-  await React.act(flush);
-  const image = host.querySelector("img");
   const expectedPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aYkAAAAASUVORK5CYII=";
-  assert(image?.getAttribute("src") === expectedPng, "pasted blob uses image metadata and renders the actual PNG bytes as a data URL");
+  await waitForDom(() => assert(host.querySelector("img")?.getAttribute("src") === expectedPng, "pasted blob uses image metadata and renders the actual PNG bytes as a data URL"), 3000);
   assert(imageFetchRequests.some(({ path, headers }) => path === "projects/assets/logo.png" && new Headers(headers).get("X-Cadence-Session") === "synthetic-unit-tab-key"), "unit mock confirms the project-scoped image fetch includes this synthetic tab key (not native-auth proof)");
   await render({ project: "other" });
   assert(!host.textContent?.includes("Draft in this project"), "changing project clears prior editor state");

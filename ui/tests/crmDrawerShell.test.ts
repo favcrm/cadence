@@ -2,7 +2,7 @@
  * CAD-1052 CRM drawer shell: header, tabs, pinned footer, overflow menu,
  * in-place edit mode, scrim scope, Escape layering and focus return.
  */
-export {};
+import { waitForFocus } from "./waitForDom";
 declare function require(name: string): any;
 declare const process: any;
 
@@ -34,8 +34,7 @@ async function main() {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  const flush = () => React.act(async () => { await sleep(0); });
+  const flush = () => React.act(async () => { await Promise.resolve(); });
   const q = <T extends Element = HTMLElement>(sel: string) => host.querySelector(sel) as T | null;
   const click = async (el: Element | null | undefined) => {
     assert(el, "click target exists");
@@ -156,9 +155,19 @@ async function main() {
   assert(host.textContent?.includes("overview panel"), "cancel restores the read view");
 
   // Scrim click closes (fallback timer unmounts); focus returns to the outlet heading with no opener.
+  const nativeSetTimeout = win.setTimeout.bind(win);
+  let finishClose: (() => void) | undefined;
+  win.setTimeout = (callback: (...args: unknown[]) => void, delay: number, ...args: unknown[]) => {
+    if (delay === 260) { finishClose = () => callback(...args); return -1; }
+    return nativeSetTimeout(callback, delay, ...args);
+  };
   await click(q(".crm-drawer-scrim"));
   assert(q("[data-closing]"), "closing is marked");
-  await React.act(async () => { await sleep(420); });
+  assert(finishClose, "fallback close timer is scheduled");
+  const runFallback = finishClose as () => void;
+  await React.act(async () => { runFallback(); });
+  win.setTimeout = nativeSetTimeout;
+  await waitForFocus(heading);
   assert(closedCount() === 1, "onClose fires once");
   assert(document.activeElement === heading, "deep-linked drawer returns focus to the outlet heading, not body");
   await React.act(async () => { root.unmount(); });
@@ -250,11 +259,11 @@ async function main() {
       !parentPanel.previousElementSibling?.hasAttribute("data-closing"),
     "Escape marks only top child scrim closing",
   );
-  await React.act(async () => { await sleep(320); });
+  await React.act(async () => { childPanel.dispatchEvent(new Event("transitionend", { bubbles: true })); });
   assert(childClosed() === 1 && parentClosed() === 0, "only child unmounted on first Escape");
   assert(!parentPanel.hasAttribute("data-receded") && !parentPanel.hasAttribute("inert"), "parent clears receded and inert after child closes");
   await key("Escape");
-  await React.act(async () => { await sleep(320); });
+  await React.act(async () => { parentPanel.dispatchEvent(new Event("transitionend", { bubbles: true })); });
   assert(parentClosed() === 1, "second Escape closes parent drawer");
   await React.act(async () => { root2.unmount(); });
   host2.remove();

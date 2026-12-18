@@ -13,6 +13,7 @@ import type * as SessionModule from "../src/lib/privateSession";
 import type * as SessionKeyModule from "../src/lib/sessionKey";
 import type * as ComposerStoreModule from "../src/features/app-shell/chat/composerStore";
 import type { SseOptions, SseSubscription } from "../src/lib/sse";
+import { waitForDom } from "./waitForDom";
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -22,10 +23,6 @@ function equal(actual: unknown, expected: unknown, msg: string): void {
   const a = JSON.stringify(actual);
   const e = JSON.stringify(expected);
   if (a !== e) throw new Error(`${msg}: expected ${e}, got ${a}`);
-}
-
-async function flushUi(ms = 25): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function main(): Promise<void> {
@@ -68,11 +65,11 @@ async function main(): Promise<void> {
     Object.defineProperty(globalThis, name, { value: win[name].bind(win), configurable: true });
   }
   Object.defineProperty(globalThis, "requestAnimationFrame", {
-    value: (cb: (time: number) => void) => setTimeout(() => cb(Date.now()), 0),
+    value: win.requestAnimationFrame.bind(win),
     configurable: true,
   });
   Object.defineProperty(globalThis, "cancelAnimationFrame", {
-    value: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
+    value: win.cancelAnimationFrame.bind(win),
     configurable: true,
   });
   Object.defineProperty(globalThis, "IntersectionObserver", {
@@ -337,9 +334,9 @@ async function main(): Promise<void> {
         ),
       );
     });
-    for (let i = 0; i < 6; i += 1) await flushUi();
 
     // Check WhatsApp bubbles, Agent pill, grouping, clean subtitle, retired queued pills, and live working bubble
+    await waitForDom(() => assert(host.querySelector(".threads-live-working"), "timeline finishes loading"), 2000);
     const kicker = host.querySelector(".threads-kicker")?.textContent ?? "";
     assert(kicker === "3 members", `expected clean member count kicker without duplicate Channel, got "${kicker}"`);
     assert(host.querySelectorAll(".threads-wa-bubble.is-them").length >= 2, "incoming messages render with elevated WhatsApp card class");
@@ -377,16 +374,17 @@ async function main(): Promise<void> {
     );
 
     // Optimistic send -> immediate bubble before network -> failure Retry reusing client_id -> reconcile
-    setComposerContent("threads-human:grp_wave3", "Optimistic hello", []);
-    await flushUi();
+    await React.act(async () => {
+      setComposerContent("threads-human:grp_wave3", "Optimistic hello", []);
+    });
     const submitBtn = host.querySelector<HTMLButtonElement>('.threads-composer-card button[type="submit"]');
     assert(submitBtn !== null, "composer submit button is present");
 
     await React.act(async () => {
       submitBtn.click();
     });
-    for (let i = 0; i < 6; i += 1) await flushUi();
 
+    await waitForDom(() => assert(host.querySelector(".threads-msg-pending.is-failed"), "failed post is rendered"), 2000);
     equal(postedPayloads.length, 1, "posted optimistic message once");
     const firstClientId = postedPayloads[0]!.client_id;
     const failedBubble = host.querySelector(`.threads-msg-pending.is-failed[data-client-id="${firstClientId}"]`);
@@ -400,8 +398,8 @@ async function main(): Promise<void> {
     await React.act(async () => {
       retryBtn.click();
     });
-    for (let i = 0; i < 6; i += 1) await flushUi();
 
+    await waitForDom(() => assert(host.querySelector(".threads-msg-pending") === null, "retry is reconciled"), 2000);
     equal(postedPayloads.length, 2, "Retry sends second POST");
     equal(postedPayloads[1]!.client_id, firstClientId, "Retry reuses exact same client_id for idempotency");
     assert(host.querySelector(".threads-msg-pending") === null, "reconciles pending bubble cleanly after server post lands");
@@ -430,8 +428,8 @@ async function main(): Promise<void> {
         ),
       );
     });
-    for (let i = 0; i < 6; i += 1) await flushUi();
 
+    await waitForDom(() => assert(host.querySelector(".threads-audit-event.is-agent-failure"), "failure event is rendered"), 2000);
     equal(
       host.querySelector('[data-post-id="post-4"] [data-mention="bookkeeper"]')?.getAttribute("data-mention-status"),
       "failed",
@@ -449,7 +447,6 @@ async function main(): Promise<void> {
     await React.act(async () => {
       eventRetryBtn.click();
     });
-    for (let i = 0; i < 6; i += 1) await flushUi();
     equal(postedPayloads.length, 3, "clicking failure Retry re-posts failed prompt");
     equal(postedPayloads[2]!.body, "@bookkeeper double check Q4", "failure Retry replays exact failed prompt body");
 
@@ -478,7 +475,6 @@ async function main(): Promise<void> {
         ),
       );
     });
-    for (let i = 0; i < 4; i += 1) await flushUi();
 
     assert(ctxHost.querySelector(".threads-add-inline") === null, "inline select+Add forms removed from Details panel");
     assert(
@@ -491,7 +487,6 @@ async function main(): Promise<void> {
     await React.act(async () => {
       addButtons[0]!.click();
     });
-    for (let i = 0; i < 5; i += 1) await flushUi();
 
     const dialog = ctxHost.querySelector<HTMLDialogElement>("dialog.threads-add-dialog");
     assert(dialog !== null && (dialog.open || dialog.hasAttribute("open")), "clicking section + Add opens unified AddToChannelDialog");
@@ -508,7 +503,6 @@ async function main(): Promise<void> {
     await React.act(async () => {
       modalSubmit.click();
     });
-    for (let i = 0; i < 5; i += 1) await flushUi();
 
     equal(memberAdditions, [{ human_subject: "sub-bob" }], "unified Add dialog calls addHumanMember with human_subject");
 
@@ -538,7 +532,7 @@ async function main(): Promise<void> {
         ),
       );
     });
-    for (let i = 0; i < 4; i += 1) await flushUi();
+    await waitForDom(() => assert((host.querySelector(".threads-live-status")?.textContent ?? "").includes("Thinking…"), "thinking status is rendered"), 2000);
     assert(
       (host.querySelector(".threads-live-status")?.textContent ?? "").includes("Thinking…"),
       "shows Thinking… status before streamed tokens arrive",

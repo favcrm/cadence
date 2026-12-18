@@ -22,23 +22,14 @@
  */
 declare function require(name: string): any;
 import type { act as reactAct } from "react";
+import { waitForDom } from "./waitForDom";
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`assert: ${msg}`);
 }
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let act: typeof reactAct;
 async function settle(fn: () => void, ms = 15000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    try {
-      fn();
-      return;
-    } catch (e) {
-      if (Date.now() > end) throw e;
-      await act(async () => sleep(25));
-    }
-  }
+  await waitForDom(fn, ms);
 }
 
 type Viewer = {
@@ -195,7 +186,6 @@ async function main() {
     const sinceRetry = calls.length;
     await act(async () => retryBtn!.click());
     assert(retries === before + 1, `${name}/unavailable: retry calls the provided onRetryAccess exactly once`);
-    await act(async () => sleep(50));
     noPrivateCalls(sinceRetry, `${name}/unavailable post-retry`);
     noForbiddenUi(`${name}/unavailable post-retry`);
     assert(text().includes("Access could not be confirmed"), `${name}/unavailable: retry alone never grants`);

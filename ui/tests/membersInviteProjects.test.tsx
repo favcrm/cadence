@@ -236,7 +236,11 @@ async function main() {
   });
   await act(async () => {
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    await new Promise((resolve) => setTimeout(resolve, 300));
+  });
+  await act(async () => {
+    const closing = document.querySelector("[data-drawer][data-closing]");
+    assert(closing, "InviteDrawer begins closing");
+    closing.dispatchEvent(new Event("transitionend", { bubbles: true }));
   });
   await settle(() => {
     assert(!document.querySelector('[aria-label="Initial projects"]'), "InviteDrawer should close");
