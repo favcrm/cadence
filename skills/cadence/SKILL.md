@@ -108,6 +108,7 @@ cadence --org <org> app pending [approve <action-id> | reject <action-id>]
   3. Confirm or deny the action with the owner's code:
      `cadence --org <org> platform call board_confirm_action_code --input '{"action_id":"<id>","challenge_id":"<challenge_id>","code":"<6-digit>","decision":"approve"}'`
      (use `"decision":"deny"` with optional `"reason"` to reject).
+- **Calibrated classification and tagging (`decide`):** For routing, categorization, or policy/compliance screening over text excerpts or workspace image/PDF artifacts, inspect enabled modes with `cadence --org <org> platform tools`, locate image/PDF IDs with `cadence --org <org> artifact find`, then run `cadence --org <org> platform call decide --input '{"mode":"choose"|"tag","labels":[...],"texts":[...]}'` (or `"artifact_ids":[...]`, mutually exclusive with `texts`; max 8 labels, single modality per call: ≤4 texts/images or ≤2 PDFs; `choose` requires ≥2 labels). Surface `needs_review`, `no_match`, and `uncertain` outcomes explicitly instead of guessing.
 
 ## Who am I
 

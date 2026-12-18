@@ -288,6 +288,7 @@ export interface RecordHost {
   command(command: HostCommand): void;
   refused(reason?: ScreenRefusalReason): void;
   crmNavigation?: { location(): string | null; open(href: string): boolean };
+  onMcpConnect?: (args: ActionArgs, signal?: AbortSignal) => Promise<ActionResult | undefined>;
 }
 
 /** Validate a `connections.connect` host_command payload (`{ url: "https://..." }` only). */
@@ -472,6 +473,15 @@ export function recordServices(receipt: MountReceipt, domain: string, host: Reco
     retire() { retired = true; csv.clear(); resetCrmOpen(); },
     async call(operation: RecordCallVerb, args: ActionArgs, ui?: { signal?: AbortSignal }): Promise<ActionResult> {
       if (!permitted(operation) || !(RECORD_CALL_VERBS as readonly string[]).includes(operation)) return { ok: false, refusal: { code: "forbidden", text: "This operation is unavailable." } };
+      if (operation === "mcp.connect" && host.onMcpConnect) {
+        try {
+          const handled = await host.onMcpConnect(args, ui?.signal);
+          if (handled !== undefined) return handled;
+        } catch (error) {
+          if (ui?.signal?.aborted) return { ok: false, refusal: { code: "cancelled", text: "Request was cancelled." } };
+          return { ok: false, refusal: failed(error, operation) };
+        }
+      }
       if (operation === "media.artifact.read") return readMediaArtifact(args, ui?.signal);
       const crmLinkage = (operation === "records.show" || operation === "records.update") && Object.hasOwn(args, "waba_crm");
       const crm = crmLinkage && object(args.waba_crm) ? args.waba_crm : null;

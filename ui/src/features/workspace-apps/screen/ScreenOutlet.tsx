@@ -14,7 +14,7 @@ import CustomerSharing from "./CustomerSharing";
 import { createScreenAudioSession, type ScreenAudioSessionController } from "./screenAudioSession";
 import { cancelPendingAudioHandoff, claimPendingAudioHandoff } from "./pendingAudioHandoff";
 import { transcribeWhatsAppMedia } from "./whatsappMediaTranscribe";
-import { parseDraftImageRef, parseUploadImageRef, SOCIAL_SOURCES_INVALIDATED, textAssistMatchesSelection, type ActionResult, type AudioSessionRequest, type ScreenAudioMode, type ScreenPush, type ScreenSurfaceRole } from "./screenProtocol";
+import { parseDraftImageRef, parseUploadImageRef, SOCIAL_SOURCES_INVALIDATED, textAssistMatchesSelection, type ActionArgs, type ActionResult, type AudioSessionRequest, type ScreenAudioMode, type ScreenPush, type ScreenSurfaceRole } from "./screenProtocol";
 import { DrawerRestorer } from "./drawerRestore";
 import { SourcesInvalidator } from "./sourcesInvalidation";
 import { workspaceApps } from "../workspaceApps";
@@ -72,6 +72,8 @@ export type ScreenFailurePane = (failure: ScreenPaneState, retry: () => void) =>
 export const CustomerChatLauncher = createContext<((recordId: string, isCurrent: () => boolean) => Promise<void>) | null>(null);
 /** Optional Board top-bar container into which ScreenOutlet portals trusted customer actions. */
 export const CustomerHeaderActionsTarget = createContext<HTMLElement | null>(null);
+/** Shell-owned pre-consent + popup OAuth interceptor for `mcp.connect` calls. */
+export const McpConnectInterceptor = createContext<((args: ActionArgs, signal?: AbortSignal) => Promise<ActionResult | undefined>) | null>(null);
 
 export function CustomerChatButton({ recordId, launch }: {
   recordId: string;
@@ -215,6 +217,9 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
 }) {
   const { t, locale } = useLocale();
   const customerChat = useContext(CustomerChatLauncher);
+  const interceptMcpConnect = useContext(McpConnectInterceptor);
+  const mcpConnectRef = useRef(interceptMcpConnect);
+  mcpConnectRef.current = interceptMcpConnect;
   const presentationLocale = useRef(locale);
   presentationLocale.current = locale;
   const assistSurface = useRef({ readOnly, surfaceRole, presentation });
@@ -773,6 +778,12 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
                 return location.pathname + location.search === href;
               },
             } } : {}),
+            ...(mcpConnectRef.current
+              ? {
+                  onMcpConnect: (args, signal) =>
+                    mcpConnectRef.current ? mcpConnectRef.current(args, signal) : Promise.resolve(undefined),
+                }
+              : {}),
             command,
             refused: reason => {
               if (

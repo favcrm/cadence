@@ -52,6 +52,7 @@ import type {
   CustomMcpCreatePayload,
   CustomMcpGuideImportPayload,
   CustomMcpListPayload,
+  CustomMcpOAuthScopeMode,
   CustomMcpOAuthStartPayload,
   CustomMcpRevokePayload,
   CustomMcpToolMode,
@@ -1976,8 +1977,17 @@ export const api = {
     required_scopes?: string[];
     standing_read_profile?: string;
     return_to?: string;
+    popup?: boolean;
   }) => post<CustomMcpCreatePayload>("/api/connections/mcp", body),
-  customMcpOAuthStart: (id: string, body?: { return_to?: string }) =>
+  customMcpOAuthStart: (
+    id: string,
+    body?: {
+      return_to?: string;
+      required_scopes?: string[];
+      scope_mode?: CustomMcpOAuthScopeMode;
+      popup?: boolean;
+    },
+  ) =>
     post<CustomMcpOAuthStartPayload>(
       `/api/connections/mcp/${encodeURIComponent(id)}/oauth/start`,
       body ?? {},

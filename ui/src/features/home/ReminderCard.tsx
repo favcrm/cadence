@@ -1,12 +1,13 @@
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "../../lib/apiError";
-import { useTranslate } from "../../lib/locale";
-import { clockInZone, fmtInZone, zoneOptions } from "../../lib/timeZone";
+import { useLocaleTag, useTranslate, type Locale } from "../../lib/locale";
+import { clockInZone, validZone, zoneOptions } from "../../lib/timeZone";
+import { useVisiblePoll } from "../../lib/useVisiblePoll";
 import type { ReminderSchedule, Routine } from "../../lib/types";
 import Button from "../../ui/Button";
 import { DateCalendarInput } from "../../ui/DateCalendarInput";
-import { IconBell, IconCheck, IconEdit } from "../../ui/icons";
-import { TurnCard, type CardDensity } from "../../ui/TurnCard";
+import { IconBell, IconCalendar, IconCheck, IconEdit } from "../../ui/icons";
+import { TurnCard, type CardDensity, type CardStatus } from "../../ui/TurnCard";
 import { routinesApi } from "../agents/routinesApi";
 import { ticketReminderCondition } from "../decisions/reminderPreview";
 import { parseToolCall } from "./turnCards";
@@ -108,6 +109,16 @@ function Text({ text }: { text: string }) {
     : <p className="whitespace-pre-wrap break-words">{text}</p>;
 }
 
+function reminderTime(seconds: number, zone: string | null, locale: Locale) {
+  const timeZone = zone && validZone(zone) ? zone : "UTC";
+  const language = locale === "en" ? "en-HK" : locale;
+  const date = new Date(seconds * 1000);
+  if (!Number.isFinite(date.getTime())) return null;
+  const day = date.toLocaleDateString(language, { timeZone, day: "numeric", month: "short", year: "numeric" });
+  const time = date.toLocaleTimeString(language, { timeZone, hour: "numeric", minute: "2-digit", hour12: true, timeZoneName: "short" });
+  return `${day} · ${locale === "en" ? time.toUpperCase() : time}`;
+}
+
 function draftSchedule(schedule: ReminderSchedule | undefined): ReminderSchedule | null {
   return schedule && "at" in schedule ? { ...schedule, at: schedule.at.slice(0, 16) } : schedule ?? null;
 }
@@ -116,13 +127,17 @@ function canRepeat(state: Routine["reminder_state"]): boolean {
   return state === "posted" || state === "posted_late" || state === "missed" || state === "failed";
 }
 
-async function repeatRequest<T>(routineId: string, schedule: ReminderSchedule, send: (id: string) => Promise<T>, storageError: string): Promise<{ result: T } | null> {
-  // Serialize explicit fields in a stable order; only the digest reaches storage.
-  const normalized = "when" in schedule
+function scheduleFields(schedule: ReminderSchedule) {
+  return "when" in schedule
     ? [schedule.text, "ticket_status", schedule.when.issueId, schedule.when.toStatus]
     : "at" in schedule
       ? [schedule.text, schedule.timezone, schedule.at]
       : [schedule.text, schedule.timezone, schedule.weekday, schedule.hour, schedule.minute];
+}
+
+async function repeatRequest<T>(routineId: string, schedule: ReminderSchedule, send: (id: string) => Promise<T>, storageError: string): Promise<{ result: T } | null> {
+  // Serialize explicit fields in a stable order; only the digest reaches storage.
+  const normalized = scheduleFields(schedule);
   let key: string;
   let locks: LockManager;
   let storage: Storage;
@@ -173,7 +188,8 @@ function canFocusReminder(container: HTMLElement | null): container is HTMLEleme
   return !!container && (document.activeElement === document.body || container.contains(document.activeElement));
 }
 
-export function ReminderControls({ routine, children, onChange, startEditing = false, refreshing = false }: {
+export function ReminderControls({ routine, children, onChange, startEditing = false, refreshing = false, card }: {
+  card?: { density: CardDensity; status: CardStatus; checkStatus?: () => void };
   routine: Routine | null | undefined;
   children: ReactNode;
   onChange?: (routine: Routine | null, action: "edit" | "cancel" | "restore" | "repeat") => void;
@@ -185,19 +201,27 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
   const [draftRepeat, setDraftRepeat] = useState(startEditing);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; state: Routine["reminder_state"] } | null>(null);
   const fieldId = useId();
   const hasZone = draft !== null && "timezone" in draft;
   const zoneSuggestions = useMemo(() => hasZone
     ? zoneOptions(null).map(({ value }) => <option key={value} value={value} />)
     : null, [hasZone]);
-  const controls = useRef<HTMLDivElement>(null);
+  const controls = useRef<HTMLElement>(null);
+  const [editSource, setEditSource] = useState<ReminderSchedule>();
   const returnFocus = useRef(false);
   const state = routine?.reminder_state;
   const active = state === "scheduled" || state === "waiting";
   const completed = canRepeat(state);
   const locked = busy || refreshing || state === "posting";
-  const showDraft = !!draft && (state === "posting" || (draftRepeat === completed && (active || completed)));
+  const saved = routine?.reminder_schedule;
+  const showDraft = !!draft && !!saved && (state === "posting" || (draftRepeat === completed && (active || completed)));
+  const changedElsewhere = useMemo(() => {
+    if (!editSource || !saved || editSource === saved) return false;
+    const current = scheduleFields(saved);
+    const original = scheduleFields(editSource);
+    return original.length !== current.length || original.some((field, i) => field !== current[i]);
+  }, [editSource, saved]);
   useEffect(() => {
     if (!showDraft) return;
     const editor = controls.current;
@@ -216,23 +240,27 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
     if (!returnFocus.current || locked) return;
     returnFocus.current = false;
     if (canFocusReminder(controls.current)) {
-      controls.current.querySelector<HTMLButtonElement>("[data-reminder-actions] button")?.focus();
+      controls.current.querySelector<HTMLButtonElement>("[data-reminder-actions] button:not(.btn-ghost)")?.focus();
     }
   }, [showDraft, locked]);
-  if (!routine?.reminder_schedule || !state) return children;
+  if (!card && (!routine?.reminder_schedule || !state)) return children;
   const closeDraft = () => {
     returnFocus.current = true;
     setDraft(null);
+    setEditSource(undefined);
     setError(null);
   };
   const openDraft = () => {
     setDraftRepeat(completed);
-    setDraft(draftSchedule(routine.reminder_schedule));
+    setEditSource(completed ? undefined : saved);
+    // A due reminder can finish mid-edit. Only the explicit Repeat action
+    // carries that unsaved draft forward; never submit it as a stale Edit.
+    setDraft(completed && draft ? draft : draftSchedule(saved));
     setError(null);
     setNotice(null);
   };
   const act = async (action: "edit" | "cancel" | "restore" | "repeat", schedule?: ReminderSchedule) => {
-    if (locked) return;
+    if (locked || !routine?.reminder_schedule || (action === "edit" && changedElsewhere)) return;
     setBusy(true); setError(null); setNotice(null);
     try {
       const update = (requestId?: string) => routinesApi.update(routine.id, { reminder: { action, ...(schedule ? { schedule } : {}), ...(requestId ? { request_id: requestId } : {}) } })
@@ -253,12 +281,14 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
         response = await update();
       }
       onChange?.(response?.routine ?? routine, action);
-      closeDraft();
-      setNotice(t(action === "repeat"
+      // Undo may resume a draft suspended by a cancellation in another tab.
+      if (action !== "restore" || !draft) closeDraft();
+      const text = t(action === "repeat"
         ? response?.routine.reminder_state === "scheduled" || response?.routine.reminder_state === "waiting"
           ? "A new reminder was scheduled."
           : "The previous reminder request is no longer scheduled. You can set another reminder."
-        : action === "cancel" ? "Reminder cancelled." : action === "restore" ? "Reminder restored." : "Reminder updated."));
+        : action === "cancel" ? "Reminder cancelled." : action === "restore" ? "Reminder restored." : "Reminder updated.");
+      setNotice({ text, state: action === "repeat" ? state : response?.routine.reminder_state });
     } catch (e) {
       if (action !== "repeat") onChange?.(null, action);
       setError(e instanceof Error ? e.message : t("Could not update reminder."));
@@ -266,18 +296,23 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
     finally { setBusy(false); }
   };
   const title = t(draftRepeat ? "Repeat reminder" : "Edit reminder");
-  return <div ref={controls} className="space-y-3 min-w-0" data-reminder-controls>
-    {!showDraft && <>
-      {children}
-      {(active || completed || state === "cancelled") && <div data-reminder-actions className="flex flex-wrap gap-2 border-t border-ink-700 pt-3">
-        {active && <>
-          <Button icon={<IconEdit />} disabled={locked} onClick={openDraft}>{t("Edit")}</Button>
-          <Button variant="ghost" disabled={locked} onClick={() => void act("cancel")}>{t("Cancel reminder")}</Button>
-        </>}
-        {state === "cancelled" && <Button disabled={locked} onClick={() => void act("restore")}>{t("Undo cancellation")}</Button>}
-        {completed && <Button disabled={locked} onClick={openDraft}>{t("Set another reminder")}</Button>}
-      </div>}
-    </>}
+  const cancelled = state === "cancelled";
+  const cancel = active && <Button variant="ghost" aria-label={t("Cancel reminder")} disabled={locked} onClick={() => void act("cancel")}>
+    {card ? t("Cancel") : t("Cancel reminder")}
+  </Button>;
+  const actions = !showDraft && routine?.reminder_schedule && (active || completed || cancelled) && (
+    <div data-reminder-actions className={card ? "flex max-w-full flex-wrap justify-end gap-2" : "flex flex-wrap gap-2 border-t border-ink-700 pt-3"}>
+      {active && <>
+        {card && cancel}
+        <Button icon={<IconEdit />} disabled={locked} onClick={openDraft}>{t("Edit")}</Button>
+        {!card && cancel}
+      </>}
+      {cancelled && <Button aria-label={t("Undo cancellation")} disabled={locked} onClick={() => void act("restore")}>{t(card ? "Undo" : "Undo cancellation")}</Button>}
+      {completed && <Button disabled={locked} onClick={openDraft}>{t("Set another reminder")}</Button>}
+    </div>
+  );
+  const body = <>
+    {!showDraft && children}
     {draft && showDraft && <form noValidate aria-label={title} className="rtn-drawer-form rtn-reminder-form" onSubmit={(e) => {
       e.preventDefault();
       if (!draft.text.trim() || ("when" in draft
@@ -287,7 +322,7 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
         return;
       }
       if ("at" in draft) {
-        const original = routine.reminder_schedule;
+        const original = routine?.reminder_schedule;
         const at = !completed && original && "at" in original && original.timezone === draft.timezone && original.at.slice(0, 16) === draft.at
           ? original.at
           : zonedDateTime(draft.at, draft.timezone);
@@ -361,13 +396,30 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
           </div>
         </>}
       </div>
+      {changedElsewhere && <p role="alert" className="text-warn">{t("This reminder changed elsewhere. Go back and reopen it before saving.")}</p>}
       <div className="rtn-reminder-footer">
         <Button variant="ghost" disabled={busy} onClick={closeDraft}>{t("Back")}</Button>
-        <Button type="submit" variant="primary" icon={<IconCheck />} loading={busy} disabled={locked || (!active && !completed)}>{t(completed ? "Repeat reminder" : "Save")}</Button>
+        <Button type="submit" variant="primary" icon={<IconCheck />} loading={busy} disabled={locked || changedElsewhere || (!active && !completed)}>{t(completed ? "Repeat reminder" : "Save")}</Button>
       </div>
     </form>}
+    {card?.checkStatus && <button type="button" className="lnk justify-self-start" disabled={busy} onClick={card.checkStatus}>{t("Check status")}</button>}
     {error && <p role="alert" className="text-fail">{error}</p>}
-    {notice && <p role="status" className="text-secondary text-ink-400">{notice}</p>}
+    {notice && notice.state === state && <p role="status" className={card && !draftRepeat ? "sr-only" : "text-secondary text-ink-400"}>{notice.text}</p>}
+  </>;
+  const inlineActions = (active || cancelled) && actions;
+  if (card) return <TurnCard
+    ref={controls} data-reminder-controls data-reminder-receipt kind="reminder" label={t("Reminder")}
+    density={card.density} className="card chatcard w-full border border-ink-700" bodyClassName="chatcard-body"
+    icon={showDraft ? undefined : <IconBell />} kindLabel={showDraft ? undefined : t("Reminder")}
+    status={showDraft ? undefined : card.status} footer={completed ? actions : null}
+  >
+    {inlineActions ? <div className="flex flex-wrap items-center justify-end gap-3">
+      <div className="min-w-0 grow basis-60 space-y-1">{body}</div>
+      {inlineActions}
+    </div> : body}
+  </TurnCard>;
+  return <div ref={(node) => { controls.current = node; }} className="space-y-3 min-w-0" data-reminder-controls>
+    {body}{actions}
   </div>;
 }
 
@@ -417,6 +469,7 @@ function DeliveryActions({ id, children }: { id: string; children: ReactNode }) 
 function ReceiptCard({ receipt, density }: { receipt: Receipt; density: CardDensity }) {
   const t = useTranslate();
   const delivered = useContext(PrivateRemindersContext)?.get(receipt.id);
+  const locale = useLocaleTag();
   const [requested, setRequested] = useState(0);
   const [snapshot, setSnapshot] = useState<{ revision: string; routine: Routine | null } | null>(null);
   const refreshedDue = useRef<number | undefined>(undefined);
@@ -425,7 +478,14 @@ function ReceiptCard({ receipt, density }: { receipt: Receipt; density: CardDens
   const currentRevision = useRef(revision);
   currentRevision.current = revision;
   const lookup = snapshot?.revision === revision ? snapshot : null;
-  const routine = lookup ? lookup.routine : snapshot?.routine;
+  const routine = snapshot?.routine;
+  // A different tab can edit, cancel or restore without adding a chat entry.
+  // Use the same revision fence as delivery updates, not a second polling loop.
+  const recheck = () => {
+    generation.current++;
+    setRequested((n) => n + 1);
+  };
+  useVisiblePoll(!canRepeat(routine?.reminder_state), null, recheck);
   useEffect(() => {
     let live = true;
     let timer: number | undefined;
@@ -470,45 +530,45 @@ function ReceiptCard({ receipt, density }: { receipt: Receipt; density: CardDens
   const when = schedule ? ("when" in schedule ? schedule.when : undefined) : receipt.when;
   const zone = schedule && "timezone" in schedule ? schedule.timezone : receipt.timezone;
   const due = schedule && "at" in schedule ? Date.parse(schedule.at) / 1000 : receipt.next_due_at;
+  const date = useMemo(() => due !== null && !when && !(schedule && "weekday" in schedule)
+    ? reminderTime(due, zone, locale) : null, [due, zone, locale, when, schedule]);
   const trigger = when ? ticketReminderCondition(when, t)
     : schedule && "weekday" in schedule
       ? `${t("Weekly")} · ${t(WEEKDAYS[schedule.weekday] ?? "")} ${String(schedule.hour).padStart(2, "0")}:${String(schedule.minute).padStart(2, "0")} (${schedule.timezone})`
-      : due !== null ? `${fmtInZone(due, zone) ?? ""} (${zone ?? "UTC"})` : t("No upcoming occurrence");
-  return <TurnCard
-    data-reminder-receipt kind="reminder" label={t("Reminder")}
-    density={density} className="surface-card chatcard rounded-xl border border-ink-700 bg-ink-850" bodyClassName="chatcard-body"
+      : date ?? t("No upcoming occurrence");
+  const canCheck = state === "posting" || (state === "scheduled" && nextDue != null && nextDue > 0 && nextDue * 1000 <= Date.now())
+    || (lookup && routine && !schedule);
+  return <ReminderControls
+    card={{ density, status: { text: t(label), tone: tone === "ink" ? "muted" : tone }, checkStatus: canCheck ? recheck : undefined }}
+    refreshing={!lookup}
+    routine={routine}
+    onChange={recheck}
   >
-    <ReminderControls
-      refreshing={!lookup}
-      routine={routine}
-      onChange={() => { generation.current++; setRequested((n) => n + 1); }}
-    >
-      <div className="flex items-start gap-3">
-        <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent/10 text-accent"><IconBell size={20} /></span>
-        <div className="min-w-0 space-y-1">
-          <p className={`flex items-center gap-1 text-label font-medium ${tone === "ok" ? "text-ok" : tone === "warn" ? "text-warn" : "text-ink-400"}`}>
-            {tone === "ok" && <IconCheck />}{t(label)}
-          </p>
-          <div className="text-base font-semibold"><Text text={schedule?.text ?? receipt.text} /></div>
-          <p className="text-secondary text-ink-300 break-words">
-            {!state && <>{t("Original trigger")}: </>}{trigger}
-          </p>
-          <span className="sr-only">{t("Private Home")}</span>
-        </div>
-      </div>
-      {state === "waiting" && receipt.already_at_target && when?.issueId === receipt.when?.issueId &&
-        when?.toStatus === receipt.when?.toStatus && <p>{t("Already at this status. The reminder waits for the next change into it.")}</p>}
-    </ReminderControls>
+    <div className="min-w-0 space-y-1">
+      <div className={state === "cancelled" ? "text-secondary text-ink-400" : "turncard-title"}><Text text={schedule?.text ?? receipt.text} /></div>
+      <p className="flex items-start gap-1.5 text-secondary text-ink-400">
+        {!when && state !== "cancelled" && <IconCalendar size={14} className="mt-0.5 shrink-0" />}
+        <span className="min-w-0 break-words" title={zone ?? undefined}>
+          {lookup && !state && <>{t("Original trigger")}: </>}{trigger}
+          {date && zone && <span className="sr-only"> ({zone})</span>}
+        </span>
+      </p>
+      <span className="sr-only">{t("Private Home")}</span>
+    </div>
+    {state === "waiting" && receipt.already_at_target && when?.issueId === receipt.when?.issueId &&
+      when?.toStatus === receipt.when?.toStatus && <p>{t("Already at this status. The reminder waits for the next change into it.")}</p>}
     {routine && !routine.reminder_schedule && <p>{t("Reminder management is unavailable.")}</p>}
-    {(state === "posting" || (state === "scheduled" && nextDue != null && nextDue > 0 && nextDue * 1000 <= Date.now())) &&
-      <button type="button" className="lnk" onClick={() => setRequested((n) => n + 1)}>{t("Check status")}</button>}
     {lookup && !routine && <>
       <p role="status">{t("Could not load reminder.")}</p>
       <button type="button" className="lnk" onClick={() => setRequested((n) => n + 1)}>{t("Retry")}</button>
     </>}
-  </TurnCard>;
+  </ReminderControls>;
 }
 
 export function ReminderReceipts({ entries, density }: { entries: readonly ThreadEntry[]; density: CardDensity }) {
-  return <>{receipts(entries).map((r) => <ReceiptCard key={r.id} receipt={r} density={density} />)}</>;
+  const cards = receipts(entries);
+  if (!cards.length) return null;
+  return <div className="turn-artifacts turn-reminders">
+    {cards.map((r) => <div key={r.id}><ReceiptCard receipt={r} density={density} /></div>)}
+  </div>;
 }

@@ -66,7 +66,7 @@ function cardIcon(id: Day0ActionCardSpec["id"]) {
   }
 }
 
-function readRoleFromLocation(): string | null {
+export function readRoleFromLocation(): string | null {
   if (typeof window === "undefined") return null;
   const raw = new URLSearchParams(window.location.search).get("role")?.trim().toLowerCase();
   return raw || null;

@@ -1,0 +1,41 @@
+{
+  "role": "system",
+  "kind": "reminder",
+  "message": "morning_brief:sample:2030-02-01",
+  "created": "2030-02-01T01:00:00.000Z",
+  "text": "Morning brief · 1 Feb\nStart with project file storage to unblock the client portal launch.\nOPS-240 Project file storage\nOPS-241 Client portal launch\nOPS-258 Team calendar rollout\nOPS-263 Update the launch notes",
+  "payload": {
+    "morning_brief": {
+      "version": 1,
+      "summary": "Start with project file storage to unblock the client portal launch.",
+      "pending_approvals": 0,
+      "alerts": [],
+      "tickets": [
+        {
+          "id": "OPS-240",
+          "title": "Project file storage",
+          "detail": "OPS-245 is complete",
+          "state": "ready"
+        },
+        {
+          "id": "OPS-241",
+          "title": "Client portal launch",
+          "detail": "Waiting on OPS-240",
+          "state": "blocked"
+        },
+        {
+          "id": "OPS-258",
+          "title": "Team calendar rollout",
+          "detail": "5 open dependencies · 1 in review",
+          "state": "blocked"
+        },
+        {
+          "id": "OPS-263",
+          "title": "Update the launch notes",
+          "detail": "In review",
+          "state": "updated"
+        }
+      ]
+    }
+  }
+}
