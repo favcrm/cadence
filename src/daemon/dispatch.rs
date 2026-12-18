@@ -2,86 +2,8 @@
 
 use super::*;
 
-/// CAD-1239: explicit archive aliases, at most 50, no duplicates.
-fn archive_aliases(params: &Value) -> Result<Vec<String>> {
-    let raw = params
-        .get("aliases")
-        .and_then(Value::as_array)
-        .ok_or_else(|| Error::rejected("aliases must be an explicit array"))?;
-    if raw.is_empty() || raw.len() > 50 {
-        return Err(Error::rejected("archive batch must contain 1-50 aliases"));
-    }
-    let mut seen = std::collections::HashSet::new();
-    let mut out = Vec::new();
-    for value in raw {
-        let alias = value
-            .as_str()
-            .ok_or_else(|| Error::rejected("each archive alias must be a string"))?
-            .to_string();
-        if !seen.insert(alias.clone()) {
-            return Err(Error::rejected(format!("duplicate archive alias: {alias}")));
-        }
-        out.push(alias);
-    }
-    Ok(out)
-}
-
-fn archive_expected_digests(params: &Value) -> Result<Vec<(String, String)>> {
-    let raw = params
-        .get("expected")
-        .and_then(Value::as_array)
-        .ok_or_else(|| Error::rejected("expected must be an explicit array"))?;
-    if raw.is_empty() || raw.len() > 50 {
-        return Err(Error::rejected("archive batch must contain 1-50 aliases"));
-    }
-    let mut seen = std::collections::HashSet::new();
-    let mut out = Vec::new();
-    for value in raw {
-        let alias = value
-            .get("alias")
-            .and_then(Value::as_str)
-            .ok_or_else(|| Error::rejected("each expected entry needs alias and digest"))?
-            .to_string();
-        let digest = value
-            .get("digest")
-            .and_then(Value::as_str)
-            .ok_or_else(|| Error::rejected("each expected entry needs alias and digest"))?
-            .to_string();
-        if !seen.insert(alias.clone()) {
-            return Err(Error::rejected(format!("duplicate archive alias: {alias}")));
-        }
-        out.push((alias, digest));
-    }
-    Ok(out)
-}
-
-fn archive_expected_revs(params: &Value) -> Result<Vec<(String, i64)>> {
-    let raw = params
-        .get("expected")
-        .and_then(Value::as_array)
-        .ok_or_else(|| Error::rejected("expected must be an explicit array"))?;
-    if raw.is_empty() || raw.len() > 50 {
-        return Err(Error::rejected("restore batch must contain 1-50 aliases"));
-    }
-    let mut seen = std::collections::HashSet::new();
-    let mut out = Vec::new();
-    for value in raw {
-        let alias = value
-            .get("alias")
-            .and_then(Value::as_str)
-            .ok_or_else(|| Error::rejected("each expected entry needs alias and lifecycle_rev"))?
-            .to_string();
-        let rev = value
-            .get("lifecycle_rev")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| Error::rejected("each expected entry needs alias and lifecycle_rev"))?;
-        if !seen.insert(alias.clone()) {
-            return Err(Error::rejected(format!("duplicate restore alias: {alias}")));
-        }
-        out.push((alias, rev));
-    }
-    Ok(out)
-}
+#[path = "dispatch/handlers.rs"]
+mod handlers;
 
 pub(super) fn verify_review_binding(
     state_dir: &std::path::Path,
@@ -264,69 +186,8 @@ impl Shared {
             // records the pending update (also on disk, so a restart
             // mid-update stays drained) and stops actors claiming new
             // turns; `off` lifts both.
-            "update_drain" => {
-                self.operator_connection("update_drain", params, peer_pid)?;
-                if params["on"].as_bool() == Some(true) {
-                    // `label` names the update's owner for the report and
-                    // the banner. It is a label, not authority: the
-                    // connection is the authority (and this verb only
-                    // admits the operator), so no caller can become
-                    // another by writing it.
-                    let label = optional_str(params, "label").unwrap_or("operator");
-                    if label.is_empty()
-                        || label.len() > 200
-                        || label
-                            .chars()
-                            .any(|c| c.is_control() || c == '\n' || c == '\r')
-                    {
-                        return Err(Error::rejected(
-                            "update_drain: label must be 1..=200 characters with no control \
-                             characters",
-                        ));
-                    }
-                    let pending = crate::update::PendingUpdate {
-                        phase: optional_str(params, "phase")
-                            .unwrap_or("draining")
-                            .to_string(),
-                        target: required_str(params, "target")?.to_string(),
-                        from: optional_str(params, "from").map(str::to_string),
-                        by: label.to_string(),
-                        since: params["since"]
-                            .as_f64()
-                            .unwrap_or_else(crate::rollout::unix_now),
-                    };
-                    // CAD-561 r2: the drain is the lease holder's. The
-                    // label is caller-chosen, so without this a drain
-                    // could name anyone — and the fleet would stop for a
-                    // run that holds nothing.
-                    if !self.marker_is_the_lease_holders(&pending) {
-                        return Err(Error::rejected(format!(
-                            "update_drain: the rollout lease is not held by '{label}' — \
-                             the drain belongs to the live lease holder; claim the \
-                             lease, then drain"
-                        )));
-                    }
-                    crate::update::write_pending(&self.state_dir, &pending)?;
-                    *self.draining.lock().unwrap() = Some(pending);
-                } else {
-                    crate::update::clear_pending(&self.state_dir);
-                    *self.draining.lock().unwrap() = None;
-                }
-                self.wake();
-                Ok(json!({
-                    "draining": self.draining(),
-                    "pending_update": self.pending_update().map(|p| p.to_json()),
-                }))
-            }
-            "update_status" => {
-                let pending = self.pending_update();
-                let waiting = self.inflight_turns()?;
-                Ok(json!({
-                    "pending_update": pending.as_ref().map(|p| p.to_json()),
-                    "waiting": waiting,
-                    "waiting_count": waiting.len(),
-                }))
-            }
+            "update_drain" => self.rpc_update_drain(params, peer_pid),
+            "update_status" => self.rpc_update_status(),
             "agent_register" => self.rpc_register(params, peer_pid),
             "agent_roles" => self.rpc_agent_roles(),
             "agent_profile_create" => self.rpc_agent_profile_create(params, peer_pid),
@@ -347,85 +208,7 @@ impl Shared {
             "agent_settings_command" => self.rpc_agent_settings_command(params, peer_pid),
             "cli_settings_command" => self.rpc_cli_settings_command(params, peer_pid),
             "agent_list" => self.rpc_agent_list(params, peer_pid),
-            "agent_identity" => {
-                if !params.as_object().is_some_and(|fields| fields.is_empty()) {
-                    return Err(Error::rejected("agent identity accepts no fields"));
-                }
-                match self.caller_identity(peer_pid)? {
-                    Caller::Agent(verified) => {
-                        // CAD-792: disclose only held turns this
-                        // registration can read. `agent_reads_message`
-                        // requires the current recipient UID (a legacy
-                        // NULL UID counts only from this registration
-                        // on). A same-alias re-registration must not see
-                        // the previous registration's turn token.
-                        // CAD-375 redaction does not replace that check.
-                        let alias = verified.agent.alias.clone();
-                        let held = self.store.held_turns(&alias)?;
-                        let task_ids = held
-                            .iter()
-                            .filter_map(|message| message.task_id.as_deref())
-                            .collect::<Vec<_>>();
-                        let scope =
-                            self.project_scope_for_caller(&AgentCaller::Agent(alias.clone()));
-                        let task_issues = self.store.task_issue_bindings(&task_ids);
-                        let private_denials =
-                            self.private_job_denials_for_read(params, None, None, peer_pid);
-                        let task_scope_available = scope.as_ref().is_ok_and(Option::is_some)
-                            && task_issues.is_ok()
-                            && private_denials.is_ok();
-                        let mut running = Vec::new();
-                        for message in held {
-                            if self.store.agent_reads_message(&message, &alias)? {
-                                let mut entry = json!({
-                                    "id": message.id,
-                                    "turn_id": message.turn_id,
-                                });
-                                let task_readable = match (&scope, &task_issues, &private_denials) {
-                                    (Ok(scope @ Some(_)), Ok(issues), Ok(denied)) => {
-                                        identity::scope_allows_message(scope, &message, issues)
-                                            && !denied.hides_message(&message)
-                                    }
-                                    _ => false,
-                                };
-                                if message.task_id.is_none() || task_readable {
-                                    entry["task"] = json!(message.task_id);
-                                }
-                                // CAD-1641: the turn's own verified App stamp
-                                // is the only install/context a caller may
-                                // derive, read under the same proof as the
-                                // turn itself.
-                                if let Some(stamp) = self.store.message_app(&message.id)? {
-                                    for (key, field) in [
-                                        ("app_install_id", "install_id"),
-                                        ("app_context_id", "context_id"),
-                                    ] {
-                                        if let Some(value) = stamp.get(field) {
-                                            entry[key] = value.clone();
-                                        }
-                                    }
-                                }
-                                running.push(entry);
-                            }
-                        }
-                        let mut out = json!({"alias": alias, "running": running});
-                        if verified.agent.role == "reviewer"
-                            && verified.agent.provider == "omp"
-                            && verified.agent.endpoint_kind == "managed"
-                            && self.is_gateway_review(&verified.agent)
-                        {
-                            out["hosted_review_role"] = json!(true);
-                        }
-                        if !task_scope_available {
-                            out["task_scope_unavailable"] = json!(true);
-                        }
-                        Ok(out)
-                    }
-                    Caller::NoAgentIdentity => Err(Error::rejected(
-                        "agent identity requires a verified agent endpoint",
-                    )),
-                }
-            }
+            "agent_identity" => self.rpc_agent_identity(params, peer_pid),
             "hosted_review_refresh" => self.rpc_hosted_review_refresh(params, peer_pid),
             "hosted_local_agent_connect"
             | "hosted_local_agent_disconnect"
@@ -466,59 +249,7 @@ impl Shared {
             "agent_events" => self.rpc_events(params, peer_pid),
             // CAD-886: read-only wait with `agent_show` visibility.
             "agent_wait" => self.rpc_wait(params, peer_pid),
-            "agent_requests" => {
-                let alias = self.resolve_alias(required_str(params, "alias")?)?;
-                // A retained app endpoint can hold private run inputs in
-                // pending provider requests. Routing metadata grants no
-                // material access, including to the worker or its PM.
-                if self.store.app_material_endpoint(&alias)? {
-                    self.operator_connection_on_agent(
-                        "app pending request inspection",
-                        params,
-                        peer_pid,
-                    )?;
-                }
-                // CAD-506: a pending row carries the caller-declared
-                // input — it discloses to the operator, to the owning
-                // agent, and to the owner's PM (CAD-370's authorised
-                // reviewer; the open notice sends it here for the full
-                // input). A peer agent or an unproven caller is refused;
-                // before this, Rule::Read exposed every agent's pending
-                // input to any caller (the CAD-366 review flag).
-                // CAD-886 shares the predicate (`may_see_requests`) so
-                // `agent_wait`'s `approval_pending` cause cannot drift
-                // from this gate.
-                let may_see = self.may_see_requests(&alias, peer_pid);
-                if !may_see {
-                    return Err(Error::rejected(format!(
-                        "agent requests refused: '{alias}'s pending rows disclose \
-                         only to the operator, '{alias}' itself and its PM \
-                         (caller rule, CAD-506)"
-                    )));
-                }
-                let mut requests: Vec<Value> = self
-                    .pending
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .filter(|(_, req)| req.alias == alias)
-                    .map(|(handle, req)| {
-                        json!({"request": handle, "method": req.method, "params": req.params})
-                    })
-                    .collect();
-                // A staged send is a brokered `kind:"effect"` request
-                // whose authority is the durable row — it joins the
-                // listing from the table, so a restart never drops an
-                // unanswered press.
-                for row in self.store.platform_effects(Some(&alias))? {
-                    if row.state == "waiting" {
-                        requests.push(json!({"request": row.request,
-                            "method": "cadence/effect",
-                            "params": row.to_record()}));
-                    }
-                }
-                Ok(json!({"requests": requests}))
-            }
+            "agent_requests" => self.rpc_agent_requests(params, peer_pid),
             "agent_respond" => self.rpc_respond(params, peer_pid),
             "request_open" => self.rpc_request_open(params, peer_pid),
             "request_wait" => self.rpc_request_wait(params, peer_pid),
@@ -570,27 +301,7 @@ impl Shared {
             "assistant_memory_read" => self.rpc_assistant_memory_read(params, peer_pid),
             "assistant_memory_undo" => self.rpc_assistant_memory_undo(params, peer_pid),
             "assistant_skill_show" => self.rpc_assistant_skill_show(params, peer_pid),
-            "job_list" => {
-                // CAD-2215 acceptance scaffolding: the real handler, with the
-                // relayed proof removed, exactly as a pre-CAD-2215 daemon that
-                // ignored relayed proofs would answer. Nothing else changes,
-                // and production has no such switch.
-                #[cfg(any(test, feature = "test-seam"))]
-                if self.test_hooks.job_list_ignore_relay
-                    && (params.get("public_session").is_some()
-                        || params.get("read_as").is_some()
-                        || params.get("cli_envelope").is_some())
-                {
-                    let mut stripped = params.clone();
-                    if let Some(fields) = stripped.as_object_mut() {
-                        fields.remove("public_session");
-                        fields.remove("read_as");
-                        fields.remove("cli_envelope");
-                    }
-                    return self.rpc_job_list(&stripped, peer_pid);
-                }
-                self.rpc_job_list(params, peer_pid)
-            }
+            "job_list" => self.rpc_job_list_dispatch(params, peer_pid),
             "job_show" => self.rpc_job_show(params, peer_pid),
             "job_events" => self.rpc_job_events(params, peer_pid),
             "job_cancel" => self.rpc_job_cancel(params),
@@ -646,229 +357,13 @@ impl Shared {
             "credential_request_continue" => self.rpc_credential_request_continue(params, peer_pid),
             "agent_unfence" => self.rpc_unfence(params, peer_pid),
             "agent_stop" => self.rpc_stop(params),
-            "agent_remove" => {
-                let alias = self.resolve_alias(required_str(params, "alias")?)?;
-                let agent = self.store.agent(&alias)?;
-                // CAD-304 S3: removal deletes the agent's history — the
-                // operator's or its own PM's call, never a peer's or its
-                // own (see `authorize_agent_mutation`). Checked before
-                // anything else so a refused caller learns nothing more.
-                let caller = self.authorize_agent_mutation(
-                    params,
-                    peer_pid,
-                    "agent remove",
-                    &agent,
-                    AgentMutation::Controlled,
-                )?;
-                // A live endpoint means an actor is serving it — the
-                // operator must stop it first. Endpoint is checked
-                // before ownership so the error suggests the remedy.
-                // Inbox pseudo-endpoints are permanent mailboxes, not
-                // processes — removal is the only lifecycle they have.
-                if agent.endpoint.is_some()
-                    && registry::has_actor(&agent.provider, &agent.endpoint_kind)
-                {
-                    return Err(Error::rejected(format!(
-                        "Agent '{alias}' still has a live endpoint — \
-                         run `cadence agent stop {alias}` first"
-                    )));
-                }
-                let notify = {
-                    let lc = self.lifecycle.lock().unwrap();
-                    if lc.owned(&alias) {
-                        return Err(Error::rejected(format!(
-                            "Agent '{alias}' is still owned by a live actor — \
-                             run `cadence agent stop {alias}` first"
-                        )));
-                    }
-                    // Re-checks endpoint/state and refuses open work
-                    // (unless `force`) inside its transaction — before
-                    // any kill, so a refusal leaves the pane alone.
-                    let force = params
-                        .get("force")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    let notify = self
-                        .store
-                        .remove_agent(&alias, force, &caller_audit(&caller))?;
-                    // A fenced pty pane may still be alive — remove is
-                    // the explicit kill; never leave an orphan session
-                    // on the private socket behind a dropped row.
-                    if agent.endpoint_kind == "pty" {
-                        pty_kill::kill_pane(
-                            &self.state_dir,
-                            &alias,
-                            &self.provider_env,
-                            self.agent_uid,
-                        );
-                    }
-                    self.open_attach.lock().unwrap().remove(&alias);
-                    self.loaded_skills.lock().unwrap().remove(&alias);
-                    // The lifecycle lock is still held: a re-registration
-                    // under this alias cannot have opened a replacement log.
-                    self.remove_provider_log(&alias);
-                    notify
-                };
-                // A forced finish routed notices: wake their actors.
-                for target in &notify {
-                    self.notify_agent(target);
-                }
-                self.wake();
-                Ok(json!({"alias": alias, "state": "removed"}))
-            }
-            "agent_gc" => {
-                // CAD-304 S3: a sweep removes agents, so each candidate
-                // passes the same caller rule as `agent remove` — the
-                // operator sweeps everything, an agent only the agents
-                // it is PM of; the rest are listed as not permitted.
-                reject_identity_fields(params, "agent gc")?;
-                let caller = self.agent_caller(peer_pid, "agent gc")?;
-                let audit = caller_audit(&caller);
-                let older_than = params.get("older_than").and_then(Value::as_f64);
-                let force = params
-                    .get("force")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                timers::require_agent_gc_floor(older_than, force)?;
-                let (candidates, not_permitted) = self.gc_partition(&caller, older_than)?;
-                let mut removed = Vec::new();
-                {
-                    let lc = self.lifecycle.lock().unwrap();
-                    for agent in candidates {
-                        // Skip an alias owned mid-transition rather than
-                        // failing the whole sweep.
-                        if lc.owned(&agent.alias) {
-                            continue;
-                        }
-                        // Open work refuses (CAD-284): skip, never force.
-                        if self.store.gc_remove_agent(&agent.alias, &audit).is_ok() {
-                            // A fenced pty pane may still be alive — gc is
-                            // the explicit kill; no orphan sessions behind
-                            // dropped rows.
-                            if agent.endpoint_kind == "pty" {
-                                pty_kill::kill_pane(
-                                    &self.state_dir,
-                                    &agent.alias,
-                                    &self.provider_env,
-                                    self.agent_uid,
-                                );
-                            }
-                            self.open_attach.lock().unwrap().remove(&agent.alias);
-                            self.loaded_skills.lock().unwrap().remove(&agent.alias);
-                            self.remove_provider_log(&agent.alias);
-                            removed.push(agent.alias);
-                        }
-                    }
-                }
-                self.wake();
-                let mut out = json!({"removed": removed});
-                if !not_permitted.is_empty() {
-                    out["not_permitted"] = json!(not_permitted);
-                }
-                Ok(out)
-            }
-            "agent_gc_plan" => {
-                // Read-only: what `agent gc` would sweep for THIS caller
-                // and what the caller rule keeps it from sweeping —
-                // `session end --dry-run` renders it.
-                reject_identity_fields(params, "agent gc")?;
-                let caller = self.agent_caller(peer_pid, "agent gc")?;
-                let older_than = params.get("older_than").and_then(Value::as_f64);
-                let force = params
-                    .get("force")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                timers::require_agent_gc_floor(older_than, force)?;
-                let (candidates, not_permitted, kept) = self.gc_plan(&caller, older_than)?;
-                Ok(json!({
-                    "candidates": candidates,
-                    "not_permitted": not_permitted,
-                    "kept": kept,
-                }))
-            }
-            "agent_archive_plan" => {
-                self.operator_connection("agent archive plan", params, peer_pid)?;
-                reject_identity_fields(params, "agent archive plan")?;
-                let aliases = archive_aliases(params)?;
-                let lc = self.lifecycle.lock().unwrap();
-                let mut rows = Vec::new();
-                for alias in &aliases {
-                    let plan = self.store.archive_plan(alias)?;
-                    let mut reasons = plan.reasons.clone();
-                    if lc.owned(alias) || lc.stopping.contains(alias) {
-                        reasons.push("lifecycle_owned".to_string());
-                    }
-                    if plan.agent.endpoint_kind == "pty"
-                        && adapter::pty::pane_alive(&self.state_dir, alias, &self.provider_env)
-                    {
-                        reasons.push("pane_alive".to_string());
-                    }
-                    rows.push(json!({
-                        "alias": plan.agent.alias,
-                        "eligible": reasons.is_empty(),
-                        "reasons": reasons,
-                        "lifecycle_rev": plan.agent.lifecycle_rev,
-                        "digest": plan.digest,
-                        "state": plan.agent.state,
-                        "enabled": plan.agent.enabled,
-                        "gc_keep": plan.agent.gc_keep,
-                        "archived": plan.agent.archived_at.is_some(),
-                        "open_messages": plan.open_messages,
-                        "open_tasks": plan.open_tasks,
-                    }));
-                }
-                Ok(json!({"aliases": rows}))
-            }
-            "agent_archive" => {
-                self.operator_connection("agent archive", params, peer_pid)?;
-                reject_identity_fields(params, "agent archive")?;
-                let reason = required_str(params, "reason")?.to_string();
-                let expected = archive_expected_digests(params)?;
-                let lc = self.lifecycle.lock().unwrap();
-                for (alias, _) in &expected {
-                    if lc.owned(alias) || lc.stopping.contains(alias) {
-                        return Err(Error::rejected(format!("{alias}: lifecycle_owned")));
-                    }
-                    if let Some(agent) = self.store.agent_opt(alias)? {
-                        if agent.endpoint_kind == "pty"
-                            && adapter::pty::pane_alive(&self.state_dir, alias, &self.provider_env)
-                        {
-                            return Err(Error::rejected(format!("{alias}: pane_alive")));
-                        }
-                    }
-                }
-                let by = json!({"by": "operator", "by_kind": "operator-connection"});
-                let plans = self.store.archive_agents(&expected, &reason, &by)?;
-                drop(lc);
-                self.wake();
-                Ok(json!({
-                    "archived": plans.iter().map(|p| p.agent.alias.clone()).collect::<Vec<_>>(),
-                }))
-            }
-            "agent_restore" => {
-                self.operator_connection("agent restore", params, peer_pid)?;
-                reject_identity_fields(params, "agent restore")?;
-                let expected = archive_expected_revs(params)?;
-                let lc = self.lifecycle.lock().unwrap();
-                for (alias, _) in &expected {
-                    if lc.owned(alias) || lc.stopping.contains(alias) {
-                        return Err(Error::rejected(format!("{alias}: lifecycle_owned")));
-                    }
-                }
-                let by = json!({"by": "operator", "by_kind": "operator-connection"});
-                let agents = self.store.restore_agents(&expected, &by)?;
-                drop(lc);
-                self.wake();
-                Ok(json!({
-                    "restored": agents.iter().map(|a| a.alias.clone()).collect::<Vec<_>>(),
-                }))
-            }
-            "agent_resume" => {
-                let alias = self.resolve_alias(required_str(params, "alias")?)?;
-                let started = self.try_resume(&alias)?;
-                let state = if started { "starting" } else { "attention" };
-                Ok(json!({"alias": alias, "state": state}))
-            }
+            "agent_remove" => self.rpc_agent_remove(params, peer_pid),
+            "agent_gc" => self.rpc_agent_gc(params, peer_pid),
+            "agent_gc_plan" => self.rpc_agent_gc_plan(params, peer_pid),
+            "agent_archive_plan" => self.rpc_agent_archive_plan(params, peer_pid),
+            "agent_archive" => self.rpc_agent_archive(params, peer_pid),
+            "agent_restore" => self.rpc_agent_restore(params, peer_pid),
+            "agent_resume" => self.rpc_agent_resume(params),
             "slot_acquire" => self.rpc_slot_acquire(params, peer_pid),
             "slot_release" => self.rpc_slot_release(params, peer_pid),
             "slot_status" => self.rpc_slot_status(params, peer_pid),
@@ -949,14 +444,7 @@ impl Shared {
             "staging_delegate" => self.rpc_staging_delegate(params, peer_pid),
             "staging_revoke" => self.rpc_staging_revoke(params, peer_pid),
             "staging_delegations" => self.rpc_staging_delegations(),
-            "project_work_approvals" => {
-                // CAD-2215: the map is keyed by project, so an unadmitted
-                // project contributes no entry and no approval payload.
-                let readable = self.readable_projects(peer_pid, "project_work_approvals")?;
-                let mut approvals = self.store.work_approvals()?;
-                approvals.retain(|key, _| readable.contains(key));
-                Ok(json!({ "approvals": approvals }))
-            }
+            "project_work_approvals" => self.rpc_project_work_approvals(peer_pid),
             "workflow_approve" => self.rpc_workflow_approve(params, peer_pid),
             "app_local_install_approve" => self.rpc_app_local(method, params, peer_pid),
             "app_local_install_revoke" => self.rpc_app_local(method, params, peer_pid),
