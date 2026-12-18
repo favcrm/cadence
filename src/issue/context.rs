@@ -633,7 +633,7 @@ fn pin_context(
                 Ok(Some(blob)) => (
                     "ready",
                     None,
-                    Some(crate::delegation::sha256_hex(blob.as_bytes())),
+                    Some(crate::hash::sha256_hex(blob.as_bytes())),
                     Some(blob.len()),
                 ),
                 Ok(None) => (
@@ -752,7 +752,7 @@ pub fn read_pinned_blob(
     }
     match read_blob(root, revision, path) {
         Ok(Some(text)) => {
-            if crate::delegation::sha256_hex(text.as_bytes()) != digest {
+            if crate::hash::sha256_hex(text.as_bytes()) != digest {
                 return Err((
                     "revision_changed".to_string(),
                     "the pinned blob's digest does not match its recorded digest".to_string(),

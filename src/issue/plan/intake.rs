@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::{PlanDoc, Ticket};
-use crate::delegation::sha256_hex;
 use crate::error::{Error, Result};
+use crate::hash::sha256_hex;
 use crate::issue::{areas, context, model::Front, parse, project::Project};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

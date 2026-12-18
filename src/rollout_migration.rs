@@ -195,7 +195,7 @@ pub fn authorize_spawn_for(state_dir: &Path, caller: Result<Caller>) -> Result<O
             "daemon start refused: could not read the recorded build ({error})"
         ))
     })?;
-    let current = crate::overview::BUILD_COMMIT;
+    let current = crate::build_info::BUILD_COMMIT;
     if recorded.is_none() || recorded.as_deref() == Some(current) {
         return Ok(caller.ok().map(|c| c.identity));
     }
@@ -239,7 +239,7 @@ pub fn enforce_running_build(conn: &Connection) -> Result<()> {
             "daemon run refused: could not read the recorded build ({error})"
         ))
     })?;
-    let current = crate::overview::BUILD_COMMIT;
+    let current = crate::build_info::BUILD_COMMIT;
     if recorded.is_none() || recorded.as_deref() == Some(current) {
         return Ok(());
     }

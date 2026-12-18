@@ -1005,8 +1005,8 @@ impl Store {
             let old = agent
                 .instructions
                 .as_deref()
-                .map(|t| crate::delegation::sha256_hex(t.as_bytes()));
-            let new = crate::delegation::sha256_hex(text.as_bytes());
+                .map(|t| crate::hash::sha256_hex(t.as_bytes()));
+            let new = crate::hash::sha256_hex(text.as_bytes());
             tx.execute(
                 "UPDATE agents SET instructions=?,updated=? WHERE alias=?",
                 params![text, now(), alias],

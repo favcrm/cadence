@@ -174,7 +174,7 @@ pub(crate) fn program_dirs(program: &Path) -> Vec<PathBuf> {
     let Ok(real) = program.canonicalize() else {
         return vec![];
     };
-    if let Some(root) = crate::upgrade::releases_dir_of(&real) {
+    if let Some(root) = crate::release_path::releases_dir_of(&real) {
         return vec![root];
     }
     real.parent().map(Path::to_path_buf).into_iter().collect()

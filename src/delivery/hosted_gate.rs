@@ -1091,7 +1091,7 @@ pub(crate) fn approval_answer(body: &Value, binding: &GateBinding) -> Result<(Va
         let via = text(body, "recorded_via", verb)?;
         let mut doc = json!({"state": "in-force", "approval_id": id, "source": source,
                              "action": "merge", "recorded_via": via, "verified": false,
-                             "note": crate::audit::APPROVAL_UNVERIFIED});
+                             "note": crate::delivery::APPROVAL_UNVERIFIED});
         // CAD-2209: the board's head-pinned revise acceptance rides the same
         // answer; dropping it here is what kept the gate's lift unreachable.
         if let Some(accepts) = body.get("accepts_revise").filter(|v| v.is_object()) {

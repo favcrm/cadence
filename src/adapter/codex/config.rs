@@ -20,17 +20,17 @@ pub(super) fn agent_mcp_config(env: &ProviderEnv, agent: &Agent, log_path: &Path
     // with approvalPolicy=never, so every reviewed tool is approved here;
     // the server still returns only `static_tool_names()` plus direct-callable
     // adapter tools.
-    let generated = crate::mcp_agent::generated_tool_names(
+    let generated = crate::mcp_tool_names::generated_tool_names(
         crate::platform::inventory()
             .iter()
             .map(|row| (row.platform.as_str(), row.tool.as_str(), row.direct)),
     );
-    let mut enabled: Vec<String> = crate::mcp_agent::static_tool_names()
+    let mut enabled: Vec<String> = crate::mcp_tool_names::static_tool_names()
         .iter()
         .map(|name| (*name).to_string())
         .collect();
     let mut approvals = serde_json::Map::new();
-    for name in crate::mcp_agent::static_tool_names() {
+    for name in crate::mcp_tool_names::static_tool_names() {
         approvals.insert((*name).to_string(), json!({"approval_mode": "approve"}));
     }
     for (name, _, _) in &generated {
@@ -83,7 +83,7 @@ pub(super) fn check_agent_mcp(transport: &Transport, thread_id: &str, alias: &st
         })?;
         if let Some(server) = servers.iter().find(|server| server["name"] == "cadence") {
             if server["runtimeStatus"] != "connected"
-                || !crate::mcp_agent::static_tool_names()
+                || !crate::mcp_tool_names::static_tool_names()
                     .iter()
                     .all(|name| server["tools"].get(*name).is_some())
             {

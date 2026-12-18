@@ -344,7 +344,7 @@ pub fn export_portable_snapshot_selected(
         captured.verify_package(&staging, &manifest.members)?;
         captured.verify_unchanged()?;
         report["source_capture"] = captured.evidence();
-        report["exporter_revision"] = json!(crate::overview::BUILD_COMMIT);
+        report["exporter_revision"] = json!(crate::build_info::BUILD_COMMIT);
         report["source_fidelity"] = json!("captured_tracker_matches_package_and_rechecked");
         report["atomic_database_and_tracker"] = json!(false);
         report["bundle"] = json!(out);

@@ -141,7 +141,7 @@ pub fn parse_plan(text: &str) -> Result<PlanDoc> {
         .transpose()?;
     let request_digest = intake
         .as_ref()
-        .map(|_| crate::delegation::sha256_hex(text.as_bytes()));
+        .map(|_| crate::hash::sha256_hex(text.as_bytes()));
 
     // Split the body at level-two headings outside fenced code.
     let mut intro = String::new();

@@ -399,12 +399,12 @@ const THREAD_SEARCH_DESCRIPTION: &str = "Search your own earlier conversation in
     with around set to it to read the entries just before and after. Only your own \
     conversation is searched, and only messages that reached you.";
 
-pub(crate) use cadence_agent::mcp_agent::generated_tool_names;
+pub(crate) use cadence_agent::mcp_tool_names::generated_tool_names;
 #[cfg(test)]
-use cadence_agent::mcp_agent::mcp_name_part;
+use cadence_agent::mcp_tool_names::mcp_name_part;
 #[cfg(test)]
-pub(crate) use cadence_agent::mcp_agent::static_tool_names;
-use cadence_agent::mcp_agent::STATIC_TOOL_NAMES;
+pub(crate) use cadence_agent::mcp_tool_names::static_tool_names;
+use cadence_agent::mcp_tool_names::STATIC_TOOL_NAMES;
 
 use self::policy_catalog::*;
 use self::rpc_params::*;
