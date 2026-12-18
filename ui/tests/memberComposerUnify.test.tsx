@@ -1429,7 +1429,6 @@ async function main(): Promise<void> {
   const originalReminder = directReminder;
   const returnToChat = async (target: Window | Document) => {
     await React.act(async () => { target.dispatchEvent(new win.Event(target === window ? "focus" : "visibilitychange")); });
-    await flush();
   };
   const earlier = Promise.withResolvers<Response>();
   pendingLookup = earlier.promise;
@@ -1439,10 +1438,11 @@ async function main(): Promise<void> {
   pendingLookup = undefined;
   directReminder = { ...originalReminder, reminder_state: "cancelled", status: "paused" };
   await returnToChat(document);
-  await React.act(async () => { earlier.resolve(Response.json({ routine: originalReminder })); });
-  await flush();
-  assert(receipt.textContent?.includes("Cancelled") && !receipt.querySelector('[aria-label="Cancel reminder"]') &&
+  const assertCancelled = () => assert(receipt.textContent?.includes("Cancelled") && !receipt.querySelector('[aria-label="Cancel reminder"]') &&
     receipt.querySelector('[aria-label="Undo cancellation"]'), "returning to Home picks up another tab's cancellation");
+  await waitForDom(assertCancelled, 2000);
+  await React.act(async () => { earlier.resolve(Response.json({ routine: originalReminder })); });
+  assertCancelled();
   directReminder = originalReminder;
   await returnToChat(window);
   assert(receipt.textContent?.includes("Scheduled") && !receipt.querySelector('[aria-label="Undo cancellation"]'),
