@@ -24,8 +24,8 @@
       "sha256": "a18fb16b20997b2197a76f3b42d84529ed1e2b0c99ed340fc2c37f214a0d229d"
     },
     {
-      "path": "ui/src/lib/api.ts",
-      "sha256": "2698ab6c15d37ed9ff312d54764f26fde0ecc3eef1bf06a8cacab42b33ebce0e"
+      "path": "ui/src/lib/api/http.ts",
+      "sha256": "c166a03efeefd97c9549e2b00f70df57d37993d336dbb46c05f3a55353ff9794"
     },
     {
       "path": "ui/src/lib/conditionalGet.ts",
