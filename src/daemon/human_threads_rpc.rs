@@ -225,7 +225,7 @@ impl HumanRoomCursors {
 
 #[cfg(any(test, feature = "test-seam"))]
 fn inject_page_fault(shared: &Shared, page: &mut Value) {
-    if let Some(fault) = &shared.human_room_page_fault {
+    if let Some(fault) = &shared.test_hooks.human_room_page_fault {
         match fault.load(std::sync::atomic::Ordering::Acquire) {
             1 => {
                 page.as_object_mut()

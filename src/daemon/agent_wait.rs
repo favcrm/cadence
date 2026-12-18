@@ -239,7 +239,7 @@ impl Shared {
         let bound = clamp_wait_secs(optional_u64(params, "timeout").unwrap_or(600));
         let mut cursor = self.store.event_cursor(&alias)?;
         #[cfg(feature = "test-seam")]
-        if let Some(observer) = &self.wait_baseline_observer {
+        if let Some(observer) = &self.test_hooks.wait_baseline_observer {
             observer(&alias, cursor);
         }
         let allowed_issues = scope.as_ref().map(|(readable, issues)| {
@@ -339,7 +339,7 @@ impl Shared {
                 return Ok(Value::Object(obj));
             }
             #[cfg(feature = "test-seam")]
-            if let Some(observer) = &self.wait_scan_observer {
+            if let Some(observer) = &self.test_hooks.wait_scan_observer {
                 observer(&alias, cursor);
             }
             if Instant::now() >= deadline {

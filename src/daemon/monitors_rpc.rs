@@ -144,7 +144,7 @@ impl ScopedMonitorAck<'_> {
         let mut slots = shared.slots.lock().unwrap_or_else(|e| e.into_inner());
         // Acceptance seam: no store connection/tx is held yet.
         #[cfg(any(test, feature = "test-seam"))]
-        if let Some(hook) = &shared.monitor_ack_writer_hook {
+        if let Some(hook) = &shared.test_hooks.monitor_ack_writer_hook {
             hook();
         }
         let out = self.ack_scoped(&shared.store, &mut slots, &scope)?;
@@ -723,7 +723,7 @@ impl Shared {
         }
         // Acceptance seam: mutate authority between selection and response.
         #[cfg(any(test, feature = "test-seam"))]
-        if let Some(hook) = &self.monitor_read_snapshot_hook {
+        if let Some(hook) = &self.test_hooks.monitor_read_snapshot_hook {
             hook("list");
         }
         // Re-prove only the selected monitors: the reader's verified principal
@@ -767,7 +767,7 @@ impl Shared {
         let view = self.monitor_view_for(&reader, params, peer_pid, id)?;
         // Acceptance seam: mutate authority between selection and response.
         #[cfg(any(test, feature = "test-seam"))]
-        if let Some(hook) = &self.monitor_read_snapshot_hook {
+        if let Some(hook) = &self.test_hooks.monitor_read_snapshot_hook {
             hook("show");
         }
         self.reprove_monitor_read(params, peer_pid, verb, &reader, &view)?;
@@ -917,7 +917,7 @@ impl Shared {
             .collect::<Vec<_>>();
         // Acceptance seam: mutate authority between selection and response.
         #[cfg(any(test, feature = "test-seam"))]
-        if let Some(hook) = &self.monitor_read_snapshot_hook {
+        if let Some(hook) = &self.test_hooks.monitor_read_snapshot_hook {
             hook("alerts");
         }
         self.reprove_monitor_read(params, peer_pid, verb, &reader, &view)?;
@@ -1031,7 +1031,7 @@ impl Shared {
             .map_err(|_| invalid_ack(verb))?;
         // Acceptance seam: mutate authority between selection and response.
         #[cfg(any(test, feature = "test-seam"))]
-        if let Some(hook) = &self.monitor_read_snapshot_hook {
+        if let Some(hook) = &self.test_hooks.monitor_read_snapshot_hook {
             hook("ack");
         }
         let out = ScopedMonitorAck {

@@ -858,7 +858,7 @@ impl Shared {
             };
             #[cfg(any(test, feature = "test-seam"))]
             if scoped {
-                if let Some(hook) = &self.agent_events_selected_hook {
+                if let Some(hook) = &self.test_hooks.agent_events_selected_hook {
                     hook(&alias, &events);
                 }
             }
@@ -946,7 +946,7 @@ impl Shared {
                     || Instant::now() >= deadline
                 {
                     #[cfg(any(test, feature = "test-seam"))]
-                    if let Some(hook) = &self.agent_events_selected_hook {
+                    if let Some(hook) = &self.test_hooks.agent_events_selected_hook {
                         hook(&alias, &collected);
                     }
                     revalidate(&collected)?;

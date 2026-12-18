@@ -410,7 +410,7 @@ impl Shared {
         let fresh = match &self.membership_mode {
             MembershipMode::Native(ctx) if dedicated.is_none() && saved == ctx.realm => {
                 #[cfg(any(test, feature = "test-seam"))]
-                let result = match &self.membership_lookup_for_test {
+                let result = match &self.test_hooks.membership_lookup_for_test {
                     Some(lookup) => lookup(&hash, &user.sub, &ctx.company, &ctx.instance),
                     None => crate::board_membership::lookup_current_membership_by_digest(
                         &hash,
@@ -899,6 +899,7 @@ mod tests {
         let mut shared = Shared::new(dir, &opts).unwrap_or_else(|e| panic!("Shared::new: {e}"));
         Arc::get_mut(&mut shared)
             .expect("fresh Shared has one Arc")
+            .test_hooks
             .membership_lookup_for_test = Some(Box::new(lookup));
         let opened = shared
             .operator_auth()

@@ -930,7 +930,7 @@ impl Shared {
                 delivery::save(&self.state_dir, &all)?;
             }
             #[cfg(feature = "test-seam")]
-            if let Some(pause) = &self.after_done_retry_saved {
+            if let Some(pause) = &self.test_hooks.after_done_retry_saved {
                 for id in saved_second_retries {
                     pause(&id);
                 }
@@ -1053,7 +1053,7 @@ impl Shared {
             Ok(Some(status)) => TicketDone::Kept { status },
             Err(e) => {
                 #[cfg(feature = "test-seam")]
-                if let Some(pause) = &self.after_done_write_failure {
+                if let Some(pause) = &self.test_hooks.after_done_write_failure {
                     pause();
                 }
                 let why = e.to_string();

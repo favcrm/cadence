@@ -338,7 +338,7 @@ impl Shared {
                 *projection =
                     self.admit_cloud_projection(spec.alias, spec.peer_pid, "thread read")?;
                 #[cfg(feature = "test-seam")]
-                if let Some(observer) = &self.agent_thread_batch_observer {
+                if let Some(observer) = &self.test_hooks.agent_thread_batch_observer {
                     let phase = match pass.phase {
                         "initial" => "initial-refresh",
                         "confirmation" => "confirmation-refresh",
@@ -377,7 +377,7 @@ impl Shared {
                 }
             }
             #[cfg(feature = "test-seam")]
-            if let Some(observer) = &self.agent_thread_batch_observer {
+            if let Some(observer) = &self.test_hooks.agent_thread_batch_observer {
                 observer(spec.alias, pass.phase, selected.len());
             }
             if selected.len() > spec.limit as usize || !more {

@@ -362,6 +362,11 @@ pub mod team_assistants_refusal {
 #[cfg(all(test, feature = "test-seam"))]
 #[path = "daemon/team_assistants_refusal.rs"]
 pub(crate) mod team_assistants_refusal;
+#[cfg(any(test, feature = "test-seam"))]
+#[path = "daemon/test_hooks.rs"]
+mod test_hooks;
+#[cfg(any(test, feature = "test-seam"))]
+use test_hooks::TestHooks;
 #[path = "daemon/test_queue_rpc.rs"]
 mod test_queue_rpc;
 #[path = "daemon/thread_search_rpc.rs"]
@@ -716,53 +721,8 @@ pub type AgentShowSelectedHook = Arc<dyn Fn(&str) + Send + Sync>;
 
 pub struct Shared {
     pub store: Arc<Store>,
-    #[cfg(feature = "test-seam")]
-    cloud_projection_observer: Option<CloudProjectionObserver>,
-    #[cfg(feature = "test-seam")]
-    agent_thread_batch_observer: Option<AgentThreadBatchObserver>,
-    #[cfg(feature = "test-seam")]
-    wait_baseline_observer: Option<WaitBaselineObserver>,
-    #[cfg(feature = "test-seam")]
-    wait_scan_observer: Option<WaitBaselineObserver>,
-    /// CAD-2215 acceptance scaffolding (see
-    /// [`ServeOptions::master_state_ignore_relay`]); test builds only.
     #[cfg(any(test, feature = "test-seam"))]
-    master_state_ignore_relay: bool,
-    /// CAD-2215 acceptance scaffolding for `job_list` (see
-    /// [`ServeOptions::job_list_ignore_relay`]); test builds only.
-    #[cfg(any(test, feature = "test-seam"))]
-    job_list_ignore_relay: bool,
-    /// CAD-2215 acceptance scaffolding for `thread_read` (see
-    /// [`ServeOptions::thread_read_ignore_relay`]); test builds only.
-    #[cfg(any(test, feature = "test-seam"))]
-    thread_read_ignore_relay: Option<Arc<AtomicBool>>,
-    #[cfg(any(test, feature = "test-seam"))]
-    member_history_page_fault: Option<Arc<std::sync::atomic::AtomicU8>>,
-    #[cfg(any(test, feature = "test-seam"))]
-    human_room_page_fault: Option<Arc<std::sync::atomic::AtomicU8>>,
-    /// Test-only bitmask: LIST=1, SHOW=2, EVENTS=4 ignore relay proof.
-    #[cfg(any(test, feature = "test-seam"))]
-    agent_reads_ignore_relay: Option<Arc<std::sync::atomic::AtomicU8>>,
-    #[cfg(any(test, feature = "test-seam"))]
-    assist_request_sweep_observer: Option<AssistRequestSweepObserver>,
-    #[cfg(any(test, feature = "test-seam"))]
-    app_grant_forward_snapshot_hook: Option<AppGrantForwardSnapshotHook>,
-    #[cfg(any(test, feature = "test-seam"))]
-    job_events_snapshot_hook: Option<JobEventsSnapshotHook>,
-    #[cfg(any(test, feature = "test-seam"))]
-    agent_events_selected_hook: Option<AgentEventsSelectedHook>,
-    #[cfg(any(test, feature = "test-seam"))]
-    monitor_read_snapshot_hook: Option<MonitorReadSnapshotHook>,
-    #[cfg(any(test, feature = "test-seam"))]
-    monitor_ack_writer_hook: Option<MonitorAckWriterHook>,
-    #[cfg(any(test, feature = "test-seam"))]
-    job_detail_snapshot_hook: Option<JobDetailSnapshotHook>,
-    #[cfg(any(test, feature = "test-seam"))]
-    job_list_snapshot_hook: Option<JobDetailSnapshotHook>,
-    #[cfg(any(test, feature = "test-seam"))]
-    agent_list_selected_hook: Option<AgentListSelectedHook>,
-    #[cfg(any(test, feature = "test-seam"))]
-    agent_show_selected_hook: Option<AgentShowSelectedHook>,
+    test_hooks: TestHooks,
     /// Wakes the request worker without coupling it to unrelated daemon events.
     assist_requests_changed: Notify,
     assist_request_worker_running: AtomicBool,
@@ -920,13 +880,6 @@ pub struct Shared {
     /// CAD-1374: the platform membership mode, captured once at startup
     /// from the same `hosted` value the lease was acquired with.
     membership_mode: public_membership::MembershipMode,
-    /// CAD-XXXX: test-only injection for the platform membership lookup —
-    /// when set, `current_public_hash_from` resolves the fresh platform role
-    /// through this closure instead of the private `api.internal` POST, so a
-    /// `#[cfg(test)]` driver can route a synthetic outage or answer through
-    /// the real authority mapping. Production never sets it.
-    #[cfg(any(test, feature = "test-seam"))]
-    membership_lookup_for_test: Option<MembershipLookupForTest>,
     /// CAD-366: where enrolled platform credential bytes live — the
     /// host's keychain when usable, else the daemon-owned `0600`
     /// store under the state dir (ADR 0006 §5.3).
@@ -970,9 +923,6 @@ pub struct Shared {
     /// CAD-786: the base the unsubscribe links mint — the board's
     /// public origin; `None` refuses `crm_send_prepare`.
     unsubscribe_origin: Option<String>,
-    /// `test-seam`: parks the send worker between recipient rows.
-    #[cfg(feature = "test-seam")]
-    crm_send_row_gate: Option<Arc<crate::test_seam::SendRowGate>>,
     connection_test_resolver: Arc<AtomicBool>,
     connection_test_fenced: AtomicBool,
     /// CAD-506: the registered platform adapters the effect gate drives
@@ -1057,16 +1007,8 @@ pub struct Shared {
     /// is operator test configuration, not a caller-controlled
     /// bypass: certificate verification still runs on every send.
     smtp_test_ca: Option<Vec<u8>>,
-    #[cfg(any(test, feature = "test-seam"))]
-    #[cfg_attr(
-        not(all(target_os = "linux", target_arch = "x86_64")),
-        allow(dead_code)
-    )]
-    agenticos_provider_fixture_origin: Option<String>,
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     protected: std::sync::OnceLock<Arc<protected_connections::ProtectedConnections>>,
-    #[cfg(all(feature = "test-seam", target_os = "linux", target_arch = "x86_64"))]
-    credential_entry_fixture: Option<Arc<credential_entry_fixture::Fixture>>,
     protected_runtime: std::sync::OnceLock<Arc<protected_runtime::ProtectedRuntimeCoordinator>>,
     #[cfg_attr(
         not(all(target_os = "linux", target_arch = "x86_64")),
@@ -1097,10 +1039,6 @@ pub struct Shared {
     /// coalesced rebuild while the query-time tree check remains the
     /// correctness fallback.
     wiki_index: Arc<crate::wiki::index::IndexRefresh>,
-    #[cfg(feature = "test-seam")]
-    after_done_write_failure: Option<Arc<dyn Fn() + Send + Sync>>,
-    #[cfg(feature = "test-seam")]
-    after_done_retry_saved: Option<DoneRetrySavedHook>,
 }
 
 /// CAD-1822: one planned task-context append for a managed turn.

@@ -144,7 +144,7 @@ impl Shared {
             // test-seam: a fixture budget parks the worker between
             // rows so mid-send mutations are deterministic.
             #[cfg(feature = "test-seam")]
-            if let Some(gate) = &self.crm_send_row_gate {
+            if let Some(gate) = &self.test_hooks.crm_send_row_gate {
                 cadence_agent::send_row_gate_take(gate);
             }
             let deliveries = records.app_campaign_deliveries(context, send_id)?;

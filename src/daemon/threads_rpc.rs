@@ -235,6 +235,7 @@ impl Shared {
         #[cfg(any(test, feature = "test-seam"))]
         if member_relay
             && self
+                .test_hooks
                 .thread_read_ignore_relay
                 .as_ref()
                 .is_some_and(|armed| armed.load(std::sync::atomic::Ordering::Acquire))
@@ -338,7 +339,7 @@ impl Shared {
             if let Some(thread) = conversation.as_ref().filter(|thread| {
                 Self::member_app_thread_admitted(&auth.member_access, Some(*thread))
             }) {
-                if let Some(hook) = self.app_grant_forward_snapshot_hook.as_ref() {
+                if let Some(hook) = self.test_hooks.app_grant_forward_snapshot_hook.as_ref() {
                     hook(&thread.id);
                 }
             }

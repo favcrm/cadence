@@ -406,7 +406,7 @@ impl Shared {
     /// The loaded root-pinned entry origin, not an execution-readiness claim.
     pub(crate) fn protected_entry_origin(&self) -> Option<&str> {
         #[cfg(all(feature = "test-seam", target_os = "linux"))]
-        if let Some(fixture) = &self.credential_entry_fixture {
+        if let Some(fixture) = &self.test_hooks.credential_entry_fixture {
             return Some(&fixture.origin);
         }
         self.protected_runtime
@@ -427,7 +427,7 @@ impl Shared {
             ));
         }
         #[cfg(all(feature = "test-seam", target_os = "linux"))]
-        if let Some(fixture) = &self.credential_entry_fixture {
+        if let Some(fixture) = &self.test_hooks.credential_entry_fixture {
             let evidence = fixture.evidence()?;
             return Ok(json!({"entry": {
                 "configured": true,

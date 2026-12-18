@@ -871,46 +871,8 @@ impl Shared {
             state_dir: state_dir.to_path_buf(),
             upload_workspace_dir,
             agent_uid: opts.agent_uid,
-            #[cfg(feature = "test-seam")]
-            cloud_projection_observer: opts.cloud_projection_observer.clone(),
-            #[cfg(feature = "test-seam")]
-            agent_thread_batch_observer: opts.agent_thread_batch_observer.clone(),
-            #[cfg(feature = "test-seam")]
-            wait_baseline_observer: opts.wait_baseline_observer.clone(),
-            #[cfg(feature = "test-seam")]
-            wait_scan_observer: opts.wait_scan_observer.clone(),
             #[cfg(any(test, feature = "test-seam"))]
-            master_state_ignore_relay: opts.master_state_ignore_relay,
-            #[cfg(any(test, feature = "test-seam"))]
-            job_list_ignore_relay: opts.job_list_ignore_relay,
-            #[cfg(any(test, feature = "test-seam"))]
-            thread_read_ignore_relay: opts.thread_read_ignore_relay.clone(),
-            #[cfg(any(test, feature = "test-seam"))]
-            member_history_page_fault: opts.member_history_page_fault.clone(),
-            #[cfg(any(test, feature = "test-seam"))]
-            human_room_page_fault: opts.human_room_page_fault.clone(),
-            #[cfg(any(test, feature = "test-seam"))]
-            agent_reads_ignore_relay: opts.agent_reads_ignore_relay.clone(),
-            #[cfg(any(test, feature = "test-seam"))]
-            assist_request_sweep_observer: opts.assist_request_sweep_observer.clone(),
-            #[cfg(any(test, feature = "test-seam"))]
-            app_grant_forward_snapshot_hook: opts.app_grant_forward_snapshot_hook.clone(),
-            #[cfg(any(test, feature = "test-seam"))]
-            job_events_snapshot_hook: opts.job_events_snapshot_hook.clone(),
-            #[cfg(any(test, feature = "test-seam"))]
-            agent_events_selected_hook: opts.agent_events_selected_hook.clone(),
-            #[cfg(any(test, feature = "test-seam"))]
-            monitor_read_snapshot_hook: opts.monitor_read_snapshot_hook.clone(),
-            #[cfg(any(test, feature = "test-seam"))]
-            monitor_ack_writer_hook: opts.monitor_ack_writer_hook.clone(),
-            #[cfg(any(test, feature = "test-seam"))]
-            job_detail_snapshot_hook: opts.job_detail_snapshot_hook.clone(),
-            #[cfg(any(test, feature = "test-seam"))]
-            job_list_snapshot_hook: opts.job_list_snapshot_hook.clone(),
-            #[cfg(any(test, feature = "test-seam"))]
-            agent_list_selected_hook: opts.agent_list_selected_hook.clone(),
-            #[cfg(any(test, feature = "test-seam"))]
-            agent_show_selected_hook: opts.agent_show_selected_hook.clone(),
+            test_hooks: TestHooks::from_options(opts),
             open_attach: Mutex::new(HashMap::new()),
             loaded_skills: Mutex::new(HashMap::new()),
             adoptions_pending: Mutex::new(adoptions_pending),
@@ -964,14 +926,6 @@ impl Shared {
                 .unwrap_or_else(|| Arc::new(crate::issue::time::now_epoch)),
             board_jwks: Mutex::new(crate::board_identity::JwksCache::default()),
             membership_mode: membership,
-            #[cfg(any(test, feature = "test-seam"))]
-            membership_lookup_for_test: opts.membership_lookup_for_test.clone().map(|lookup| {
-                Box::new(
-                    move |hash: &str, sub: &str, company: &str, instance: &str| {
-                        lookup(hash, sub, company, instance)
-                    },
-                ) as MembershipLookupForTest
-            }),
             platform_custody: custody_rpc::DaemonCustody::new(
                 crate::platform::Custody::open(state_dir)?,
                 opts.encrypted_custody
@@ -1009,8 +963,6 @@ impl Shared {
             hosted_whatsapp: opts.hosted_whatsapp.clone(),
             smtp_internal: opts.smtp_internal.clone(),
             unsubscribe_origin: opts.unsubscribe_origin.clone(),
-            #[cfg(feature = "test-seam")]
-            crm_send_row_gate: opts.crm_send_row_gate.clone(),
             connection_test_resolver: Arc::new(AtomicBool::new(false)),
             connection_test_fenced: AtomicBool::new(false),
             platforms: opts.platforms.clone(),
@@ -1035,21 +987,13 @@ impl Shared {
             app_release_claim_gate: opts.app_release_claim_gate.clone(),
             outbox_dir: opts.outbox_dir.clone(),
             smtp_test_ca: opts.smtp_test_ca_pem.clone(),
-            #[cfg(any(test, feature = "test-seam"))]
-            agenticos_provider_fixture_origin: opts.agenticos_provider_fixture_origin.clone(),
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
             protected: std::sync::OnceLock::new(),
-            #[cfg(all(feature = "test-seam", target_os = "linux", target_arch = "x86_64"))]
-            credential_entry_fixture: opts.credential_entry_fixture.clone(),
             protected_runtime: std::sync::OnceLock::new(),
             native_model: std::sync::OnceLock::new(),
             lease,
             hosted_business_documents,
             seam,
-            #[cfg(feature = "test-seam")]
-            after_done_write_failure: opts.after_done_write_failure.clone(),
-            #[cfg(feature = "test-seam")]
-            after_done_retry_saved: opts.after_done_retry_saved.clone(),
             devin_catalog: crate::devin_catalog::CatalogCache::default(),
             wiki_index: crate::wiki::index::IndexRefresh::new(
                 state_dir.to_path_buf(),

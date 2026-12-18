@@ -206,6 +206,7 @@ impl Shared {
             };
             if bit != 0
                 && self
+                    .test_hooks
                     .agent_reads_ignore_relay
                     .as_ref()
                     .is_some_and(|flag| flag.load(Ordering::Acquire) & bit != 0)
@@ -575,7 +576,7 @@ impl Shared {
                 // ignored relayed proofs would answer. Nothing else changes,
                 // and production has no such switch.
                 #[cfg(any(test, feature = "test-seam"))]
-                if self.job_list_ignore_relay
+                if self.test_hooks.job_list_ignore_relay
                     && (params.get("public_session").is_some()
                         || params.get("read_as").is_some()
                         || params.get("cli_envelope").is_some())

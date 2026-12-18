@@ -136,7 +136,7 @@ impl Shared {
         // exactly as a pre-CAD-2215 daemon that ignored relayed proofs
         // would. The board must refuse this answer as unavailable.
         #[cfg(any(test, feature = "test-seam"))]
-        if relayed && self.master_state_ignore_relay {
+        if relayed && self.test_hooks.master_state_ignore_relay {
             return self.master_state_document();
         }
         let Some(scope) = scope else {
