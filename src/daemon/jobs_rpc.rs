@@ -228,7 +228,7 @@ impl Shared {
         }
         if private_denials.is_some() || public_principal.is_some() {
             #[cfg(any(test, feature = "test-seam"))]
-            if let Some(hook) = &self.job_list_snapshot_hook {
+            if let Some(hook) = &self.test_hooks.job_list_snapshot_hook {
                 hook("job_list", "");
             }
             let (current_scope, current_cli, current_public) =
@@ -363,7 +363,7 @@ impl Shared {
         }
         jj["tasks"] = json!(tasks);
         #[cfg(any(test, feature = "test-seam"))]
-        if let Some(hook) = &self.job_detail_snapshot_hook {
+        if let Some(hook) = &self.test_hooks.job_detail_snapshot_hook {
             hook("job_show", id);
         }
         self.member_assist_policy("job_show", params, peer_pid)?;
@@ -538,7 +538,7 @@ impl Shared {
         // only kickoff-derived content in hand: a witness that this reply must
         // re-prove even when the later selection drops the message.
         #[cfg(any(test, feature = "test-seam"))]
-        if let Some(hook) = &self.job_detail_snapshot_hook {
+        if let Some(hook) = &self.test_hooks.job_detail_snapshot_hook {
             hook("task_show_kickoff", &task.id);
         }
         let messages = self.store.messages_for_task(&task.id)?;
@@ -568,7 +568,7 @@ impl Shared {
             .map(|verdict| super::identity::verdict_json_for_scope(verdict, scope.is_some()))
             .collect::<Vec<_>>());
         #[cfg(any(test, feature = "test-seam"))]
-        if let Some(hook) = &self.job_detail_snapshot_hook {
+        if let Some(hook) = &self.test_hooks.job_detail_snapshot_hook {
             hook("task_show", id);
         }
         self.member_assist_policy("task_show", params, peer_pid)?;
@@ -712,7 +712,7 @@ impl Shared {
             // shifting the retained events.
             let events = &events[usize::from(has_older)..];
             #[cfg(any(test, feature = "test-seam"))]
-            if let Some(hook) = &self.job_events_snapshot_hook {
+            if let Some(hook) = &self.test_hooks.job_events_snapshot_hook {
                 hook(id);
             }
             self.reprove_job_event_read(params, peer_pid, &reader, &job, &denials)?;
@@ -746,7 +746,7 @@ impl Shared {
                 || Instant::now() >= deadline
             {
                 #[cfg(any(test, feature = "test-seam"))]
-                if let Some(hook) = &self.job_events_snapshot_hook {
+                if let Some(hook) = &self.test_hooks.job_events_snapshot_hook {
                     hook(id);
                 }
                 self.reprove_job_event_read(params, peer_pid, &reader, &job, &denials)?;

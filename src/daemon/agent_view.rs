@@ -275,7 +275,7 @@ impl Shared {
             // The scoped page is complete; a test may now commit a real
             // authority change that the reproof below must observe.
             #[cfg(any(test, feature = "test-seam"))]
-            if let Some(hook) = &self.agent_list_selected_hook {
+            if let Some(hook) = &self.test_hooks.agent_list_selected_hook {
                 hook();
             }
             let (current_scope, current_cli, current_public) =
@@ -848,7 +848,7 @@ impl Shared {
             // The scoped page is complete; a test may now commit a real
             // authority change that the reproof below must observe.
             #[cfg(any(test, feature = "test-seam"))]
-            if let Some(hook) = &self.agent_show_selected_hook {
+            if let Some(hook) = &self.test_hooks.agent_show_selected_hook {
                 hook(&alias);
             }
             let (current_scope, current_cli, current_public) =

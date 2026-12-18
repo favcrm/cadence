@@ -516,7 +516,7 @@ impl Shared {
         });
         page[READER_SCOPE_FIELD] = json!(MEMBER_ASSIST_HISTORY_SCOPE_ACK);
         #[cfg(any(test, feature = "test-seam"))]
-        if let Some(fault) = &self.member_history_page_fault {
+        if let Some(fault) = &self.test_hooks.member_history_page_fault {
             match fault.load(std::sync::atomic::Ordering::Acquire) {
                 1 => {
                     page.as_object_mut()

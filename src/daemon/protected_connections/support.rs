@@ -368,7 +368,11 @@ pub(super) fn agenticos_read_destination() -> Result<ResolvedDestinationV1> {
 pub(super) fn agenticos_provider_adapter(
     shared: &Shared,
 ) -> Result<crate::platform::agenticos_provider::AgenticosProviderAdapter> {
-    match shared.agenticos_provider_fixture_origin.as_deref() {
+    match shared
+        .test_hooks
+        .agenticos_provider_fixture_origin
+        .as_deref()
+    {
         Some(origin) => crate::platform::agenticos_provider::AgenticosProviderAdapter::new(origin),
         None => crate::platform::agenticos_provider::AgenticosProviderAdapter::for_dedicated_read(),
     }

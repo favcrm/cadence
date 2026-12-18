@@ -297,7 +297,7 @@ impl Shared {
 
     fn observe_cloud_projection(&self, _alias: &str, _projection: &CloudProjection) {
         #[cfg(feature = "test-seam")]
-        if let Some(observer) = &self.cloud_projection_observer {
+        if let Some(observer) = &self.test_hooks.cloud_projection_observer {
             observer(_alias, _projection.withheld.as_deref());
         }
     }
