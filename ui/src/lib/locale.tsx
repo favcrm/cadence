@@ -4932,7 +4932,6 @@ Object.assign(zhTW, {
   "You can now sign in with this passkey on Cadence.": "你現在可以使用此通行密鑰登入 Cadence。",
   "Passkey name": "通行密鑰名稱",
   "Detected automatically from your authenticator. Rename it anytime.": "已自動偵測你的驗證器名稱，你也可以隨時修改。",
-  "Done": "完成",
   "Save name": "儲存名稱",
   "Rename passkey": "重新命名通行密鑰",
   "Update how this passkey appears in your security settings.": "更新此通行密鑰在安全性設定中的顯示名稱。",

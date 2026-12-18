@@ -45,18 +45,15 @@ const entry = (over: Partial<ThreadEntry>): ThreadEntry => ({
   ...over,
 });
 
-/** CAD-1306: the daemon's real "Permission requested" message, from the format string in
- *  src/daemon/master_rpc.rs. Fails loudly if the literal moves or changes shape. */
+/** CAD-1306: render the daemon's actual permission message, including its risk and reason. */
 const DAEMON_ID = "mp-0123abcd4567";
 function daemonPermissionMessage(id: string): string {
-  const src: string = require("fs").readFileSync(
-    require("path").join(process.cwd(), "..", "src", "daemon", "master_rpc.rs"),
-    "utf8",
-  );
+  const file = require("path").join(process.cwd(), "..", "src", "daemon", "master_rpc", "permissions.rs");
+  const src: string = require("fs").readFileSync(file, "utf8");
   const m = src.match(/"(Permission requested \(\{\}, risk \{\}\):[^"]*)"/);
-  if (!m) throw new Error("master_rpc.rs: the `Permission requested ({}, risk {}): ...` format string is missing or changed");
+  if (!m) throw new Error(`${file}: permission request format string is missing or changed`);
   const fmt = m[1].replace(/\\n/g, "\n");
-  if ((fmt.match(/\{\}/g) ?? []).length !== 4) throw new Error(`master_rpc.rs: expected 4 placeholders, got: ${fmt}`);
+  if ((fmt.match(/\{\}/g) ?? []).length !== 4) throw new Error(`${file}: expected 4 placeholders, got: ${fmt}`);
   const args = [id, "high", "ls -la", "look around"];
   return fmt.replace(/\{\}/g, () => args.shift() as string);
 }
