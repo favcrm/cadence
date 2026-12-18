@@ -206,7 +206,7 @@ impl Shared {
             })
     }
     pub(super) fn refuse_hosted_encrypted(&self) -> Result<()> {
-        if self.smtp_internal.is_some() {
+        if self.messaging.smtp_internal.is_some() {
             return Err(Error::invalid(
                 "unsupported_custody_use",
                 "encrypted custody unavailable on hosted SMTP",

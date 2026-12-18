@@ -96,7 +96,7 @@ pub mod test_probe {
 impl Shared {
     /// The deadline (epoch seconds) of a job window opened now.
     pub(super) fn image_job_deadline(&self) -> f64 {
-        crate::store::now_public() + self.image_job_window.as_secs_f64()
+        crate::store::now_public() + self.workers.image_job_window.as_secs_f64()
     }
 
     /// One worker per call id: the registry refuses a second runner, so a
@@ -105,6 +105,7 @@ impl Shared {
     pub(super) fn spawn_image_job_worker(self: &Arc<Self>, install: &str, call_id: &str) {
         {
             let mut workers = self
+                .workers
                 .image_job_workers
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
@@ -135,6 +136,7 @@ impl Shared {
             impl Drop for Registered {
                 fn drop(&mut self) {
                     self.0
+                        .workers
                         .image_job_workers
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -223,7 +225,7 @@ impl Shared {
         }
         let authority = &spec["authority"];
         let config = &authority["binding"]["config"];
-        let mut wait = self.image_job_backoff;
+        let mut wait = self.workers.image_job_backoff;
         loop {
             #[cfg(feature = "test-seam")]
             let probe_fence = test_probe::fenced();

@@ -879,9 +879,17 @@ impl Shared {
             adoptions_notify: Notify::new(),
             provider_env,
             started_at: epoch_secs(),
-            stall_sample_secs: Arc::clone(&opts.stall_sample_secs),
-            stall_clock_offset: Arc::clone(&opts.stall_clock_offset),
-            stall_tick: opts.stall_tick.unwrap_or(watch::STALL_TICK),
+            stall_watch: runtime_state::StallWatchState {
+                stall_sample_secs: Arc::clone(&opts.stall_sample_secs),
+                stall_clock_offset: Arc::clone(&opts.stall_clock_offset),
+                stall_tick: opts.stall_tick.unwrap_or(watch::STALL_TICK),
+                checkup_every: match opts.checkup {
+                    None => Some(Duration::from_secs(checkup::DEFAULT_CHECKUP_SECS)),
+                    Some(0) => None,
+                    Some(secs) => Some(Duration::from_secs(secs)),
+                },
+                checkup_dispatch: opts.checkup_dispatch.clone(),
+            },
             instance,
             slots: Mutex::new(slots),
             slot_clock,
@@ -894,12 +902,6 @@ impl Shared {
                 Some(0) => None,
                 Some(secs) => Some(Duration::from_secs(secs)),
             },
-            checkup_every: match opts.checkup {
-                None => Some(Duration::from_secs(checkup::DEFAULT_CHECKUP_SECS)),
-                Some(0) => None,
-                Some(secs) => Some(Duration::from_secs(secs)),
-            },
-            checkup_dispatch: opts.checkup_dispatch.clone(),
             master_rev: AtomicU64::new(0),
             router_backlog: std::sync::atomic::AtomicUsize::new(0),
             escalation_lock: Mutex::new(()),
@@ -937,44 +939,52 @@ impl Shared {
                     .transpose()?,
             ),
             platform_custody_lock: Box::leak(Box::new(Mutex::new(()))),
-            crm_send_workers: Mutex::new(std::collections::HashSet::new()),
-            image_job_workers: Mutex::new(std::collections::HashSet::new()),
-            image_job_window: Duration::from_millis(if opts.image_job_window_ms == 0 {
-                app_image_jobs::JOB_WINDOW_MS
-            } else {
-                opts.image_job_window_ms
-            }),
-            image_job_backoff: Duration::from_millis(if opts.image_job_backoff_ms == 0 {
-                app_image_jobs::BACKOFF_MIN_MS
-            } else {
-                opts.image_job_backoff_ms
-            }),
-            crm_send_interval: Duration::from_millis(if opts.crm_send_interval_ms == 0 {
-                1000
-            } else {
-                opts.crm_send_interval_ms
-            }),
-            crm_send_pending_poll: Duration::from_millis(if opts.crm_send_pending_poll_ms == 0 {
-                30_000
-            } else {
-                opts.crm_send_pending_poll_ms
-            }),
-            hosted_email: opts.hosted_email.clone(),
-            hosted_whatsapp: opts.hosted_whatsapp.clone(),
-            smtp_internal: opts.smtp_internal.clone(),
-            unsubscribe_origin: opts.unsubscribe_origin.clone(),
+            workers: runtime_state::BackgroundWorkersState {
+                crm_send_workers: Mutex::new(std::collections::HashSet::new()),
+                crm_send_interval: Duration::from_millis(if opts.crm_send_interval_ms == 0 {
+                    1000
+                } else {
+                    opts.crm_send_interval_ms
+                }),
+                crm_send_pending_poll: Duration::from_millis(
+                    if opts.crm_send_pending_poll_ms == 0 {
+                        30_000
+                    } else {
+                        opts.crm_send_pending_poll_ms
+                    },
+                ),
+                image_job_workers: Mutex::new(std::collections::HashSet::new()),
+                image_job_window: Duration::from_millis(if opts.image_job_window_ms == 0 {
+                    app_image_jobs::JOB_WINDOW_MS
+                } else {
+                    opts.image_job_window_ms
+                }),
+                image_job_backoff: Duration::from_millis(if opts.image_job_backoff_ms == 0 {
+                    app_image_jobs::BACKOFF_MIN_MS
+                } else {
+                    opts.image_job_backoff_ms
+                }),
+            },
+            messaging: runtime_state::MessagingGateways {
+                hosted_email: opts.hosted_email.clone(),
+                hosted_whatsapp: opts.hosted_whatsapp.clone(),
+                smtp_internal: opts.smtp_internal.clone(),
+                unsubscribe_origin: opts.unsubscribe_origin.clone(),
+            },
             connection_test_resolver: Arc::new(AtomicBool::new(false)),
             connection_test_fenced: AtomicBool::new(false),
             platforms: opts.platforms.clone(),
             effect_execute_gate: opts.effect_execute_gate.clone(),
-            social_publish_sender: opts.social_publish_sender.clone(),
-            social_publish_driver: social_publish_driver::Driver::new(opts),
-            app_social_settle_clock: opts
-                .app_social_settle_clock
-                .clone()
-                .unwrap_or_else(|| Arc::new(WallSettleClock)),
-            social_media_importer: opts.social_media_importer.clone(),
-            social_media_resolver: opts.social_media_resolver.clone(),
+            social: runtime_state::SocialRuntimeState {
+                social_publish_sender: opts.social_publish_sender.clone(),
+                social_publish_driver: social_publish_driver::Driver::new(opts),
+                app_social_settle_clock: opts
+                    .app_social_settle_clock
+                    .clone()
+                    .unwrap_or_else(|| Arc::new(WallSettleClock)),
+                social_media_importer: opts.social_media_importer.clone(),
+                social_media_resolver: opts.social_media_resolver.clone(),
+            },
             screen_caps: Mutex::new(HashMap::new()),
             screen_mint_rate: Mutex::new(HashMap::new()),
             tool_contexts: Mutex::new(HashMap::new()),

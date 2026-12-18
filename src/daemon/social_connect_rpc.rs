@@ -107,7 +107,7 @@ impl Shared {
     /// (the same admission the hosted media door uses) and publish can read
     /// destinations. Local boards keep the local connections page.
     fn hosted_publish(&self) -> bool {
-        self.social_media_resolver.is_some()
+        self.social.social_media_resolver.is_some()
             && self
                 .platforms
                 .get(PLATFORM)
@@ -152,6 +152,7 @@ impl Shared {
             "social_destinations" => {
                 strict_fields(params, &[])?;
                 let listed = self
+                    .social
                     .social_media_resolver
                     .as_ref()
                     .and_then(|resolver| resolver.list_active_in(&TOOLKITS));
@@ -215,6 +216,7 @@ impl Shared {
             Some(_) => return Err(Error::rejected("timezone must be a valid IANA timezone")),
         };
         let resolver = self
+            .social
             .social_media_resolver
             .clone()
             .ok_or_else(|| Error::rejected("capability_unavailable: no publish resolver"))?;

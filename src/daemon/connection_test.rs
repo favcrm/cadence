@@ -181,7 +181,8 @@ impl Shared {
         provider: &str,
         record: Option<&CredentialRecord>,
     ) -> Value {
-        let hosted = self.smtp_internal.is_some() || self.hosted_email.is_some();
+        let hosted =
+            self.messaging.smtp_internal.is_some() || self.messaging.hosted_email.is_some();
         verification_support_json(supported_reason(
             provider,
             record,
@@ -353,7 +354,8 @@ impl Shared {
                         .failed(Status::Stale, FailureCode::StaleConnection, Step::Admission)
                         .value());
                 }
-                let hosted = self.smtp_internal.is_some() || self.hosted_email.is_some();
+                let hosted =
+                    self.messaging.smtp_internal.is_some() || self.messaging.hosted_email.is_some();
                 let reason = supported_reason(&provider, None, hosted, self.platform_custody.tag());
                 let code = reason.unwrap_or(FailureCode::UnsupportedProvider);
                 let _ = account;
@@ -373,7 +375,8 @@ impl Shared {
                         .failed(Status::Stale, FailureCode::StaleConnection, Step::Admission)
                         .value());
                 }
-                let hosted = self.smtp_internal.is_some() || self.hosted_email.is_some();
+                let hosted =
+                    self.messaging.smtp_internal.is_some() || self.messaging.hosted_email.is_some();
                 if let Some(reason) = supported_reason(
                     &record.platform,
                     Some(&record),

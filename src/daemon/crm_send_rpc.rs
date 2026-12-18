@@ -355,7 +355,7 @@ impl Shared {
     pub(super) fn crm_send_origin(&self) -> Result<String> {
         let stored = self.store.crm_setting("unsubscribe_origin")?;
         let origin = stored
-            .or_else(|| self.unsubscribe_origin.clone())
+            .or_else(|| self.messaging.unsubscribe_origin.clone())
             .ok_or_else(|| {
                 Error::rejected(
                     "no unsubscribe origin is configured — set it with POST /api/crm-send/origin",
@@ -390,7 +390,9 @@ impl Shared {
     /// wins over the serve option) and where it came from.
     fn crm_send_origin_show(self: &Arc<Self>) -> Result<Value> {
         let stored = self.store.crm_setting("unsubscribe_origin")?;
-        let effective = stored.clone().or_else(|| self.unsubscribe_origin.clone());
+        let effective = stored
+            .clone()
+            .or_else(|| self.messaging.unsubscribe_origin.clone());
         Ok(json!({
             "unsubscribe_origin": effective,
             "stored": stored.is_some(),

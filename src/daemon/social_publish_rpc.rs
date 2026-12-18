@@ -96,7 +96,7 @@ impl Shared {
                     .store
                     .social_publish_show(required_str(params, "intent_id")?)?;
                 self.attach_driver_error(&mut shown["intent"]);
-                shown["driver"] = self.social_publish_driver.status_json();
+                shown["driver"] = self.social.social_publish_driver.status_json();
                 Ok(shown)
             }
             "social_publish_list" => {
@@ -107,7 +107,7 @@ impl Shared {
                 for intent in list["intents"].as_array_mut().into_iter().flatten() {
                     self.attach_driver_error(intent);
                 }
-                list["driver"] = self.social_publish_driver.status_json();
+                list["driver"] = self.social.social_publish_driver.status_json();
                 Ok(list)
             }
             "social_publish_claim_due" => self.claim_social_publish(params),
@@ -224,7 +224,7 @@ impl Shared {
         // authorized. 0 matches → `grant_binding_mismatch`; >1/full-window →
         // `capability_unavailable`; unreachable → `capability_unavailable`. A
         // caller/operator-supplied `connectionId` is never trusted.
-        let resolver = self.social_media_resolver.clone().ok_or_else(|| {
+        let resolver = self.social.social_media_resolver.clone().ok_or_else(|| {
             Error::rejected("capability_unavailable: no media resolver configured")
         })?;
         let resolved = resolver
@@ -241,7 +241,7 @@ impl Shared {
         // resolved remote AOS `connectionId` is sent — never the local
         // `conn-<uuid4>` — so the minted `dp1.<ws>.<aos_conn>.<digest>` is the
         // upstream wire binding (the send credential's workspace scopes it).
-        let importer = self.social_media_importer.clone().ok_or_else(|| {
+        let importer = self.social.social_media_importer.clone().ok_or_else(|| {
             Error::rejected("capability_unavailable: no media importer configured")
         })?;
         let receipt = importer
@@ -292,7 +292,7 @@ impl Shared {
         // text-only schedule without a key still resolves so the AOS wire id
         // is bound at freeze for the send path. Resolver absent/failed →
         // `capability_unavailable` (fail closed).
-        let resolver = self.social_media_resolver.clone().ok_or_else(|| {
+        let resolver = self.social.social_media_resolver.clone().ok_or_else(|| {
             Error::rejected("capability_unavailable: no media resolver configured")
         })?;
         let resolved = resolver
@@ -404,7 +404,7 @@ impl Shared {
     /// provider's evidence before any report. Without a sender the
     /// intent stays processing — posted reports require evidence.
     pub(crate) fn dispatch_claimed(&self, id: &str, claimed: Value) -> Result<Value> {
-        let Some(sender) = self.social_publish_sender.clone() else {
+        let Some(sender) = self.social.social_publish_sender.clone() else {
             return Ok(claimed);
         };
         let frozen = &claimed["intent"]["frozen"];
@@ -487,7 +487,7 @@ impl Shared {
                 SEND_NOW_MAX_LATENESS_SECS / 60
             )));
         }
-        let Some(sender) = self.social_publish_sender.clone() else {
+        let Some(sender) = self.social.social_publish_sender.clone() else {
             return Err(Error::rejected("no dispatch sender registered"));
         };
         // Pre-claim staging on the row the operator named — the exact
@@ -591,7 +591,8 @@ impl Shared {
     /// live on the receipt).
     fn attach_driver_error(&self, intent: &mut Value) {
         let id = intent["intent_id"].as_str().unwrap_or("").to_owned();
-        intent["driver"] = json!({"last_error": self.social_publish_driver.last_error_for(&id)});
+        intent["driver"] =
+            json!({"last_error": self.social.social_publish_driver.last_error_for(&id)});
     }
 
     /// A send-now that lost its claim to another send or a cancel: the
@@ -615,7 +616,7 @@ impl Shared {
                 "only a processing intent can be reconciled",
             ));
         }
-        let Some(sender) = self.social_publish_sender.clone() else {
+        let Some(sender) = self.social.social_publish_sender.clone() else {
             return Err(Error::rejected("no dispatch sender registered"));
         };
         let key = shown["intent"]["request"]

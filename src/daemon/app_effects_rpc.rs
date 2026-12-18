@@ -402,7 +402,7 @@ impl Shared {
                 let target = super::social_publish_start::PublishTarget::from_binding_config(
                     &binding.config,
                 )?;
-                let resolver = self.social_media_resolver.clone().ok_or_else(|| {
+                let resolver = self.social.social_media_resolver.clone().ok_or_else(|| {
                     Error::rejected("capability_unavailable: no media resolver configured")
                 })?;
                 let resolved = resolver
@@ -524,7 +524,7 @@ impl Shared {
                 Ok(())
             },
         )?;
-        let resolver = self.social_media_resolver.clone().ok_or_else(|| {
+        let resolver = self.social.social_media_resolver.clone().ok_or_else(|| {
             Error::rejected("capability_unavailable: no media resolver configured")
         })?;
         let resolved = resolver
@@ -653,7 +653,7 @@ impl Shared {
                 let key = effect["authority"]["idempotency_key"]
                     .as_str()
                     .unwrap_or("");
-                let Some(sender) = self.social_publish_sender.as_ref() else {
+                let Some(sender) = self.social.social_publish_sender.as_ref() else {
                     break;
                 };
                 match sender.status(key) {
@@ -712,7 +712,7 @@ impl Shared {
             ));
         }
         let authority = shown["effect"]["authority"].clone();
-        let sender = self.social_publish_sender.clone().ok_or_else(|| {
+        let sender = self.social.social_publish_sender.clone().ok_or_else(|| {
             Error::rejected("capability_unavailable: publish sender is not registered")
         })?;
         if sending {
@@ -722,7 +722,7 @@ impl Shared {
                 id,
                 sender.as_ref(),
                 &authority,
-                self.app_social_settle_clock.as_ref(),
+                self.social.app_social_settle_clock.as_ref(),
                 shown,
             );
         }
@@ -759,7 +759,7 @@ impl Shared {
                 Ok(())
             },
         )?;
-        let resolver = self.social_media_resolver.clone().ok_or_else(|| {
+        let resolver = self.social.social_media_resolver.clone().ok_or_else(|| {
             Error::rejected("capability_unavailable: no media resolver configured")
         })?;
         let resolved = resolver
@@ -790,7 +790,7 @@ impl Shared {
                     "social draft image type changed since approval",
                 ));
             }
-            let importer = self.social_media_importer.clone().ok_or_else(|| {
+            let importer = self.social.social_media_importer.clone().ok_or_else(|| {
                 Error::rejected("capability_unavailable: no media importer configured")
             })?;
             let receipt = importer
@@ -941,7 +941,7 @@ impl Shared {
             id,
             sender.as_ref(),
             &authority,
-            self.app_social_settle_clock.as_ref(),
+            self.social.app_social_settle_clock.as_ref(),
             receipt,
         )
     }

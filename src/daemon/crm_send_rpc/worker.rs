@@ -29,6 +29,7 @@ impl Shared {
         let key = format!("{install}/{context}/{send_id}");
         {
             let mut workers = self
+                .workers
                 .crm_send_workers
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
@@ -45,6 +46,7 @@ impl Shared {
                 eprintln!("crm send {send_id} worker failed: {error}");
             }
             shared
+                .workers
                 .crm_send_workers
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -139,7 +141,7 @@ impl Shared {
         let mut passed: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut gate = RetryGate::default();
         let started = std::time::Instant::now();
-        let interval_ms = self.crm_send_interval.as_millis() as u64;
+        let interval_ms = self.workers.crm_send_interval.as_millis() as u64;
         loop {
             // test-seam: a fixture budget parks the worker between
             // rows so mid-send mutations are deterministic.
@@ -160,7 +162,7 @@ impl Shared {
                         .filter(|d| d.state == "queued")
                         .map(|d| d.customer_id.as_str());
                     let backoff = gate.next_wait_ms(queued, now_ms);
-                    let poll = self.crm_send_pending_poll.as_millis() as u64;
+                    let poll = self.workers.crm_send_pending_poll.as_millis() as u64;
                     let wait = match (passed.is_empty(), backoff) {
                         (false, Some(b)) => b.min(poll),
                         (false, None) => poll,
@@ -306,7 +308,7 @@ impl Shared {
                     }
                 }
             }
-            std::thread::sleep(self.crm_send_interval);
+            std::thread::sleep(self.workers.crm_send_interval);
         }
         // Nothing queued and no other worker can claim — the send is
         // done. A concurrent close already landed its state; only a
