@@ -168,7 +168,7 @@ impl Shared {
             ScreenOperation::WhatsappHandoffRelease => self.whatsapp_release_facts(args),
             ScreenOperation::ChatWhatsappBrief => self.whatsapp_brief_facts(args),
             ScreenOperation::OriginManage => Ok(json!({"scope": "daemon-global",
-                "unsubscribe_origin": self.store.crm_setting("unsubscribe_origin")?.or_else(|| self.unsubscribe_origin.clone())})),
+                "unsubscribe_origin": self.store.crm_setting("unsubscribe_origin")?.or_else(|| self.messaging.unsubscribe_origin.clone())})),
             _ => Err(Error::rejected(
                 "screen SLOT has no implemented authoritative card",
             )),

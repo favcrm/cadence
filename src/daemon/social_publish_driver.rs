@@ -228,11 +228,11 @@ impl Shared {
     /// never outlives the daemon — a SIGKILL in-flight is safe by
     /// construction (the row is left `processing` for reconcile).
     pub(super) fn run_social_publish_driver(self: &Arc<Self>) {
-        if !self.social_publish_driver.start() {
+        if !self.social.social_publish_driver.start() {
             eprintln!("cadence: social publish driver already running — second spawn refused");
             return;
         }
-        let driver = &self.social_publish_driver;
+        let driver = &self.social.social_publish_driver;
         let mut reconcile_after: Option<String> = None;
         let mut backoff: HashMap<String, i64> = HashMap::new();
         while !self.closing.load(Ordering::SeqCst) {
@@ -246,7 +246,7 @@ impl Shared {
                 );
                 continue;
             }
-            if self.social_publish_sender.is_none() {
+            if self.social.social_publish_sender.is_none() {
                 driver.set_status("sender_not_configured", None);
                 sleep_until(&self.closing, Instant::now() + driver.interval);
                 continue;
@@ -278,7 +278,7 @@ impl Shared {
         backoff: &mut HashMap<String, i64>,
         deadline: Instant,
     ) {
-        let Some(sender) = self.social_publish_sender.clone() else {
+        let Some(sender) = self.social.social_publish_sender.clone() else {
             return;
         };
         let rows = match self
@@ -287,7 +287,7 @@ impl Shared {
         {
             Ok(rows) => rows,
             Err(e) => {
-                self.social_publish_driver.fail(&e.to_string());
+                self.social.social_publish_driver.fail(&e.to_string());
                 return;
             }
         };
@@ -318,13 +318,13 @@ impl Shared {
             // its own delay lapses — one bad intent can't stall others.
             if backoff
                 .get(&id)
-                .is_some_and(|until| (self.social_publish_driver.clock)() < *until)
+                .is_some_and(|until| (self.social.social_publish_driver.clock)() < *until)
             {
                 continue;
             }
             match sender.status(&key) {
                 Ok(outcome) => {
-                    self.social_publish_driver.clear_error(&id);
+                    self.social.social_publish_driver.clear_error(&id);
                     backoff.remove(&id);
                     match outcome.state {
                         PublishState::Posted | PublishState::Processing => {
@@ -332,7 +332,7 @@ impl Shared {
                                 .store
                                 .social_publish_note_evidence(&id, &outcome.evidence_json())
                             {
-                                self.social_publish_driver
+                                self.social.social_publish_driver
                                     .note_error(&id, &Refusal::new("refused", e.to_string()));
                             } else if outcome.state == PublishState::Posted {
                                 // A posted verdict closes the row —
@@ -351,7 +351,7 @@ impl Shared {
                                 "refused",
                                 &json!({"error": format!("upstream status {}", outcome.state.as_str())}),
                             ) {
-                                self.social_publish_driver
+                                self.social.social_publish_driver
                                     .note_error(&id, &Refusal::new("refused", e.to_string()));
                             }
                         }
@@ -362,17 +362,17 @@ impl Shared {
                     // and send. Past the bound the row can never
                     // reconcile: escalate to `held` for a human decision
                     // rather than spinning forever.
-                    let now = (self.social_publish_driver.clock)();
+                    let now = (self.social.social_publish_driver.clock)();
                     if now as f64 - updated >= UNKNOWN_KEY_HOLD_SECS as f64 {
                         backoff.remove(&id);
-                        self.social_publish_driver.clear_error(&id);
+                        self.social.social_publish_driver.clear_error(&id);
                         self.end_report_at(
                             &id,
                             "held",
                             &json!({"reason": "the door has no record of this publish — check before rescheduling"}),
                         );
                     } else {
-                        self.social_publish_driver.note_error(&id, &refusal);
+                        self.social.social_publish_driver.note_error(&id, &refusal);
                     }
                 }
                 Err(refusal) => {
@@ -380,17 +380,20 @@ impl Shared {
                     // backoff — the row stays `processing`. Each repeat
                     // failure doubles the delay toward the cap so a
                     // flapping row backs off, never hot-loops.
-                    self.social_publish_driver.note_error(&id, &refusal);
+                    self.social.social_publish_driver.note_error(&id, &refusal);
                     let delay = backoff
                         .get(&id)
                         .map(|until| {
-                            let prev = (*until - (self.social_publish_driver.clock)())
+                            let prev = (*until - (self.social.social_publish_driver.clock)())
                                 .max(BACKOFF_MIN_SECS as i64)
                                 as u64;
                             (prev * 2).min(BACKOFF_MAX_SECS)
                         })
                         .unwrap_or(BACKOFF_MIN_SECS);
-                    backoff.insert(id, (self.social_publish_driver.clock)() + delay as i64);
+                    backoff.insert(
+                        id,
+                        (self.social.social_publish_driver.clock)() + delay as i64,
+                    );
                 }
             }
         }
@@ -405,8 +408,8 @@ impl Shared {
     /// A row due past `max_lateness` is claimed and held ("missed
     /// publish window") — never sent.
     fn claim_due(self: &Arc<Self>, backoff: &mut HashMap<String, i64>, deadline: Instant) {
-        let driver = &self.social_publish_driver;
-        let sender = self.social_publish_sender.clone();
+        let driver = &self.social.social_publish_driver;
+        let sender = self.social.social_publish_sender.clone();
         let Some(sender) = sender else { return };
         // Page through every due row: backing-off rows are skipped
         // without counting, so no number of them blocks the rows behind.
@@ -624,7 +627,8 @@ impl Shared {
     /// error lands in `last_error` rather than being swallowed.
     fn end_report(&self, intent_id: &str) {
         if let Err(e) = self.settle_dispatched(intent_id) {
-            self.social_publish_driver
+            self.social
+                .social_publish_driver
                 .note_error(intent_id, &Refusal::new("refused", e.to_string()));
         }
     }
@@ -633,7 +637,7 @@ impl Shared {
     /// store error to `last_error` rather than discarding it.
     fn end_report_at(&self, intent_id: &str, state: &str, receipt: &Value) {
         if let Err(e) = self.store.social_publish_report(intent_id, state, receipt) {
-            self.social_publish_driver.note_error(
+            self.social.social_publish_driver.note_error(
                 intent_id,
                 &Refusal::new("refused", format!("{state} report failed: {e}")),
             );
@@ -669,12 +673,12 @@ impl Shared {
                     .unwrap_or("")
                     .to_owned();
                 if let Err(e) = self.store.social_publish_report(&cid, state, receipt) {
-                    self.social_publish_driver.note_error(
+                    self.social.social_publish_driver.note_error(
                         &cid,
                         &Refusal::new("refused", format!("{state} report failed: {e}")),
                     );
                 } else {
-                    self.social_publish_driver.clear_error(&cid);
+                    self.social.social_publish_driver.clear_error(&cid);
                 }
                 Ok(true)
             }

@@ -712,7 +712,7 @@ impl Shared {
     }
 
     pub(super) fn whatsapp_door(&self) -> Result<&door::HostedWhatsapp> {
-        self.hosted_whatsapp.as_ref().ok_or_else(|| {
+        self.messaging.hosted_whatsapp.as_ref().ok_or_else(|| {
             Error::rejected(
                 "WhatsApp messaging runs only on a hosted AgenticOS workspace; \
                  this self-hosted daemon has no AgenticOS WhatsApp door",

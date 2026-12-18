@@ -156,7 +156,7 @@ impl Daemon {
     /// Wait until the driver has finished `n` more ticks, so a whole tick
     /// started after this call. Absence checks follow this, not a sleep.
     fn ticks(&self, n: usize) {
-        let tick = || self.shared.social_publish_driver.status_json()["last_tick"].clone();
+        let tick = || self.shared.social.social_publish_driver.status_json()["last_tick"].clone();
         let until = Instant::now() + Duration::from_secs(20);
         let mut seen = tick();
         for _ in 0..n {

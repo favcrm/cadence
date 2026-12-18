@@ -366,7 +366,8 @@ impl Shared {
     fn stall_now(&self) -> std::time::Instant {
         std::time::Instant::now()
             + std::time::Duration::from_secs(
-                self.stall_clock_offset
+                self.stall_watch
+                    .stall_clock_offset
                     .load(std::sync::atomic::Ordering::SeqCst)
                     .max(0) as u64,
             )
@@ -378,6 +379,7 @@ impl Shared {
     fn stall_epoch(&self) -> f64 {
         epoch_secs()
             + self
+                .stall_watch
                 .stall_clock_offset
                 .load(std::sync::atomic::Ordering::SeqCst)
                 .max(0) as f64
@@ -434,7 +436,9 @@ impl Shared {
             }
             // CAD-251: the unconsumed-inbox sweep rides the screen-sample
             // cadence (one minute by default) — a store read per mailbox.
-            if inbox_swept.is_none_or(|at| at.elapsed() >= screen_sample(&self.stall_sample_secs)) {
+            if inbox_swept
+                .is_none_or(|at| at.elapsed() >= screen_sample(&self.stall_watch.stall_sample_secs))
+            {
                 self.inbox_sweep();
                 inbox_swept = Some(Instant::now());
             }
@@ -461,7 +465,7 @@ impl Shared {
             // never dispatches; the same stall budget semantics the PM
             // checkup uses apply.
             if assist_stalls_swept
-                .is_none_or(|at| at.elapsed() >= screen_sample(&self.stall_sample_secs))
+                .is_none_or(|at| at.elapsed() >= screen_sample(&self.stall_watch.stall_sample_secs))
             {
                 // The member-assist stall supervisor: one bounded sweep
                 // over assist-bound jobs; a moved watermark resets the
@@ -505,7 +509,7 @@ impl Shared {
             self.auto_resume_tick();
             // CAD-477: the PM checkup — visits each worker holding a
             // running or queued turn and records one outcome.
-            if let Some(every) = self.checkup_every {
+            if let Some(every) = self.stall_watch.checkup_every {
                 if checkup_at.is_none_or(|at| at.elapsed() >= every) {
                     self.checkup_tick();
                     checkup_at = Some(Instant::now());
@@ -521,7 +525,7 @@ impl Shared {
                 self.reconcile_tick(&mut reconcile_cursor);
                 reconcile_at = Some(Instant::now());
             }
-            std::thread::sleep(self.stall_tick);
+            std::thread::sleep(self.stall_watch.stall_tick);
         }
     }
 
@@ -797,7 +801,7 @@ impl Shared {
             if w.sample_rx.is_none()
                 && w.sample_at.is_none_or(|at| {
                     self.stall_now().saturating_duration_since(at)
-                        >= screen_sample(&self.stall_sample_secs)
+                        >= screen_sample(&self.stall_watch.stall_sample_secs)
                 })
             {
                 if let Some(ad) = ad {

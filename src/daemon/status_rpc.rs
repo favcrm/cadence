@@ -54,7 +54,7 @@ impl Shared {
             // CAD-1020: the publish driver's last/next tick, status
             // and last error — `sender_not_configured` when no send
             // transport is attached.
-            "social_publish_driver": self.social_publish_driver.status_json(),
+            "social_publish_driver": self.social.social_publish_driver.status_json(),
             // CAD-561: a pending update and what it waits on, so
             // `cadence daemon status` and the board's banner show it.
             "pending_update": self.pending_update().map(|p| p.to_json()),

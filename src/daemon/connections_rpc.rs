@@ -63,7 +63,7 @@ impl Shared {
         let hosted_sender = record.is_none()
             && provider == platform::agenticos::PLATFORM
             && account == platform::agenticos::HOSTED_ACCOUNT
-            && self.hosted_email.is_some();
+            && self.messaging.hosted_email.is_some();
         let smtp_sender = hosted_sender
             || matches!(record, Some(r) if r.exchange == platform::smtp::ENROLLMENT_SHAPE);
         let (smtp, smtp_error) = match record {
@@ -72,7 +72,10 @@ impl Shared {
                 Err(fault) => (None, Some(fault.code())),
             },
             None if hosted_sender => (
-                self.hosted_email.as_ref().map(|h| h.projection().to_json()),
+                self.messaging
+                    .hosted_email
+                    .as_ref()
+                    .map(|h| h.projection().to_json()),
                 None,
             ),
             _ => (None, None),
@@ -155,7 +158,7 @@ impl Shared {
         &self,
         connection_id: &str,
     ) -> Result<Option<&crate::platform::hosted_email::HostedEmail>> {
-        let Some(hosted) = self.hosted_email.as_ref() else {
+        let Some(hosted) = self.messaging.hosted_email.as_ref() else {
             return Ok(None);
         };
         let id = self.builtin_connection_id(
@@ -171,7 +174,7 @@ impl Shared {
     /// blocked host refuses here, in plain words, and custody stays
     /// untouched. Self-hosted enrolment is unchanged (no live check).
     fn verify_hosted_smtp(&self, params: &Value) -> Result<()> {
-        let Some(relay) = self.smtp_internal.as_ref() else {
+        let Some(relay) = self.messaging.smtp_internal.as_ref() else {
             return Ok(());
         };
         let enrollment = platform::smtp::parse_enrollment(params)?;
@@ -383,7 +386,9 @@ impl Shared {
         if method == "connection_list" {
             // `hosted_smtp`: enrolled senders send through the
             // hosted `smtp.internal` pass-through (CAD-1126).
-            return Ok(json!({"connections":rows,"hosted_smtp":self.smtp_internal.is_some()}));
+            return Ok(
+                json!({"connections":rows,"hosted_smtp":self.messaging.smtp_internal.is_some()}),
+            );
         }
         let id = connection_id(params)?;
         let row = rows

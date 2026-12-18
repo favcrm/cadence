@@ -618,7 +618,7 @@ impl Shared {
             .unattended_dispatch_authority(id)?
             .map(|authority| authority.checkout);
         let upstream = agent_upstream(agent).unwrap_or(DAEMON_ALIAS);
-        let out = match &self.checkup_dispatch {
+        let out = match &self.stall_watch.checkup_dispatch {
             Some(dispatch) => dispatch(self, &pm.dir, id, &agent.alias)?,
             None => issue::dispatch::run(
                 pm,

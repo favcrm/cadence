@@ -101,7 +101,7 @@ impl Shared {
         message: &crate::platform::smtp::SmtpMessage,
         content_digest: &str,
     ) -> Result<crate::platform::smtp::SmtpOutcome> {
-        let Some(relay) = self.smtp_internal.as_ref() else {
+        let Some(relay) = self.messaging.smtp_internal.as_ref() else {
             return crate::platform::smtp::send_outcome(
                 envelope,
                 message,
