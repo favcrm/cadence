@@ -253,7 +253,7 @@ impl Store {
         acceptance: &str,
         credential_id: &str,
     ) -> Result<AssistRequestQueued> {
-        let now = crate::issue::time::now_epoch() as f64;
+        let now = crate::store::time::now_epoch() as f64;
         // Derive the canonical job id ONCE, at acceptance, so the queue row
         // names the job before any job row exists. A crash after creation
         // but before the ledger bind therefore remains provably this
@@ -305,7 +305,7 @@ impl Store {
         request_key: &str,
         outcome: &str,
     ) -> Result<()> {
-        let now = crate::issue::time::now_epoch() as f64;
+        let now = crate::store::time::now_epoch() as f64;
         self.write_tx(|tx| {
             tx.execute(
                 "UPDATE assist_request_queue SET last_attempt=?, last_outcome=? \
@@ -459,7 +459,7 @@ impl Store {
         acceptance: &str,
         credential_id: &str,
     ) -> Result<String> {
-        let now = crate::issue::time::now_epoch() as f64;
+        let now = crate::store::time::now_epoch() as f64;
         self.write_tx(|tx| {
             // The initial pinned revision binds the request to the job's
             // `updated` watermark at bind — `1.<ms>`. A moved job bumps
@@ -575,7 +575,7 @@ impl Store {
     /// call created the open check (the supervisor should act on it);
     /// `Ok(false)` when an unresolved check already stands (dedup).
     pub fn assist_stall_mark(&self, job: &str, revision: i64) -> Result<bool> {
-        let now = crate::issue::time::now_epoch() as f64;
+        let now = crate::store::time::now_epoch() as f64;
         self.write_tx(|tx| {
             // Resolve any prior (older-revision) open checks for this job;
             // a check is bound to the revision it observed.

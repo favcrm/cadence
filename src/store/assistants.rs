@@ -405,7 +405,7 @@ impl Store {
         alias: &str,
         authority_rev: Option<&str>,
     ) -> Result<AssistantBinding> {
-        let now = crate::issue::time::now_epoch() as f64;
+        let now = crate::store::time::now_epoch() as f64;
         self.write_tx(|tx| {
             if let Ok(existing) = tx.query_row(
                 "SELECT * FROM assistants WHERE org=? AND sub=?",
@@ -490,7 +490,7 @@ impl Store {
             expected_revision,
             look,
         } = update;
-        let now = crate::issue::time::now_epoch() as f64;
+        let now = crate::store::time::now_epoch() as f64;
         self.write_tx(|tx| {
             let refused = |why: &str| Error::rejected(format!("bootstrap refused: {why}"));
             let (state, msg_alias, turn): (String, String, Option<String>) = tx
@@ -655,7 +655,7 @@ impl Store {
         sub: &str,
         conversation_id: &str,
     ) -> Result<()> {
-        let now = crate::issue::time::now_epoch() as f64;
+        let now = crate::store::time::now_epoch() as f64;
         self.write_tx(|tx| {
             tx.execute(
                 "UPDATE assistants SET conversation_id=?, updated=? WHERE org=? AND sub=?",
@@ -668,7 +668,7 @@ impl Store {
     /// Record a member's authority revocation — the row stays for history
     /// but `is_active` goes false so every member effect refuses.
     pub fn assistant_revoke(&self, org: &str, sub: &str) -> Result<bool> {
-        let now = crate::issue::time::now_epoch() as f64;
+        let now = crate::store::time::now_epoch() as f64;
         self.write_tx(|tx| {
             let n = tx.execute(
                 "UPDATE assistants SET state='revoked', updated=? WHERE org=? AND sub=? \
@@ -683,7 +683,7 @@ impl Store {
 
     /// Subscribe `(org, sub)` to `job` through their assistant — idempotent.
     pub fn job_subscribe(&self, job: &str, org: &str, sub: &str, assistant_id: &str) -> Result<()> {
-        let now = crate::issue::time::now_epoch() as f64;
+        let now = crate::store::time::now_epoch() as f64;
         self.write_tx(|tx| {
             tx.execute(
                 "INSERT OR IGNORE INTO job_subscribers(job, org, sub, assistant_id, created) \
@@ -939,7 +939,7 @@ impl Store {
         shared_by: &str,
         enabled: bool,
     ) -> Result<()> {
-        let now = crate::issue::time::now_epoch() as f64;
+        let now = crate::store::time::now_epoch() as f64;
         self.write_tx(|tx| {
             if enabled {
                 tx.execute(

@@ -16,7 +16,9 @@ use serde_json::json;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+pub(crate) mod issue_contract;
 mod settings_authority;
+pub(crate) mod time;
 pub use settings_authority::{ProfileBody, SettingsDoc, SettingsSnapshot};
 /// CAD-1085: the native protected Connection authority (config, reviewed
 /// operation policy, manifest, one-use approval, quotes, immutable dispatch

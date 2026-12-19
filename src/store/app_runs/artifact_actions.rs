@@ -360,7 +360,7 @@ impl Store {
     ) -> Result<Value> {
         let run_id = crate::proto::identifier(run_id, "app run ID")?;
         let request_id = crate::proto::identifier(request_id, "app run request ID")?;
-        let issue_id = crate::issue::model::check_id(issue_id)?;
+        let issue_id = cadence_core::issue::check_id(issue_id)?;
         let operation = uuid::Uuid::new_v4().to_string();
         self.write_tx(|conn| {
             let tx = &mut *conn;

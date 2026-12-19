@@ -735,7 +735,7 @@ impl Store {
             // Recheck after acquiring the SQLite writer, before minting work.
             if payload["status"] == "intent"
                 && payload["expires_at"].as_f64().is_none_or(|until| {
-                    !until.is_finite() || crate::issue::time::now_epoch() as f64 >= until
+                    !until.is_finite() || crate::store::time::now_epoch() as f64 >= until
                 })
             {
                 return Err(Error::rejected(

@@ -445,7 +445,7 @@ impl RecordStore {
         self.write_tx(|tx| {
             let changed = tx.execute(
                 "UPDATE app_social_effects SET state='sending',updated=? WHERE install_id=? AND effect_id=? AND digest=? AND state='scheduled' AND due_epoch=? AND approval_id=? AND due_epoch<=?",
-                params![now(), self.install(), id, digest, due_epoch, approval_id, crate::issue::time::now_epoch()],
+                params![now(), self.install(), id, digest, due_epoch, approval_id, crate::store::time::now_epoch()],
             )?;
             if changed != 1 { return Ok(None); }
             Ok(Some(Self::social_effect_in(tx, self.install(), id)?))

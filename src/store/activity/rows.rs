@@ -11,7 +11,7 @@ use super::{
     SESSION_MUTATIONS, SESSION_REVISION_AVAILABILITY,
 };
 use crate::error::{Error, Result};
-use crate::issue::app_catalog::InstallationId;
+use crate::store::issue_contract::InstallationId;
 
 fn pm_action(raw: Option<&str>) -> Option<&'static str> {
     PM_ACTIONS.iter().copied().find(|a| Some(*a) == raw)
