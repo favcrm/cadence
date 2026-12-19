@@ -275,6 +275,7 @@ impl Shared {
                 if input.confirmed && args["guidance"].as_str() == Some(input.brief.as_str()) => {}
             (RecordsCsvImport, Confirmation::Csv(input)) if input.confirmed => {
                 let held = self
+                    .app_screen
                     .screen_service_confirmations
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -437,6 +438,7 @@ impl Shared {
         let _csv = self.screen_csv_claim(&proof)?;
         let facts = self.screen_slot_facts(&proof, &args)?;
         let mut confirmations = self
+            .app_screen
             .screen_service_confirmations
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -489,6 +491,7 @@ impl Shared {
             .map_err(|_| Error::rejected("unsupported screen confirmation request"))?;
         // Burn BEFORE reproof or mutation. Failure is never automatic retry.
         let confirmed = self
+            .app_screen
             .screen_service_confirmations
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -533,6 +536,7 @@ impl Shared {
             // exact plan. Import consumes this entry and the native reserve
             // transaction spends the nonce. Never forward it to the frame.
             let mut held = self
+                .app_screen
                 .screen_service_confirmations
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());

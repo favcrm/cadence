@@ -51,6 +51,7 @@ impl Shared {
         // the request ledger re-read only after the lock, so a waiter sees
         // the committed winner. Poison fails closed.
         let _publication = self
+            .app_screen
             .member_job_lock
             .write()
             .map_err(|_| Error::internal("member job publication lock poisoned"))?;
@@ -452,7 +453,7 @@ impl Shared {
             if self.closing.load(std::sync::atomic::Ordering::SeqCst) {
                 break;
             }
-            let outcome = match self.member_job_lock.write() {
+            let outcome = match self.app_screen.member_job_lock.write() {
                 Ok(_publication) => self.promote_autonomous(&record),
                 Err(_) => "failed",
             };

@@ -390,7 +390,7 @@ impl Shared {
         if saved != self.current_realm()? {
             return Ok(Authority::Denied);
         }
-        if matches!(&self.membership_mode, MembershipMode::Standalone) && dedicated.is_none() {
+        if matches!(&self.auth.membership_mode, MembershipMode::Standalone) && dedicated.is_none() {
             // Standalone: no private check. The saved identity stands, with
             // its stored role, which is what it always was.
             let role = if user.is_operator() {
@@ -407,7 +407,7 @@ impl Shared {
                 view: Box::new(with_effective_role(view, role)),
             });
         }
-        let fresh = match &self.membership_mode {
+        let fresh = match &self.auth.membership_mode {
             MembershipMode::Native(ctx) if dedicated.is_none() && saved == ctx.realm => {
                 #[cfg(any(test, feature = "test-seam"))]
                 let result = match &self.test_hooks.membership_lookup_for_test {
@@ -417,7 +417,7 @@ impl Shared {
                         &user.sub,
                         &ctx.company,
                         &ctx.instance,
-                        &self.board_jwks,
+                        &self.auth.board_jwks,
                     ),
                 };
                 #[cfg(not(any(test, feature = "test-seam")))]
@@ -426,7 +426,7 @@ impl Shared {
                     &user.sub,
                     &ctx.company,
                     &ctx.instance,
-                    &self.board_jwks,
+                    &self.auth.board_jwks,
                 );
                 result
             }
@@ -516,7 +516,7 @@ impl Shared {
         if after.hash != fresh_hash || after.revoked || after.realm.as_ref() != Some(fresh_realm) {
             return Ok(false);
         }
-        let binding_matches = match &self.membership_mode {
+        let binding_matches = match &self.auth.membership_mode {
             MembershipMode::Native(ctx) => ctx.realm == *fresh_realm && after.dedicated.is_none(),
             MembershipMode::Dedicated(ctx) => {
                 ctx.realm == *fresh_realm
@@ -649,7 +649,7 @@ impl Shared {
     /// Refuse a board realm that does not match the captured native realm
     /// before a session opens. Standalone has no captured realm to match.
     pub(super) fn require_realm_matches_mode(&self, realm: &PublicRealm) -> Result<()> {
-        match &self.membership_mode {
+        match &self.auth.membership_mode {
             MembershipMode::Standalone => Ok(()),
             MembershipMode::Native(ctx) if ctx.realm == *realm => Ok(()),
             MembershipMode::Dedicated(ctx) if ctx.realm == *realm => Ok(()),
@@ -667,7 +667,7 @@ impl Shared {
         jti: &str,
     ) -> Result<Option<crate::operator_auth::DedicatedBinding>> {
         self.require_realm_matches_mode(realm)?;
-        let MembershipMode::Dedicated(ctx) = &self.membership_mode else {
+        let MembershipMode::Dedicated(ctx) = &self.auth.membership_mode else {
             return Ok(None);
         };
         if !user.is_operator() || !ctx.owner(jti, &user.sub)? {
@@ -802,7 +802,7 @@ mod tests {
         opts.provider_env
             .set("CADENCE_PM_DIR", dir.path().join("no-pm").to_str().unwrap());
         let mut shared = Shared::new(dir.path(), &opts).unwrap();
-        Arc::get_mut(&mut shared).unwrap().membership_mode =
+        Arc::get_mut(&mut shared).unwrap().auth.membership_mode =
             MembershipMode::Dedicated(DedicatedContext {
                 deployment: "fixture-board".into(),
                 realm: realm.clone(),

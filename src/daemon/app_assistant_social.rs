@@ -132,6 +132,7 @@ impl Shared {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
                 let _release = self
+                    .app_screen
                     .app_release_lock
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
@@ -225,6 +226,7 @@ impl Shared {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let _release = self
+                .app_screen
                 .app_release_lock
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());

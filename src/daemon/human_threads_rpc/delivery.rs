@@ -56,7 +56,8 @@ fn verify_service_proof(
     lease_id: Option<&str>,
     outcome: Option<&str>,
 ) -> Result<crate::notify_bridge::Claims> {
-    let crate::daemon::public_membership::MembershipMode::Native(native) = &shared.membership_mode
+    let crate::daemon::public_membership::MembershipMode::Native(native) =
+        &shared.auth.membership_mode
     else {
         return Err(Error::invalid(
             "capability_unavailable",
@@ -75,7 +76,7 @@ fn verify_service_proof(
         lease_id,
         outcome,
     };
-    crate::notify_bridge::verify(proof, &expected, &shared.board_jwks, now)
+    crate::notify_bridge::verify(proof, &expected, &shared.auth.board_jwks, now)
 }
 
 impl Shared {

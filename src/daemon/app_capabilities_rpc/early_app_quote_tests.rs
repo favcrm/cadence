@@ -279,6 +279,7 @@ fn smtp_builtin_quote_legacy_returns_real_quote() {
     // `platform_credentials` under the serialized custody view).
     let _custody = shared.custody_operation().expect("custody op failed");
     let _release = shared
+        .app_screen
         .app_release_lock
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -339,6 +340,7 @@ fn smtp_builtin_quote_encrypted_refuses_zero_callback() {
     // the release lock before `app_capability_quote`.
     let _custody = shared.custody_operation().expect("custody op failed");
     let _release = shared
+        .app_screen
         .app_release_lock
         .lock()
         .unwrap_or_else(|e| e.into_inner());

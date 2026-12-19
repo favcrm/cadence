@@ -1188,7 +1188,7 @@ impl Shared {
             }
             None if public_only
                 || matches!(
-                    &self.membership_mode,
+                    &self.auth.membership_mode,
                     super::public_membership::MembershipMode::Dedicated(_)
                 ) =>
             {

@@ -262,13 +262,21 @@ impl Shared {
             return Err(Error::rejected("invalid tool action context"));
         }
         let ctx = {
-            let map = self.tool_contexts.lock().unwrap_or_else(|e| e.into_inner());
+            let map = self
+                .app_screen
+                .tool_contexts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             map.get(token)
                 .cloned()
                 .ok_or_else(|| Error::rejected("tool action context is stale or unknown"))?
         };
         if Instant::now().duration_since(ctx.issued) >= TOOL_CTX_TTL {
-            let mut map = self.tool_contexts.lock().unwrap_or_else(|e| e.into_inner());
+            let mut map = self
+                .app_screen
+                .tool_contexts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             map.remove(token);
             return Err(Error::rejected("tool action context expired"));
         }
@@ -281,7 +289,11 @@ impl Shared {
         }
         // The minting session must still be live (revocation kills it).
         if !self.tool_session_live(&ctx.session, ctx.read_only) {
-            let mut map = self.tool_contexts.lock().unwrap_or_else(|e| e.into_inner());
+            let mut map = self
+                .app_screen
+                .tool_contexts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             map.remove(token);
             return Err(Error::rejected("the mounting session is no longer live"));
         }
@@ -302,7 +314,11 @@ impl Shared {
         // the child (fail closed) instead of leaving it with its own grant.
         if let Some(parent) = &ctx.parent {
             let current = {
-                let map = self.tool_contexts.lock().unwrap_or_else(|e| e.into_inner());
+                let map = self
+                    .app_screen
+                    .tool_contexts
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 parent_context_current(&map, parent, &ctx)
             };
             if !current {
@@ -348,7 +364,11 @@ impl Shared {
         if !session_hash_ok(token) {
             return Err(Error::rejected("invalid drawer parent action context"));
         }
-        let map = self.tool_contexts.lock().unwrap_or_else(|e| e.into_inner());
+        let map = self
+            .app_screen
+            .tool_contexts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let parent = map
             .get(token)
             .ok_or_else(|| Error::rejected("drawer parent mount is not live"))?;
@@ -406,7 +426,11 @@ impl Shared {
         &self,
         cap: &crate::daemon::app_screens_rpc::ScreenCap,
     ) -> Result<()> {
-        let mut map = self.tool_contexts.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self
+            .app_screen
+            .tool_contexts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut child_own: Option<&str> = None;
         if let Some(parent) = &cap.parent {
             // The parent must still be the exact consumed primary this
@@ -484,7 +508,8 @@ impl Shared {
                     || (ctx.tag == cap.tag && ctx.generation == cap.generation)
             });
         }
-        self.screen_service_confirmations
+        self.app_screen
+            .screen_service_confirmations
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|_, confirmation| confirmation.current_in(&map));
@@ -521,7 +546,11 @@ impl Shared {
     /// supersede/revoke won the race). Server-derived authority only;
     /// the frame never names a token.
     pub(crate) fn revoke_tool_context(&self, token: &str) {
-        let mut map = self.tool_contexts.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self
+            .app_screen
+            .tool_contexts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         map.remove(token);
         // Retiring a PRIMARY retires every drawer child admitted against
         // it, live or still pending. Retiring a child removes only itself.
@@ -530,7 +559,8 @@ impl Shared {
                 .as_ref()
                 .is_some_and(|parent| parent.token == token)
         });
-        self.screen_service_confirmations
+        self.app_screen
+            .screen_service_confirmations
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|_, confirmation| confirmation.current_in(&map));
@@ -651,6 +681,7 @@ impl Shared {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let _release = self
+                .app_screen
                 .app_release_lock
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
@@ -865,6 +896,7 @@ impl Shared {
         self.recheck_app_capability_quote(check.proof, quote)?;
         if !ctx.session.is_empty()
             && !self
+                .app_screen
                 .tool_contexts
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -914,6 +946,7 @@ impl Shared {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let _release = self
+                .app_screen
                 .app_release_lock
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
@@ -1119,7 +1152,11 @@ impl Shared {
         // Only revoke a context the proven session actually owns — a
         // foreign session's token is left untouched (and not leaked).
         let owned = {
-            let map = self.tool_contexts.lock().unwrap_or_else(|e| e.into_inner());
+            let map = self
+                .app_screen
+                .tool_contexts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             map.get(action_token)
                 .is_some_and(|ctx| ctx.session == session)
         };

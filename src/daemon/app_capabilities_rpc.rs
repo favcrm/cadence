@@ -327,6 +327,7 @@ impl Shared {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let _release = self
+                .app_screen
                 .app_release_lock
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
@@ -389,6 +390,7 @@ impl Shared {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let _release = self
+                .app_screen
                 .app_release_lock
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
@@ -453,6 +455,7 @@ impl Shared {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
                 let _release = self
+                    .app_screen
                     .app_release_lock
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
@@ -744,6 +747,7 @@ impl Shared {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let _release = self
+                .app_screen
                 .app_release_lock
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
@@ -760,6 +764,7 @@ impl Shared {
         workspace::with_runtime_snapshot(&pm, install, |bundle, files| {
             let _custody = self.custody_operation()?;
             let _release = self
+                .app_screen
                 .app_release_lock
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
@@ -815,6 +820,7 @@ impl Shared {
         workspace::with_runtime_snapshot(pm, target.install, |bundle, files| {
             let _custody = self.custody_operation()?;
             let _release = self
+                .app_screen
                 .app_release_lock
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
@@ -1010,6 +1016,7 @@ impl Shared {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let _release = self
+                .app_screen
                 .app_release_lock
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
@@ -1190,6 +1197,7 @@ impl Shared {
         workspace::with_runtime_snapshot(&pm, required_str(&run, "install_id")?, |bundle, files| {
             let _custody = self.custody_operation()?;
             let _release = self
+                .app_screen
                 .app_release_lock
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
@@ -1222,6 +1230,7 @@ impl Shared {
         // load, execution grant, or legacy historical revalidation.
         let _custody = self.custody_operation()?;
         let _release = self
+            .app_screen
             .app_release_lock
             .lock()
             .unwrap_or_else(|e| e.into_inner());

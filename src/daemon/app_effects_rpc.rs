@@ -353,6 +353,7 @@ impl Shared {
             &ctx.digest,
             |bundle, files| {
                 let _release = self
+                    .app_screen
                     .app_release_lock
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
@@ -735,6 +736,7 @@ impl Shared {
             required_str(&authority, "bundle_digest")?,
             |bundle, files| {
                 let _release = self
+                    .app_screen
                     .app_release_lock
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
@@ -826,6 +828,7 @@ impl Shared {
                 required_str(&authority, "bundle_digest")?,
                 |bundle, files| {
                     let _release = self
+                        .app_screen
                         .app_release_lock
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
@@ -968,6 +971,7 @@ impl Shared {
             |bundle, files| {
                 if accept {
                     let _release = self
+                        .app_screen
                         .app_release_lock
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());

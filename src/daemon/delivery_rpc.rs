@@ -465,6 +465,7 @@ impl Shared {
         // Serialize the native ownership proof with supported request
         // promotion/binding changes until the shared tracker effect settles.
         let _provenance = self
+            .app_screen
             .member_job_lock
             .read()
             .map_err(|_| Error::internal("publication provenance lock poisoned"))?;
@@ -498,6 +499,7 @@ impl Shared {
         // Keep the settled owner/request binding stable from reproof through
         // the shared write; promotion takes the same lock before its effects.
         let _provenance = self
+            .app_screen
             .member_job_lock
             .read()
             .map_err(|_| Error::internal("publication provenance lock poisoned"))?;

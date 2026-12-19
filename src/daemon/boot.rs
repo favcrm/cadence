@@ -921,13 +921,15 @@ impl Shared {
             auto_stop: AutoStopTimer::new(opts.auto_stop.clone(), opts.auto_stop_clock.clone()),
             idle_poll: opts.idle_poll.unwrap_or(IDLE_POLL),
             recover_lock: Mutex::new(()),
-            operator_auth: Mutex::new(crate::operator_auth::Auth::load(state_dir)),
-            operator_clock: opts
-                .operator_clock
-                .clone()
-                .unwrap_or_else(|| Arc::new(crate::issue::time::now_epoch)),
-            board_jwks: Mutex::new(crate::board_identity::JwksCache::default()),
-            membership_mode: membership,
+            auth: runtime_state::AuthState {
+                operator_auth: Mutex::new(crate::operator_auth::Auth::load(state_dir)),
+                operator_clock: opts
+                    .operator_clock
+                    .clone()
+                    .unwrap_or_else(|| Arc::new(crate::issue::time::now_epoch)),
+                board_jwks: Mutex::new(crate::board_identity::JwksCache::default()),
+                membership_mode: membership,
+            },
             platform_custody: custody_rpc::DaemonCustody::new(
                 crate::platform::Custody::open(state_dir)?,
                 opts.encrypted_custody
@@ -985,16 +987,18 @@ impl Shared {
                 social_media_importer: opts.social_media_importer.clone(),
                 social_media_resolver: opts.social_media_resolver.clone(),
             },
-            screen_caps: Mutex::new(HashMap::new()),
-            screen_mint_rate: Mutex::new(HashMap::new()),
-            tool_contexts: Mutex::new(HashMap::new()),
-            screen_service_confirmations: Mutex::new(HashMap::new()),
-            screen_service_csv: Mutex::new(HashSet::new()),
-            app_release_lock: Mutex::new(()),
-            host_runs_in_flight: Mutex::new(HashSet::new()),
-            app_assistant_lock: Mutex::new(()),
-            member_job_lock: std::sync::RwLock::new(()),
-            app_release_claim_gate: opts.app_release_claim_gate.clone(),
+            app_screen: runtime_state::AppScreenState {
+                screen_caps: Mutex::new(HashMap::new()),
+                screen_mint_rate: Mutex::new(HashMap::new()),
+                tool_contexts: Mutex::new(HashMap::new()),
+                screen_service_confirmations: Mutex::new(HashMap::new()),
+                screen_service_csv: Mutex::new(HashSet::new()),
+                app_release_lock: Mutex::new(()),
+                host_runs_in_flight: Mutex::new(HashSet::new()),
+                app_assistant_lock: Mutex::new(()),
+                member_job_lock: std::sync::RwLock::new(()),
+                app_release_claim_gate: opts.app_release_claim_gate.clone(),
+            },
             outbox_dir: opts.outbox_dir.clone(),
             smtp_test_ca: opts.smtp_test_ca_pem.clone(),
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

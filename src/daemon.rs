@@ -855,18 +855,7 @@ pub struct Shared {
     /// CAD-2832: per-session delivered Layer-1/2 personal context fingerprints
     /// and in-turn self-edit refresh state for member assistants.
     member_context_delivered: Mutex<members_rpc::MemberContextTracker>,
-    /// CAD-313: login links and board sessions ([`crate::operator_auth`]).
-    operator_auth: Mutex<crate::operator_auth::Auth>,
-    /// CAD-313: the clock links and sessions expire by (epoch seconds) —
-    /// the wall clock in production, injectable in tests.
-    operator_clock: Arc<dyn Fn() -> i64 + Send + Sync>,
-    /// CAD-526: the platform JWKS the board-identity assertions verify
-    /// against — short-lived cache, refetched on an unknown `kid`
-    /// ([`crate::board_identity::JwksCache`]).
-    board_jwks: Mutex<crate::board_identity::JwksCache>,
-    /// CAD-1374: the platform membership mode, captured once at startup
-    /// from the same `hosted` value the lease was acquired with.
-    membership_mode: public_membership::MembershipMode,
+    auth: runtime_state::AuthState,
     /// CAD-366: where enrolled platform credential bytes live — the
     /// host's keychain when usable, else the daemon-owned `0600`
     /// store under the state dir (ADR 0006 §5.3).
@@ -888,44 +877,7 @@ pub struct Shared {
     platforms: effect_rpc::PlatformMap,
     effect_execute_gate: Option<effect_rpc::EffectExecuteGate>,
     social: runtime_state::SocialRuntimeState,
-    /// CAD-1006: outstanding one-use frame capabilities minted by
-    /// `app_screen_mint` — nonce → ScreenCap. Bounded (≤128 global,
-    /// ≤4/install, ≤8/session), 60 s TTL, atomic burn on consume.
-    /// In-memory: a daemon restart drops every minted mount.
-    screen_caps: Mutex<HashMap<String, app_screens_rpc::ScreenCap>>,
-    /// CAD-1006: the mint RATE bound — per verified session, a rolling
-    /// 60 s window of mint timestamps. Distinct from the outstanding-cap
-    /// count: an attacker who mints-then-consumes forever would otherwise
-    /// spin the expensive digest/approval/package re-proof each call.
-    /// session_id → Vec<Instant> (≤64 per window); the map is bounded
-    /// (≤128 sessions) and swept on each mint.
-    screen_mint_rate: Mutex<HashMap<String, Vec<Instant>>>,
-    /// CAD-1177: live mount action contexts minted at `app_screen_mint`.
-    /// An opaque token maps to a ToolContext binding the verified session,
-    /// install, digest and declared tool map server-side. The token is held
-    /// by the trusted host (never the frame); a tool call re-proves it plus
-    /// the live session/digest on every invoke. Bounded (≤256), 1 h TTL,
-    /// swept on mint. In-memory: a restart drops every live mount's action
-    /// context (the frame just remounts).
-    tool_contexts: Mutex<HashMap<String, app_tools_rpc::ToolContext>>,
-    screen_service_confirmations:
-        Mutex<HashMap<String, app_screen_services_rpc::ScreenServiceConfirmation>>,
-    screen_service_csv: Mutex<HashSet<String>>,
-    /// Serializes an app's checked execution claim through bounded Local
-    /// commit/readback against binding/context/custody mutations.
-    app_release_lock: Mutex<()>,
-    /// Process-local host dispatch ownership. Durable capability claims still
-    /// decide recovery after restart; this set only suppresses live re-entry.
-    host_runs_in_flight: Mutex<HashSet<String>>,
-    /// Serializes local CRM assistant permission checks and their bounded
-    /// mutation/receipt writes. Never spans a network operation.
-    app_assistant_lock: Mutex<()>,
-    /// Request/promotion writers serialize queue and ownership changes.
-    /// Publication holds a read guard from provenance proof through the
-    /// shared effect: concurrent publishers still use their atomic receipt
-    /// claim, while ownership cannot change under either of them.
-    member_job_lock: std::sync::RwLock<()>,
-    app_release_claim_gate: Option<effect_rpc::EffectExecuteGate>,
+    app_screen: runtime_state::AppScreenState,
     /// CAD-546: the `local` platform's outbox root — what
     /// `platform_outbox` lists. Set by `platform::local::register`
     /// alongside the adapter so the read serves what the write lands.

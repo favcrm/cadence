@@ -30,7 +30,7 @@ impl Shared {
     /// standalone or unavailable membership mode never sends.
     pub(super) fn notify_driver_enabled(&self) -> bool {
         matches!(
-            self.membership_mode,
+            self.auth.membership_mode,
             public_membership::MembershipMode::Native(_)
         )
     }

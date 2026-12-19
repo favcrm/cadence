@@ -87,6 +87,7 @@ impl Shared {
                     super::custody_acceptance_fixture::smtp_scope7::Point::ArchiveBeforeRelease,
                 )?;
                 let _release = self
+                    .app_screen
                     .app_release_lock
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
@@ -110,6 +111,7 @@ impl Shared {
                 let pm = self.pm_at(&self.pm_dir()?)?;
                 let result = workspace::with_runtime_snapshot(&pm, install, |_, files| {
                     let _release = self
+                        .app_screen
                         .app_release_lock
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());

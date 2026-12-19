@@ -663,7 +663,7 @@ impl Shared {
         // read that answer is unavailable, never an error for the inbox.
         // Only a native membership reads the platform's push config. Any other
         // mode is unavailable without a network call.
-        let push = match &self.membership_mode {
+        let push = match &self.auth.membership_mode {
             crate::daemon::public_membership::MembershipMode::Native(_) => {
                 match crate::notify_host::push_config() {
                     Ok(cfg) => json!({"available": cfg.available, "public_key": cfg.public_key}),

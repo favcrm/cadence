@@ -395,7 +395,7 @@ pub(super) fn require_agenticos_membership(
         .as_ref()
         .map(Ident::as_str)
         .unwrap_or(authority_workspace);
-    match &shared.membership_mode {
+    match &shared.auth.membership_mode {
         crate::daemon::public_membership::MembershipMode::Dedicated(ctx) => {
             if ctx.realm.company != expected_workspace
                 || read_policy
