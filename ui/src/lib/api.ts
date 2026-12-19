@@ -143,23 +143,65 @@ import {
   localDispatchCancel,
   localDispatchRetry,
 } from "./api/delivery";
+import {
+  memberAssistState,
+  memberAssistProfileUpdate,
+  memberAssistInstructions,
+  memberAssistHistory,
+  memberAssistSend,
+  memberAssistMemoryGet,
+  memberAssistMemoryEdit,
+  memberAssistMemoryUndo,
+  memberAssistMorningBriefGet,
+  memberAssistMorningBriefSet,
+  appChatDescriptor,
+  assistantActions,
+  assistantOperations,
+  assistantPrepare,
+  assistantOperation,
+  assistantDecision,
+  assistantPermissions,
+  assistantRevoke,
+  assistantBlock,
+  conversationList,
+  conversationCreate,
+  permissionAllowOnce,
+  permissionAlways,
+  permissionReject,
+  permissionRules,
+  permissionRevoke,
+  needDecide,
+} from "./api/assistant";
+import {
+  agentAct,
+  registerAgent,
+  createAgentProfile,
+  agentProfile,
+  saveAgentProfile,
+  workspaceSkills,
+  workspaceSkill,
+  draftWorkspaceSkill,
+  dryRunWorkspaceSkill,
+  approveWorkspaceSkill,
+  revokeWorkspaceSkill,
+  deleteWorkspaceSkill,
+  agentRoles,
+  setAgentInstructions,
+  setAgentSkills,
+  setAgentTools,
+  masterSummary,
+  masterState,
+  masterIdentityUpdate,
+  masterInstructions,
+  masterCommand,
+  masterModels,
+  agentSettings,
+  saveAgentSettings,
+  refreshAgentCatalog,
+  syncAgentProfiles,
+  previewAgentLaunch,
+} from "./api/agents";
 import type {
-  InstructionsRead,
-  MasterIdentityUpdate,
-  MasterIdentityUpdateResult,
-  MasterPermissionRequest,
-  MasterPermissionRule,
-  MemberAssistHistory,
-  MemberAssistProfileRequest,
-  MemberAssistProfileResult,
-  MemberAssistSend,
-  MemberAssistState,
-  MemberAssistantMemoryEditRequest,
-  MemberAssistantMemoryEditResult,
-  MemberAssistantMemorySnapshot,
-  MemberAssistantMemoryUndoResult,
-  MemberAssistantMorningBriefResult,
-  MemberAssistantMorningBriefSetRequest,
   MyWorkMembership,
   MyWorkPayload,
   TenderReview,
@@ -168,18 +210,6 @@ import type {
 import type {
   AgentAccess,
   AgentDetail,
-  AgentRegisterBody,
-  AgentProfileBody,
-  HiredProfile,
-  StoredAgentProfile,
-  WorkspaceSkillDraftResult,
-  WorkspaceSkillDryRunResult,
-  WorkspaceSkillRead,
-  WorkspaceSkillSummary,
-  AgentRolesPayload,
-  AgentSkillsResult,
-  AgentToolsResult,
-  InstructionsResult,
   AgentsPayload,
   AppDetail,
   AppOutputsPayload,
@@ -190,23 +220,16 @@ import type {
   IssueDetail,
   IssueHistoryEntry,
   TicketSubTask,
-  MasterCommandResult,
-  MasterModels,
-  MasterState,
   MemoryCard,
   MemoryDetail,
   Meta,
-  AgentCatalog,
-  AgentPreviewResult,
-  AgentSettingsConfig,
-  AgentSettingsSnapshot,
-  AgentSyncResult,
   OutboxDetail,
   OutboxList,
   Overview,
   ThreadRef,
 } from "./types";
 
+export type { AppFileUploadProjection } from "./api/assistant";
 export type { KickoffOptions, WriteResp } from "./api/http";
 export type {
   ApprovalRequestAction,
@@ -342,12 +365,6 @@ function decodeHostedReceipt(row: Record<string, unknown>): HostedChatFileReceip
 export type ChatFileDestination =
   | { install_id: string; conversation: string; context_id?: string }
   | { conversation: string };
-
-/** Native-served capability state; a hint only, never upload authority. */
-export interface AppFileUploadProjection {
-  declared: boolean;
-  available: boolean;
-}
 
 /** `GET /api/threads/<alias>` — `thread` is null until the first message. */
 export interface ThreadPage {
@@ -770,208 +787,49 @@ export const api = {
       xhr.send(form);
     }), signal);
   },
-  /** CAD-1485: `POST /api/member-assistant/state` — the signed-in member's
-   *  own assistant surface state (binding + bound conversation id). The
-   *  public session cookie is the only credential; the board mints the
-   *  assistant envelope server-side. Body is `{}`. */
-  memberAssistState: () =>
-    post<MemberAssistState>(`/api/member-assistant/state`, {}),
-  /** CAD-2269 / AOS-570: `POST /api/member-assistant/profile` — fenced
-   *  actor-bound personal identity and bootstrap lifecycle update. */
-  memberAssistProfileUpdate: (body: MemberAssistProfileRequest) =>
-    post<MemberAssistProfileResult>(`/api/member-assistant/profile`, body),
-  /** CAD-2354: `POST /api/member-assistant/instructions` — the caller's own
-   *  instructions and the revision to write at. A board without it answers 404/405. */
-  memberAssistInstructions: () =>
-    post<InstructionsRead<number>>(`/api/member-assistant/instructions`, {}),
-  /** `POST /api/member-assistant/history` — a page of the member's bound
-   *  conversation. Positions are opaque; the binding owns the thread. */
-  memberAssistHistory: (page: {
-    after?: string;
-    before?: string;
-    tail?: boolean;
-    limit?: number;
-  }) => post<MemberAssistHistory>(`/api/member-assistant/history`, { ...page }),
-  /** `POST /api/member-assistant/send` — send `text` to the member's own
-   *  assistant. `message` is the client-chosen idempotent id a retry
-   *  reuses (one message, not two). Optional `attachments` carry
-   *  retained `chf-` upload ids from `POST /api/chat/upload`. */
-  memberAssistSend: (text: string, message: string, attachments?: { id: string }[]) =>
-    post<MemberAssistSend>(
-      `/api/member-assistant/send`,
-      attachments && attachments.length > 0 ? { text, message, attachments } : { text, message },
-    ),
-  /** CAD-2834: `POST /api/member-assistant/memory-get` — inspect editable
-   *  `SOUL.md`, `USER.md`, `MEMORY.md`, topics, and `.memory-history.jsonl`. */
-  memberAssistMemoryGet: () =>
-    post<MemberAssistantMemorySnapshot>(`/api/member-assistant/memory-get`, {}),
-  /** CAD-2834: `POST /api/member-assistant/memory-edit` — CAS-guarded edit
-   *  to one editable personal-assistant file (`SOUL.md`, `USER.md`, `MEMORY.md`,
-   *  or `memory/<slug>.md`). */
-  memberAssistMemoryEdit: (body: MemberAssistantMemoryEditRequest) =>
-    post<MemberAssistantMemoryEditResult>(`/api/member-assistant/memory-edit`, body),
-  /** CAD-2834: `POST /api/member-assistant/memory-undo` — 1-click undo of
-   *  one `.memory-history.jsonl` change. */
-  memberAssistMemoryUndo: (history_id: string) =>
-    post<MemberAssistantMemoryUndoResult>(`/api/member-assistant/memory-undo`, { history_id }),
-  /** CAD-3091: `POST /api/member-assistant/morning-brief-get` — read the
-   *  signed-in user's Daily Morning Brief preference. */
-  memberAssistMorningBriefGet: () =>
-    post<MemberAssistantMorningBriefResult>(`/api/member-assistant/morning-brief-get`, {}),
-  /** CAD-3091: `POST /api/member-assistant/morning-brief-set` — update the
-   *  signed-in user's Daily Morning Brief preference. */
-  memberAssistMorningBriefSet: (body: MemberAssistantMorningBriefSetRequest) =>
-    post<MemberAssistantMorningBriefResult>(`/api/member-assistant/morning-brief-set`, body),
-  /** `GET /api/app-installations/<id>/chat-descriptor` (CAD-1110): the installed
-   *  package's `app-chat.json`, pinned to the digest its install consented to. A
-   *  404 means no descriptor (plain shared chat). */
-  appChatDescriptor: (installId: string) =>
-    get<{ descriptor: unknown; digest: unknown; app: unknown; file_upload?: AppFileUploadProjection }>(
-      `/api/app-installations/${encodeURIComponent(installId)}/chat-descriptor`,
-    ),
-  /** Generic app-assistant/v1 discovery, durable operations and scoped permissions. */
-  assistantActions: (installId: string, contextId: string) =>
-    get<{ contract: "app-assistant/v1"; actions: unknown[]; descriptor_digest: string; prepare?: unknown }>(
-      `/api/app-installations/${encodeURIComponent(installId)}/assistant/actions?context_id=${encodeURIComponent(contextId)}`,
-    ),
-  assistantOperations: (installId: string, contextId: string) =>
-    get<{ operations: unknown[] }>(
-      `/api/app-installations/${encodeURIComponent(installId)}/assistant/operations?context_id=${encodeURIComponent(contextId)}`,
-    ),
-  assistantPrepare: (installId: string, body: { context_id: string; action_id: "media.refine.prepare"; request_id: string; input: { asset_id: string; revision: number; sha256: string; instructions: string } }) =>
-    post<{ operation: unknown }>(`/api/app-installations/${encodeURIComponent(installId)}/assistant/operations`, body),
-  assistantOperation: (installId: string, operationId: string) =>
-    get<{ operation: unknown }>(
-      `/api/app-installations/${encodeURIComponent(installId)}/assistant/operations/${encodeURIComponent(operationId)}`,
-    ),
-  assistantDecision: (installId: string, operationId: string, body: { decision: "allow_once" | "allow_always" | "deny"; expected_revision: number }) =>
-    post<{ operation: unknown }>(
-      `/api/app-installations/${encodeURIComponent(installId)}/assistant/operations/${encodeURIComponent(operationId)}/decision`,
-      body,
-    ),
-  assistantPermissions: (installId: string, contextId: string) =>
-    get<{ permissions: unknown[] }>(
-      `/api/app-installations/${encodeURIComponent(installId)}/assistant/permissions?context_id=${encodeURIComponent(contextId)}`,
-    ),
-  assistantRevoke: (installId: string, permissionId: string, body: { expected_revision: number }) =>
-    post<{ permission: unknown }>(
-      `/api/app-installations/${encodeURIComponent(installId)}/assistant/permissions/${encodeURIComponent(permissionId)}/revoke`,
-      body,
-    ),
-  assistantBlock: (installId: string, contextId: string, body: { action_id: string; resource_id: string }) =>
-    post<{ permission: unknown }>(
-      `/api/app-installations/${encodeURIComponent(installId)}/assistant/permissions/block?context_id=${encodeURIComponent(contextId)}`,
-      body,
-    ),
-  /** `GET /api/app-installations/<id>/conversations` (CAD-1098; wire shape owned by conversationClient). */
-  conversationList: (installId: string) =>
-    get<Record<string, unknown>>(`/api/app-installations/${encodeURIComponent(installId)}/conversations`),
-  /**
-   * `POST` the same path: `context_id` is the proven context the
-   * conversation is made under (the daemon proves install, context and
-   * campaign); `subject` (`campaign:<id>`) is idempotent, none always makes a new one.
-   */
-  conversationCreate: (installId: string, contextId: string, subject?: string, operation?: PrivateOperation) =>
-    post<Record<string, unknown>>(
-      `/api/app-installations/${encodeURIComponent(installId)}/conversations`,
-      {
-        // The context is optional: General and New need none.
-        ...(contextId !== "" ? { context_id: contextId } : {}),
-        ...(subject ? { subject } : {}),
-      },
-      operation,
-    ),
-  /**
-   * `POST /api/needs/<verb>` — the rail's snooze/dismiss (CAD-574);
-   * operator-only, relayed to the daemon's `needs_dismiss`. `secs` is
-   * the snooze window (86400 or 604800); dismiss takes none.
-   */
-  /** Operator decisions on a master permission request (CAD-615). */
-  permissionAllowOnce: (id: string) =>
-    post<Record<string, unknown>>(`/api/master/permissions/${encodeURIComponent(id)}/allow-once`, {}),
-  permissionAlways: (id: string, scope: "exact" | "prefix", tail: string[]) =>
-    post<Record<string, unknown>>(`/api/master/permissions/${encodeURIComponent(id)}/always`, { scope, tail }),
-  permissionReject: (id: string, dontAskAgain: boolean) =>
-    post<Record<string, unknown>>(`/api/master/permissions/${encodeURIComponent(id)}/reject`, {
-      dont_ask_again: dontAskAgain,
-    }),
-  permissionRules: () =>
-    get<{ requests: MasterPermissionRequest[]; rules: MasterPermissionRule[] }>("/api/master/permissions"),
-  permissionRevoke: (id: string) =>
-    post<Record<string, unknown>>(`/api/master/permissions/rules/${encodeURIComponent(id)}/revoke`, {}),
-  needDecide: (verb: "snooze" | "dismiss", kind: string, id: string, secs?: number) =>
-    post<Record<string, unknown>>(
-      `/api/needs/${verb}`,
-      secs !== undefined ? { kind, id, secs } : { kind, id },
-    ),
-  /**
-   * `POST /api/agents/<alias>/resume|unfence` — the rail's agent actions
-   * (CAD-574); operator-only on the board, the daemon's own rules still
-   * apply (`agent_unfence` is operator-only by connection). `unfence`
-   * sends the operator's reconcile `status` — the route refuses a
-   * missing or unknown one.
-   */
-  agentAct: (alias: string, verb: "resume" | "unfence", status?: string) =>
-    post<Record<string, unknown>>(
-      `/api/agents/${encodeURIComponent(alias)}/${verb}`,
-      verb === "unfence" ? { status } : {},
-    ),
-  /**
-   * `POST /api/agents` - create one agent row through the daemon's
-   * `agent_register` (the CLI's registration path). Operator-only. Cloud
-   * agents send `location: "cloud"` and the daemon pins provider and
-   * endpoint kind to `sandbox`.
-   */
-  registerAgent: (body: AgentRegisterBody) => post<Record<string, unknown>>("/api/agents", body),
-  /** `POST /api/agent-profiles` (CAD-1989) - a hire saves a profile and
-   *  launches nothing. Operator only. */
-  createAgentProfile: (body: AgentProfileBody) =>
-    post<{ profile: HiredProfile }>("/api/agent-profiles", body),
-  /** `GET /api/agent-profiles/<id>` - the stored profile and its revision. A
-   *  hosted member may read an active one. */
-  agentProfile: (id: string) =>
-    get<{ profile: StoredAgentProfile }>(`/api/agent-profiles/${encodeURIComponent(id)}`),
-  /** `POST /api/agent-profiles/<id>` - the whole profile and the revision it
-   *  was read at. Owner only; a stale revision answers 409. */
-  saveAgentProfile: (id: string, body: object) =>
-    post<{ profile: StoredAgentProfile }>(`/api/agent-profiles/${encodeURIComponent(id)}`, body),
-  /** `GET /api/workspace-skills` (CAD-2419) - the hosted workspace skill
-   *  library. Any member; a board without it answers 404 or 501. */
-  workspaceSkills: () => get<{ skills: WorkspaceSkillSummary[] }>("/api/workspace-skills"),
-  /** `GET /api/workspace-skills/<name>[?revision=N]` - one revision, the latest by default. */
-  workspaceSkill: (name: string, revision?: number) =>
-    get<WorkspaceSkillRead>(
-      `/api/workspace-skills/${encodeURIComponent(name)}${revision === undefined ? "" : `?revision=${revision}`}`,
-    ),
-  /** `POST /api/workspace-skills/<name>/draft` - save a new skill (expectedRevision 0) or next draft revision. */
-  draftWorkspaceSkill: (name: string, files: Record<string, string>, expectedRevision: number) =>
-    post<WorkspaceSkillDraftResult>(`/api/workspace-skills/${encodeURIComponent(name)}/draft`, { files, expectedRevision }),
-  /** `POST /api/workspace-skills/<name>/dry-run` - persist a dry-run receipt for exact revision + digest. */
-  dryRunWorkspaceSkill: (name: string, revision: number, digest: string) =>
-    post<WorkspaceSkillDryRunResult>(`/api/workspace-skills/${encodeURIComponent(name)}/dry-run`, { revision, digest }),
-  /** `POST /api/workspace-skills/<name>/approve` - owner only: exactly the revision read, by its digest. */
-  approveWorkspaceSkill: (name: string, revision: number, digest: string) =>
-    post<{ skill: WorkspaceSkillSummary }>(`/api/workspace-skills/${encodeURIComponent(name)}/approve`, { revision, digest }),
-  /** `POST /api/workspace-skills/<name>/revoke` - owner only: the approval read, by its digest. */
-  revokeWorkspaceSkill: (name: string, digest: string) =>
-    post<{ skill: WorkspaceSkillSummary }>(`/api/workspace-skills/${encodeURIComponent(name)}/revoke`, { digest }),
-  /** `POST /api/workspace-skills/<name>/delete` - owner only: an unapproved skill, at its latest revision. */
-  deleteWorkspaceSkill: (name: string, expectedRevision: number) =>
-    post<{ name: string; deleted: true }>(`/api/workspace-skills/${encodeURIComponent(name)}/delete`, { expectedRevision }),
-  /** `GET /api/agent-roles` (CAD-1752) — the role catalogue. Any signed-in viewer. */
-  agentRoles: () => get<AgentRolesPayload>("/api/agent-roles"),
-  /** `POST /api/agents/<alias>/instructions` (CAD-1752) — replace the
-   *  agent's standing instructions. Operator only. */
-  setAgentInstructions: (alias: string, instructions: string) =>
-    post<InstructionsResult>(`/api/agents/${encodeURIComponent(alias)}/instructions`, { instructions }),
-  /** `POST /api/agents/<alias>/skills` (CAD-2092) — replace the native
-   *  agent's selected bundled skills. Operator only; applies next session. */
-  setAgentSkills: (alias: string, skills: string[]) =>
-    post<AgentSkillsResult>(`/api/agents/${encodeURIComponent(alias)}/skills`, { skills }),
-  /** `POST /api/agents/<alias>/tools` (CAD-2092) — replace the native
-   *  agent's disabled built-in tools. Operator only; applies next session. */
-  setAgentTools: (alias: string, disabled_tools: string[]) =>
-    post<AgentToolsResult>(`/api/agents/${encodeURIComponent(alias)}/tools`, { disabled_tools }),
+  memberAssistState,
+  memberAssistProfileUpdate,
+  memberAssistInstructions,
+  memberAssistHistory,
+  memberAssistSend,
+  memberAssistMemoryGet,
+  memberAssistMemoryEdit,
+  memberAssistMemoryUndo,
+  memberAssistMorningBriefGet,
+  memberAssistMorningBriefSet,
+  appChatDescriptor,
+  assistantActions,
+  assistantOperations,
+  assistantPrepare,
+  assistantOperation,
+  assistantDecision,
+  assistantPermissions,
+  assistantRevoke,
+  assistantBlock,
+  conversationList,
+  conversationCreate,
+  permissionAllowOnce,
+  permissionAlways,
+  permissionReject,
+  permissionRules,
+  permissionRevoke,
+  needDecide,
+  agentAct,
+  registerAgent,
+  createAgentProfile,
+  agentProfile,
+  saveAgentProfile,
+  workspaceSkills,
+  workspaceSkill,
+  draftWorkspaceSkill,
+  dryRunWorkspaceSkill,
+  approveWorkspaceSkill,
+  revokeWorkspaceSkill,
+  deleteWorkspaceSkill,
+  agentRoles,
+  setAgentInstructions,
+  setAgentSkills,
+  setAgentTools,
   /** `POST /api/plans/<epic>/approve|reject` — operator-only (CAD-328). */
   decidePlan: (epic: string, verb: "approve" | "reject", reason?: string) => {
     let req: ReturnType<typeof planDecision>;
@@ -1153,48 +1011,17 @@ export const api = {
   approveHead,
   approvalState,
   revokeApproval,
-  /** `GET /api/master/summary?since=` — 501 on a daemon without it. */
-  masterSummary: (since: number) =>
-    get<Record<string, unknown>>(`/api/master/summary?since=${Math.floor(since)}`),
-  /** `GET /api/master/state` — session chips + in-flight turn (CAD-551);
-   *  501 on a daemon that predates it. */
-  masterState: (conversation?: string) =>
-    get<MasterState>(conversation === undefined ? "/api/master/state" : `/api/master/state?conversation=${encodeURIComponent(conversation)}`),
-  /** `POST /api/master/identity` (CAD-1817) — the proven operator edits
-   *  the workspace coordinator's name/personality/avatar. The response is
-   *  the committed identity plus when it applies; the UI never assumes a
-   *  save from the request alone. */
-  masterIdentityUpdate: (body: MasterIdentityUpdate) =>
-    post<MasterIdentityUpdateResult>("/api/master/identity", body),
-  /** CAD-2354: `POST /api/master/instructions` — the company Master's
-   *  instructions, owners only (403 otherwise). */
-  masterInstructions: () => post<InstructionsRead<string>>("/api/master/instructions", {}),
-  /** `POST /api/master/command` — an allowlisted session verb (CAD-551);
-   *  operator-only, 400 `unknown_command` outside the board's set. */
-  masterCommand: (command: string, arg?: string, wait?: number, message?: string, conversation?: string) =>
-    post<MasterCommandResult>(`/api/master/command${conversation ? `?conversation=${encodeURIComponent(conversation)}` : ""}`, {
-      command,
-      ...(arg ? { arg } : {}),
-      ...(wait !== undefined ? { wait } : {}),
-      ...(message !== undefined ? { message } : {}),
-    }),
-  /** `GET /api/master/models` — the dropdowns' list (CAD-575's route,
-   *  operator-gated; the chip shows the refusal until it lands). */
-  masterModels: (conversation?: string) =>
-    get<MasterModels>(
-      `/api/master/models${conversation ? `?conversation=${encodeURIComponent(conversation)}` : ""}`,
-    ),
-
-  /** CAD-1548 — harnesses, profiles, providers and models. */
-  agentSettings: () => get<AgentSettingsSnapshot>("/api/settings/agents"),
-  saveAgentSettings: (body: { expected_revision: string; config: AgentSettingsConfig }) =>
-    post<AgentSettingsSnapshot>("/api/settings/agents", body),
-  refreshAgentCatalog: (provider: string) =>
-    post<AgentCatalog>("/api/settings/agents/catalog", { provider }),
-  syncAgentProfiles: (body: { expected_revision: string; profile: string | null }) =>
-    post<AgentSyncResult>("/api/settings/agents/sync", body),
-  previewAgentLaunch: (body: { expected_revision: string; profile: string; harness: string }) =>
-    post<AgentPreviewResult>("/api/settings/agents/preview", body),
+  masterSummary,
+  masterState,
+  masterIdentityUpdate,
+  masterInstructions,
+  masterCommand,
+  masterModels,
+  agentSettings,
+  saveAgentSettings,
+  refreshAgentCatalog,
+  syncAgentProfiles,
+  previewAgentLaunch,
   updateStatus,
   updateBanner,
   updateCheck,
