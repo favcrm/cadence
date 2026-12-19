@@ -5,9 +5,10 @@
 //! `<state_dir>/app-records/<install_id>.sqlite3`, keyed
 //! `(context_id, campaign_id)`. Contexts share the file and never see
 //! each other's rows; installations never share a file. The rules
-//! themselves — value grammar, attribution, revision application, the
-//! read shape — live in [`crate::issue::app_campaign_work`]; this module
-//! only persists one row and runs the CAS inside one transaction.
+//! themselves — value grammar, attribution, and revision application —
+//! live in [`super::campaign_work_contract`], while the read shape lives
+//! in [`crate::issue::app_campaign_work`]; this module only persists one
+//! row and runs the CAS inside one transaction.
 //!
 //! The write is one `BEGIN IMMEDIATE`: the current row, the live content
 //! revision and the caller-derived attribution are read and written
@@ -20,10 +21,11 @@
 //! (`CREATE TABLE IF NOT EXISTS`) and an older file gains it on open.
 
 use super::app_records::RecordStore;
-use super::*;
-use crate::issue::app_campaign_work::{
-    self, Access, ContentFacts, ReadInput, WorkAttribution, WorkPatch, WorkRecord, WorkStatus,
+use super::campaign_work_contract::{
+    self, ContentFacts, WorkAttribution, WorkPatch, WorkRecord, WorkStatus,
 };
+use super::*;
+use crate::issue::app_campaign_work::{facts_json, read, Access, ReadInput};
 use rusqlite::params;
 use serde_json::Value;
 
@@ -83,11 +85,11 @@ fn stored_record(row: StoredRow) -> Result<WorkRecord> {
         content_revision: row.1,
         assignee: row.2,
         assigned_by: row.3,
-        assigned_at: row.4.map(app_campaign_work::instant).transpose()?,
+        assigned_at: row.4.map(campaign_work_contract::instant).transpose()?,
         due_at: row.5,
         status,
         blocked_reason: row.7,
-        updated_at: app_campaign_work::instant(row.8)?,
+        updated_at: campaign_work_contract::instant(row.8)?,
     })
 }
 
@@ -100,7 +102,7 @@ fn epoch(stamp: &str) -> Result<f64> {
 
 fn checked_scope(context: &str, campaign: &str) -> Result<()> {
     crate::proto::identifier(context, "context ID")?;
-    app_campaign_work::check_campaign_id(campaign)
+    campaign_work_contract::check_campaign_id(campaign)
 }
 
 impl RecordStore {
@@ -163,7 +165,7 @@ impl RecordStore {
         let conn = self.conn();
         let work = Self::campaign_work_record(&conn, context, campaign)?;
         let content = Self::campaign_content(&conn, context, campaign)?;
-        Ok(app_campaign_work::facts_json(
+        Ok(facts_json(
             app,
             self.install(),
             Some(context),
@@ -228,7 +230,7 @@ impl RecordStore {
     ) -> Result<Value> {
         checked_scope(context, campaign)?;
         if access != Access::Authorized {
-            return Ok(app_campaign_work::read(ReadInput {
+            return Ok(read(ReadInput {
                 app,
                 install: self.install(),
                 context: Some(context),
@@ -243,7 +245,7 @@ impl RecordStore {
         let conn = self.conn();
         let work = Self::campaign_work_record(&conn, context, campaign)?;
         let content = Self::campaign_content(&conn, context, campaign)?;
-        Ok(app_campaign_work::read(ReadInput {
+        Ok(read(ReadInput {
             app,
             install: self.install(),
             context: Some(context),
@@ -282,9 +284,9 @@ impl RecordStore {
             let content = Self::campaign_content(tx, context, campaign)?;
             let attribution = WorkAttribution {
                 actor: actor.to_string(),
-                at: app_campaign_work::instant(now())?,
+                at: campaign_work_contract::instant(now())?,
             };
-            let next = app_campaign_work::apply(
+            let next = campaign_work_contract::apply(
                 current,
                 patch,
                 &attribution,
@@ -310,7 +312,7 @@ impl RecordStore {
                 ],
             )
             .map_err(|e| Error::internal(e.to_string()))?;
-            Ok(app_campaign_work::facts_json(
+            Ok(facts_json(
                 app,
                 self.install(),
                 Some(context),
@@ -378,7 +380,7 @@ mod tests {
         assert_eq!(saved["work"]["assignee"], "Ada");
         assert_eq!(saved["work"]["assigned_by"], "operator");
         assert_eq!(saved["work"]["due_at"], "2026-11-01");
-        assert_eq!(saved["contract"], app_campaign_work::CONTRACT);
+        assert_eq!(saved["contract"], campaign_work_contract::CONTRACT);
         assert_eq!(saved["source"]["install_id"], "install-a");
         assert_eq!(saved["source"]["context_id"], CONTEXT);
         assert_eq!(saved["campaign_id"], CAMPAIGN);
