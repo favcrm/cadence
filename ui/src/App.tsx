@@ -14,9 +14,8 @@ import { openIssueView } from "./features/canvas/canvasStore";
 import { onBrowserAlert } from "./features/canvas/browserStore";
 import { wikiHidesChatCanvas } from "./features/wiki/paths";
 import { documentsNavHidden, documentsProbe } from "./features/documents/documentsProbe";
-import { documentsViewer } from "./features/documents/documentsAccess";
 import { parseHostedWorkspaces } from "./features/settings/accountDisplay";
-import { isPersonalOwnerSession, offersBilling, settingsLabel, settingsNavGroups, settingsRedirect } from "./features/settings/settingsNav";
+import { offersBilling, settingsLabel, settingsRedirect } from "./features/settings/settingsNav";
 import { ScreenLoading } from "./ui/ScreenLoading";
 import { useHostedTrialStatus } from "./features/settings/useHostedTrialStatus";
 import { MobileTrialPill, TrialStatusCard } from "./ui/TrialStatusCard";
@@ -76,58 +75,26 @@ import { applyIssueCollectionChange, cache, onIssueUnavailable, optimisticIssueS
 import { useMaybeResource, useResource } from "./lib/useResource";
 import { useDeferredOverview } from "./lib/useDeferredOverview";
 import {
-  AdvancedCustody,
-  Agents,
-  AppDetail,
-  Apps,
   CanvasDrawer,
-  CatalogDetail,
-  Connections,
-  CredentialAuthorize,
   CredentialEntry,
   currentLocation,
-  Daemons,
-  DocumentsScreen,
-  DocumentTypes,
-  EmailAccount,
-  EmailSending,
-  Explorer,
-  General,
   Home,
-  HostedStatus,
-  JobHistory,
-  ManageApp,
-  MasterPermissions,
-  Members,
-  Memory,
   mergePersonalCard,
-  ModelDefaults,
   MyWork,
   navigationSearch,
-  Outbox,
-  PlatformAccount,
-  Preferences,
   PrintView,
   reloadWithDraft,
   routeLoadingLabel,
   SCREEN_LABEL,
-  Security,
   setMountedAppSectionQueries,
   settingsHomeRoute,
-  SettingsLayout,
-  Setup,
-  TechnicalSupport,
-  Templates,
-  ThreadsPage,
   update,
-  Update,
   warmIssuePage,
-  Wiki,
   WorkItemDetail,
 } from "./app/lazyRoutes";
 import { ProjectRoutes } from "./app/ProjectRoutes";
 import { ProjectSubnav } from "./app/ProjectSubnav";
-import { WorkspaceAppEntry } from "./app/WorkspaceAppEntry";
+import { WorkspaceRoutes } from "./app/WorkspaceRoutes";
 import { useWorkspaceAppNav } from "./app/useWorkspaceAppNav";
 import { useWorkspaceSync } from "./app/useWorkspaceSync";
 import {
@@ -1365,267 +1332,62 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           onRetryArchived={() => setLifecycleVersion((v) => v + 1)}
           say={say}
         />
-        {route.screen === "apps" && !route.project && (
-          <Apps key={`${viewer.operator}:${viewer.readOnly}`} viewer={viewer} installationsList={installations.list} hosted={hostedBoard} hostedRemovalEnabled={hostedRemovalEnabled} warmAppOnIntent={warmAppOnIntent} />
-        )}
-        {route.screen === "appsExplore" && (
-          <Explorer viewer={viewer} />
-        )}
-        {route.screen === "appsCatalog" && (
-          <CatalogDetail key={route.id} id={route.id} viewer={viewer} />
-        )}
-        {route.screen === "appsManage" && (
-          <ManageApp key={route.installId} installId={route.installId} viewer={viewer} automaticUpdatesEnabled={automaticUpdatesOn} appAgentSession={appAgentSession} hosted={hostedBoard} hostedRemovalEnabled={hostedRemovalEnabled} />
-        )}
-        {(route.screen === "workspaceApp" || route.screen === "workspaceAppKey") && (
-          <WorkspaceAppEntry
-            route={route}
-            search={search}
-            installations={installations}
-            viewer={viewer}
-            // CAD-1537: a member resolves only the canonical app-key route;
-            // the retired id route stays unavailable to it.
-            listReader={listReader && !(memberHome && route.screen === "workspaceApp")}
-            recheckFinished={recheckFinished}
-            onRetryWorkspace={reload}
-            onInstallation={reportInstallation}
-            header={{ breadcrumbs: appBreadcrumbTarget, actions: appActionsTarget }}
-            onBack={() => goRoute({ screen: "apps", project: null, name: null })}
-            automaticUpdatesEnabled={automaticUpdatesOn}
-            screenLaunchScope={screenLaunchScope}
-          />
-        )}
-        {route.screen === "apps" && route.project && route.name && (
-          <AppDetail
-            project={route.project}
-            name={route.name}
-            viewer={viewer}
-            onOpenIssue={openIssue}
-            onHome={() => goRoute({ screen: "home" })}
-          />
-        )}
-        {route.screen === "agents" && (
-          <Agents
-            key={meta.session?.id ?? ""}
-            operator={access.operator}
-            onRetryAccess={retryAccess}
-            hostedBoard={meta.hosted === true}
-            viewerSub={meta.signed_in && viewerSub && !viewerSub.startsWith("operator-token:") ? viewerSub : null}
-            sessionId={meta.session?.id ?? null}
-            state={agentsState}
-            issues={issuesState}
-            open={route.alias}
-            openProfileId={route.profileId}
-            tab={route.tab ?? "overview"}
-            routineAgent={route.routineAgent}
-            recruit={route.recruit === true}
-            recruitRole={route.recruitRole}
-            ask={route.ask === true}
-            onAsk={() =>
-              update((c) => ({ ...c, route: { screen: "agents", alias: null, ask: true } }))
-            }
-            onOpenAgent={openAgent}
-            onToast={say}
-            onTab={(tab) =>
-              update((c) => ({
-                ...c,
-                route: { ...route, tab: tab === "overview" ? undefined : tab },
-              }))
-            }
-            onRecruit={(on) =>
-              update((c) => ({ ...c, route: { screen: "agents", alias: null, ...(on ? { recruit: true } : {}) } }))
-            }
-            onOpenIssue={openIssue}
-            onRetry={() => void resources.agents.refresh()}
-          />
-        )}
-        {route.screen === "wiki" && (
-          !wikiAvailable(meta) ? (
-            <PageState
-              title={t("The wiki isn’t available on this board.")}
-              actions={<Link href={hrefFor({ screen: "home" })}>{t("Back to Home")}</Link>}
-            >
-              {t("This board carries the tracker, apps and the assistant.")}
-            </PageState>
-          ) : (
-            <Wiki
-              hosted={hosted}
-              viewerSub={viewerSub}
-              operator={meta?.operator ?? null}
-              route={route}
-              navHref={hrefFor}
-              readOnly={readOnly || meta === null}
-              readOnlyReason={block}
-              actor={actor}
-              managedFiles={managedFiles}
-              wikiDiscovery={wikiDiscovery}
-              onWikiSearch={(trigger) => headerSearch.current?.openWiki(trigger)}
-              agentEmail={wikiAgentEmail}
-              onManagedChange={() => void resources.overview.refresh()}
-              onToast={say}
-            />
-          )
-        )}
-        {route.screen === "threads" && (
-          workConversationsOn || humanThreadsOn ? (
-            <ThreadsPage
-              key={meta.session?.id ?? ""}
-              operator={meta.operator === true}
-              onOpenWorkItem={openThreadsWork}
-              workConversationsEnabled={workConversationsOn}
-              humanThreadsEnabled={humanThreadsOn}
-            />
-          ) : (
-            <PageState title={t("Channels are not available here")} actions={<Button href="/">{t("Home")}</Button>}>
-              {t("This hosted workspace does not serve agent or human channels.")}
-            </PageState>
-          )
-        )}
-        {route.screen === "credentialEntry" && (
-          <CredentialEntry key={route.requestId} requestId={route.requestId} />
-        )}
-        {route.screen === "credentialAuthorize" && (
-          <CredentialAuthorize key={route.requestId} requestId={route.requestId} />
-        )}
-        {screen === "outbox" && <Outbox operator={meta?.operator === true} onOpenIssue={openIssue} />}
-        {route.screen === "activity" && (
-          <JobHistory
-            stateFilter={route.state ?? "all"}
-            onStateFilter={(next) =>
-              update(
-                (c) => ({
-                  ...c,
-                  route: { screen: "activity", ...(next !== "all" ? { state: next } : {}) },
-                }),
-                { replace: true },
-              )
-            }
-            readOnly={readOnly}
-            homeHref={hrefFor({ screen: "home" })}
-            onOpenIssue={openIssue}
-            onAskFeedItem={
-              !readOnly
-                ? (item) => {
-                    goRoute({ screen: "home" });
-                    say("ok", t("Open Home to follow up on {alias}").replace("{alias}", item.alias));
-                  }
-                : undefined
-            }
-          />
-        )}
-        {/* CAD-2286: hosted only. A native board, or a hosted one whose probe is
-            not available, gets the screen's unavailable state, never a blank body. */}
-        {route.screen === "documents" && !managedFiles && (
-          <DocumentsScreen
-            hosted={documentsHosted}
-            viewer={documentsViewer({ sub: viewerSub, operator: access.operator, readOnly })}
-            archived={route.archived}
-            stage={route.stage}
-            hrefFor={hrefFor}
-            onOpenIssue={openIssue}
-          />
-        )}
-        {screen === "setup" && (
-          <Setup settingsHref={hrefFor({ screen: "settings", section: "models" })} readOnly={meta ? boardReadOnly : null} />
-        )}
-        {route.screen === "settings" && (
-          <SettingsLayout
-            groups={settingsNavGroups({ ...meta, hosted: hostedBoard }).map((group) => ({
-              label: group.label,
-              items: group.items.map((item) => ({
-                label: item.label,
-                icon: item.icon,
-                href: hrefFor({ screen: "settings", section: item.section }),
-                on: route.section === item.section,
-              })),
-            }))}
-          >
-            <RouteErrorBoundary resetKey={href} onReload={reload}>
-            <Suspense fallback={<div className="px-4 lg:px-8 py-6"><ScreenLoading label={t("Loading settings…")} /></div>}>
-            {/* Mount nothing that's about to redirect: its failed read would flash first. */}
-            {!settingsTarget && !(route.section === "models" && meta === null) && (<>
-            {route.section === "memory" && (
-              <Memory project={project} projects={projects} projectHref={filterHref} onError={writeError} />
-            )}
-            {route.section === "models" && <ModelDefaults />}
-            {/* CAD-2115: Members is hosted-only. The board names it in
-                `settings_sections` when it serves the page, and a native board
-                never does — so a direct link here mounts nothing, and
-                `settingsRedirect` has already moved the URL off. */}
-            {route.section === "members" && meta?.settings_sections?.includes("members") && (
-              <Members
-                viewer={viewer}
-                projects={projects
-                  .filter((p) => !p.archived)
-                  .map((p) => ({ key: p.key, name: p.name?.trim() || p.key }))}
-              />
-            )}
-            {/* CAD-2286: hosted only, offered while the board names `documents`
-                in `settings_sections`. The page reads the shared probe and
-                says when the lifecycle is unavailable or unsupported. */}
-            {route.section === "documents" && meta?.settings_sections?.includes("documents") && (
-              <DocumentTypes hosted={documentsHosted} viewer={viewer} viewerSub={viewerSub} />
-            )}
-            {route.section === "connections" && (route.page?.kind === "email" ? (
-              <EmailSending viewer={viewer} fixedUnsubscribeAddress={Boolean(meta?.settings_sections)} focusSenders={route.page.focusSenders} />
-            ) : route.page?.kind === "emailAccount" ? (
-              <EmailAccount key={route.page.id} id={route.page.id} viewer={viewer} hostedBoard={Boolean(meta?.settings_sections)} />
-            ) : (
-              <Connections viewer={viewer} page={route.page} hostedBoard={Boolean(meta?.settings_sections)} emailAvailable={emailAvailable} />
-            ))}
-            {route.section === "templates" && (
-              <Templates viewer={{ operator: viewer.operator, hosted: false }} />
-            )}
-            {route.section === "preferences" && <Preferences organizationDefault={!meta?.settings_sections} />}
-            {(() => {
-              const isPersonalOwner = isPersonalOwnerSession(viewer, readOnly, viewerSub);
-              return (
-                <>
-                  {route.section === "security" && meta?.settings_sections?.includes("security") && (
-                    <Security onSessionInvalidated={refresh} isOwner={isPersonalOwner} />
-                  )}
-                  {route.section === "support" && hostedBoard && meta.signed_in === true && meta.settings_sections?.includes("support") && (
-                    <TechnicalSupport search={search} />
-                  )}
-                  {route.section === "general" && (
-                    <General
-                      documentPolicy={
-                        managedFiles && isPersonalOwner
-                          ? { hosted: documentsHosted, viewer, viewerSub }
-                          : undefined
-                      }
-                    />
-                  )}
-                </>
-              );
-            })()}
-            {route.section === "account" && <PlatformAccount key={personalIdentity} hosted={hostedBoard} />}
-            {route.section === "daemons" && meta?.settings_sections?.includes("daemons") && (
-              <Daemons onOpenIssue={openIssue} />
-            )}
-            {route.section === "update" && (meta?.settings_sections
-              ? <HostedStatus meta={meta} canReadConnections={viewer.operator === true} partialUpdates={partialUpdates} />
-              : <Update viewer={viewer} health={health} />)}
-            {route.section === "custody" && <AdvancedCustody viewer={viewer} />}
-            {route.section === "permissions" && <MasterPermissions viewer={{ ...viewer, boardReadOnly, signedIn: meta?.signed_in === true, sessionId: meta?.session?.id ?? null }} />}
-            </>)}
-            </Suspense>
-            </RouteErrorBoundary>
-          </SettingsLayout>
-        )}
+        <WorkspaceRoutes
+          route={route}
+          href={href}
+          search={search}
+          meta={meta}
+          project={project}
+          projects={projects}
+          agentsState={agentsState}
+          issuesState={issuesState}
+          health={health}
+          viewer={viewer}
+          viewerSub={viewerSub}
+          accessOperator={access.operator}
+          actor={actor}
+          readOnly={readOnly}
+          boardReadOnly={boardReadOnly}
+          block={block}
+          hosted={hosted}
+          hostedBoard={hostedBoard}
+          hostedRemovalEnabled={hostedRemovalEnabled}
+          automaticUpdatesOn={automaticUpdatesOn}
+          appAgentSession={appAgentSession}
+          installations={installations}
+          listReader={listReader}
+          memberHome={memberHome}
+          recheckFinished={recheckFinished}
+          appBreadcrumbTarget={appBreadcrumbTarget}
+          appActionsTarget={appActionsTarget}
+          screenLaunchScope={screenLaunchScope}
+          managedFiles={managedFiles}
+          wikiDiscovery={wikiDiscovery}
+          wikiAgentEmail={wikiAgentEmail}
+          workConversationsOn={workConversationsOn}
+          humanThreadsOn={humanThreadsOn}
+          documentsHosted={documentsHosted}
+          emailAvailable={emailAvailable}
+          settingsTarget={settingsTarget}
+          personalIdentity={personalIdentity}
+          partialUpdates={partialUpdates}
+          warmAppOnIntent={warmAppOnIntent}
+          reportInstallation={reportInstallation}
+          retryAccess={retryAccess}
+          openAgent={openAgent}
+          onWikiSearch={(trigger) => headerSearch.current?.openWiki(trigger)}
+          openThreadsWork={openThreadsWork}
+          hrefFor={hrefFor}
+          filterHref={filterHref}
+          goRoute={goRoute}
+          openIssue={openIssue}
+          writeError={writeError}
+          reload={reload}
+          refresh={refresh}
+          say={say}
+        />
         </Suspense>
         </RouteErrorBoundary>
-        {screen === "notFound" && (
-          <main className="px-4 lg:px-8 pt-10 pb-9">
-            <h1 className="text-section font-semibold text-ink-100">{t("Nothing lives here")}</h1>
-            <p className="text-body text-ink-400 mt-2">
-              <span className="num break-all">{route.screen === "notFound" ? route.path : ""}</span> {t("is not a page of this board.")}{" "}
-              <Link href={hrefFor({ screen: "home" })} className="lnk">
-                {t("Go home")}
-              </Link>
-            </p>
-          </main>
-        )}
       </div>
 
       {openId && route.screen !== "issue" && (
