@@ -7,7 +7,6 @@ import { useCanvasChrome } from "./features/canvas/canvasChrome";
 import { noteProjectVisit, updateSidebarPrefs, useSidebarPrefs } from "./features/app-shell/sidebarPrefs";
 import { restoreDetailFocus } from "./features/work-items/focus";
 import { applyDecisionDone, homeNeedIssueId, type HomeDecisionOpen, type MyWorkDraft, type WorkItemOrigin } from "./lib/workItems";
-import { presetPresentation } from "./features/projects/presetModel";
 import { isProjectViewer, readPolicy } from "./features/projects/policyContract";
 import { issuePath } from "./features/issues/model";
 import { IssuePageSkeleton } from "./features/issues/IssueSkeleton";
@@ -37,7 +36,6 @@ import PageState from "./ui/PageState";
 import { wikiAvailable } from "./lib/wikiAvailable";
 import { boardSupports } from "./lib/capabilities";
 import { MilestonesEnabled } from "./lib/boardCapabilities";
-import SectionTabs from "./ui/SectionTabs";
 import StatusChips from "./ui/StatusChips";
 import AccountMenu from "./ui/AccountMenu";
 import VersionLine from "./ui/VersionLine";
@@ -54,8 +52,6 @@ import SignIn from "./features/auth/SignIn";
 import { metaAccess } from "./features/auth/access";
 import {
   hireBlock,
-  kickoffBlock as operatorKickoffBlock,
-  policyBlock,
   sessionAdmissible,
   writeBlock,
 } from "./features/auth/gate";
@@ -84,11 +80,9 @@ import {
   Agents,
   AppDetail,
   Apps,
-  Board,
   CanvasDrawer,
   CatalogDetail,
   Connections,
-  Context,
   CredentialAuthorize,
   CredentialEntry,
   currentLocation,
@@ -97,30 +91,23 @@ import {
   DocumentTypes,
   EmailAccount,
   EmailSending,
-  Epics,
   Explorer,
   General,
   Home,
   HostedStatus,
-  IssuePage,
   JobHistory,
   ManageApp,
   MasterPermissions,
   Members,
   Memory,
   mergePersonalCard,
-  Milestones,
   ModelDefaults,
   MyWork,
   navigationSearch,
   Outbox,
-  Plan,
   PlatformAccount,
   Preferences,
   PrintView,
-  ProjectFinancials,
-  ProjectSettings,
-  ProjectsOverview,
   reloadWithDraft,
   routeLoadingLabel,
   SCREEN_LABEL,
@@ -132,13 +119,14 @@ import {
   TechnicalSupport,
   Templates,
   ThreadsPage,
-  Timeline,
   update,
   Update,
   warmIssuePage,
   Wiki,
   WorkItemDetail,
 } from "./app/lazyRoutes";
+import { ProjectRoutes } from "./app/ProjectRoutes";
+import { ProjectSubnav } from "./app/ProjectSubnav";
 import { WorkspaceAppEntry } from "./app/WorkspaceAppEntry";
 import { useWorkspaceAppNav } from "./app/useWorkspaceAppNav";
 import { useWorkspaceSync } from "./app/useWorkspaceSync";
@@ -1300,113 +1288,18 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
         )}
         </Suspense>
         </RouteErrorBoundary>
-        {(route.screen === "issue" || (route.screen === "projects" && route.slug)) && (
-          <SectionTabs
-            label={route.screen === "issue" ? route.project : route.slug!}
-            tabs={[
-              {
-                label: "Overview",
-                href: hrefFor({ screen: "projects", slug: route.screen === "issue" ? route.project : route.slug, section: "overview" }),
-                on: route.screen === "projects" && route.section === "overview",
-              },
-              // CAD-2240: the project timeline is a hosted-board read.
-              ...(meta?.hosted !== true ? [] : [{
-                label: presetPresentation(
-                  projects.find((p) => p.key === (route.screen === "issue" ? route.project : route.slug))?.preset,
-                ).activityTabLabel,
-                href: hrefFor({
-                  screen: "projects",
-                  slug: route.screen === "issue" ? route.project : route.slug,
-                  section: "timeline",
-                }),
-                on: route.screen === "projects" && route.section === "timeline",
-              }]),
-              {
-                label: "Work",
-                href: hrefFor({
-                  screen: "projects",
-                  slug: route.screen === "issue" ? route.project : route.slug,
-                  section: "issues",
-                }),
-                on: route.screen === "issue" || route.section === "issues",
-              },
-              {
-                label: "Plan",
-                href: hrefFor({
-                  screen: "projects",
-                  slug: route.screen === "issue" ? route.project : route.slug,
-                  section: "plan",
-                }),
-                on: route.screen === "projects" && (route.section === "plan" || route.section === "milestones" || route.section === "epics"),
-              },
-              ...(!wikiAvailable(meta) && !workflowsOn ? [] : [{
-                label: "Context",
-                href: hrefFor({
-                  screen: "projects",
-                  slug: route.screen === "issue" ? route.project : route.slug,
-                  section: wikiAvailable(meta) ? "context" : "workflows",
-                }),
-                on: route.screen === "projects" && (route.section === "context" || route.section === "workflows"),
-              }]),
-              ...(!documentsHosted || documentsProbeState?.data?.kind !== "available" ? [] : [{
-                label: "Documents",
-                href: hrefFor({
-                  screen: "projects",
-                  slug: route.screen === "issue" ? route.project : route.slug,
-                  section: "documents",
-                }),
-                on: route.screen === "projects" && route.section === "documents",
-              }]),
-              ...(!(
-                projects.find((p) => p.key === (route.screen === "issue" ? route.project : route.slug))?.financials_enabled ||
-                (route.screen === "projects" && route.section === "financials")
-              ) ? [] : [{
-                label: "Financials",
-                href: hrefFor({
-                  screen: "projects",
-                  slug: route.screen === "issue" ? route.project : route.slug,
-                  section: "financials",
-                }),
-                on: route.screen === "projects" && route.section === "financials",
-              }]),
-              // CAD-1950: access is a property of the project, so its
-              // control lives on the project page rather than in a list.
-              {
-                label: "Settings",
-                href: hrefFor({
-                  screen: "projects",
-                  slug: route.screen === "issue" ? route.project : route.slug,
-                  section: "settings",
-                }),
-                on: route.screen === "projects" && route.section === "settings",
-              },
-            ]}
-          />
-        )}
-        {viewedProjectArchived && viewedProjectSlug && (
-          <div
-            role="status"
-            className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 lg:px-8 py-2 text-label text-ink-200"
-          >
-            <span>{t("This project is archived · Read-only")}</span>
-            {!(route.screen === "projects" && route.section === "settings") && (
-              <Link
-                className="lnk"
-                href={hrefFor({ screen: "projects", slug: viewedProjectSlug, section: "settings" })}
-              >
-                {t("Manage in settings")}
-              </Link>
-            )}
-          </div>
-        )}
-        {!viewedProjectArchived && viewedProjectViewerReadOnly && viewedProjectSlug && (
-          <div
-            role="status"
-            className="flex flex-wrap items-center justify-between gap-2 bg-ink-900/60 px-4 lg:px-8 py-2 text-label text-ink-300"
-          >
-            <span>{t("Viewer access · Read-only")}</span>
-          </div>
-        )}
+        <ProjectSubnav
+          route={route}
+          meta={meta}
+          projects={projects}
+          workflowsOn={workflowsOn}
+          documentsHosted={documentsHosted}
+          documentsProbeData={documentsProbeState?.data}
+          viewedProjectArchived={viewedProjectArchived}
+          viewedProjectViewerReadOnly={viewedProjectViewerReadOnly}
+          viewedProjectSlug={viewedProjectSlug}
+          hrefFor={hrefFor}
+        />
         <RouteErrorBoundary resetKey={href} onReload={reload}>
         <Suspense
           fallback={
@@ -1425,253 +1318,53 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             )
           }
         >
-        {route.screen === "projects" && route.section === "overview" && (
-          <ProjectsOverview
-            project={project}
-            projects={projects}
-            issues={viewedProjectArchived ? archivedIssuesState : issuesState}
-            onOpenIssue={openIssue}
-            onRetry={() => {
-              if (!viewedProjectArchived) void resources.issues.refresh();
-              else setLifecycleVersion((v) => v + 1);
-            }}
-            milestonesEnabled={milestonesOn}
-            workflowsEnabled={workflowsOn}
-            archivedTab={route.slug === null && route.archived === true}
-            activeHref={hrefFor({ screen: "projects", slug: null, section: "overview" })}
-            archivedHref={hrefFor({ screen: "projects", slug: null, section: "overview", archived: true })}
-            archivedProjects={archivedProjectsState.projects}
-            archivedLoading={archivedProjectsState.loading}
-            archivedError={archivedProjectsState.error}
-            archivedSupported={archivedProjectsState.supported}
-            onRetryArchived={() => setLifecycleVersion((v) => v + 1)}
-            canCreateProject={access.operator === true && !readOnly}
-            hosted={meta?.hosted === true}
-            projectPolicy={route.slug ? viewedProjectPolicy : null}
-            onProjectCreated={(created) => {
-              say("ok", `${t("Created project")} ${created.project.name || created.project.key}`);
-            }}
-          />
-        )}
-        {route.screen === "projects" && route.slug && route.section === "timeline" && hosted !== undefined && (
-          <Timeline
-            key={route.slug}
-            project={route.slug}
-            hosted={hosted}
-            onOpenIssue={openIssue}
-            browseHref={hrefFor({ screen: "projects", slug: route.slug, section: "issues" })}
-          />
-        )}
-        {route.screen === "projects" && route.slug && route.section === "documents" && (
-          <DocumentsScreen
-            project={route.slug}
-            hosted={documentsHosted}
-            viewer={documentsViewer({ sub: viewerSub, operator: access.operator, readOnly: readOnly || projectReadOnly })}
-            archived={route.archived === true}
-            stage={route.stage}
-            hrefFor={hrefFor}
-            onOpenIssue={openIssue}
-          />
-        )}
-        {route.screen === "projects" && route.slug && route.section === "financials" && (() => {
-          const viewedProject =
-            projects.find((item) => item.key === route.slug) ??
-            archivedProjectsState.projects?.find((item) => item.key === route.slug) ??
-            null;
-          return (
-            <div className="px-4 lg:px-8 py-6 max-w-6xl">
-              <ProjectFinancials
-                project={route.slug}
-                projectTitle={viewedProject?.name || route.slug}
-                clientName={viewedProject?.client || undefined}
-                readOnly={readOnly || projectReadOnly}
-                onToast={(msg) => say("ok", msg)}
-              />
-            </div>
-          );
-        })()}
-        {route.screen === "projects" && route.slug && route.section === "settings" && (
-          <ProjectSettings
-            project={route.slug}
-            projectInfo={
-              projects.find((item) => item.key === route.slug) ??
-              archivedProjectsState.projects?.find((item) => item.key === route.slug) ??
-              null
-            }
-            block={policyBlock(meta)}
-            sessionBlock={block}
-            archived={viewedProjectArchived}
-            hosted={meta ? meta.hosted === true || meta.session?.origin === "public" : null}
-            tab={route.settingsTab ?? "general"}
-            onSelectTab={(nextTab) =>
-              goRoute({
-                screen: "projects",
-                slug: route.slug,
-                section: "settings",
-                ...(nextTab !== "general" ? { settingsTab: nextTab } : {}),
-              })
-            }
-            openIssuesCount={
-              issues.filter(
-                (card) =>
-                  card.project === route.slug &&
-                  card.status !== "done" &&
-                  card.status !== "dropped" &&
-                  !card.container,
-              ).length
-            }
-            onLifecycleChange={handleLifecycleChange}
-            onToast={(text) => say("ok", text)}
-          />
-        )}
-        {route.screen === "issue" && (
-          <IssuePage
-            project={route.project}
-            id={route.id}
-            tab={route.tab}
-            approvalId={route.approvalId ?? null}
-            tabHref={(tab) => locationHref({ ...loc, route: { ...route, tab } }, search)}
-            issues={viewedProjectArchived ? (archivedIssuesState.data ?? issues) : issues}
-            agents={agents ?? null}
-            readOnly={projectReadOnly}
-            writeBlock={projectWriteBlock}
-            kickoffBlock={projectWriteBlock ?? operatorKickoffBlock(meta)}
-            hosted={meta?.hosted === true}
-            viewerSub={viewerSub}
-            canLocalDispatch={meta?.settings_sections?.includes("daemons") === true}
-            daemonsHref={meta?.settings_sections?.includes("daemons") ? hrefFor({ screen: "settings", section: "daemons" }) : undefined}
-            managedFiles={managedFiles}
-            projectRepos={projects.find((p) => p.key === route.project)?.repos ?? null}
-            stagedActions={decisions.rows}
-            onWrite={applyWrite}
-            onError={writeError}
-            onOpen={(issueId) => {
-              const card = issues.find((i) => i.id === issueId);
-              const nextProject = card?.project ?? route.project;
-              update((c) => ({
-                ...c,
-                openId: null,
-                project: nextProject,
-                route: { screen: "issue", project: nextProject, id: issueId, tab: "overview" },
-              }));
-            }}
-            planHref={hrefFor({ screen: "home" })}
-            onToast={(text) => say("ok", text)}
-          />
-        )}
-        {route.screen === "projects" && route.section === "issues" && (
-          <Board
-            issues={viewedProjectArchived ? archivedIssuesState : issuesState}
-            workspaceIssueCatalog={boardProject !== null && !viewedProjectArchived ? resources.issues : undefined}
-            onRetry={() => {
-              if (!viewedProjectArchived) void issueList.refresh();
-              else setLifecycleVersion((v) => v + 1);
-            }}
-            projects={projects}
-            agents={agents}
-            health={health}
-            project={project}
-            view={view}
-            onView={setView}
-            query={query}
-            readOnly={projectReadOnly || meta === null}
-            sessionId={meta === null ? undefined : meta.session?.id ?? null}
-            hosted={meta?.hosted === true}
-            actor={actor}
-            onQuery={setQuery}
-            filters={filters}
-            onFilters={setFilters}
-            onOpen={openIssue}
-            onMove={moveIssue}
-            onCreated={applyWrite}
-            onError={writeError}
-            onAgents={() => goRoute({ screen: "agents", alias: null })}
-          />
-        )}
-        {route.screen === "projects" && route.slug && route.section === "plan" && (
-          <Plan
-            project={route.slug}
-            issues={viewedProjectArchived ? archivedIssuesState : issuesState}
-            viewer={{ ...viewer, readOnly: projectReadOnly }}
-            milestonesEnabled={milestonesOn}
-            onOpenIssue={openIssue}
-            onRetry={() => {
-              if (!viewedProjectArchived) void resources.issues.refresh();
-              else setLifecycleVersion((v) => v + 1);
-            }}
-          />
-        )}
-        {route.screen === "projects" && route.slug && route.section === "epics" && (
-          <Epics
-            project={route.slug}
-            issues={viewedProjectArchived ? archivedIssuesState : issuesState}
-            viewer={{ ...viewer, readOnly: projectReadOnly }}
-            onOpenIssue={openIssue}
-            onRetry={() => {
-              if (!viewedProjectArchived) void resources.issues.refresh();
-              else setLifecycleVersion((v) => v + 1);
-            }}
-          />
-        )}
-        {route.screen === "projects" && route.slug && route.section === "milestones" && (
-          milestonesOn ? (
-            <Milestones
-              project={route.slug}
-              issues={viewedProjectArchived ? archivedIssuesState : issuesState}
-              onOpenIssue={openIssue}
-            />
-          ) : (
-            <PageState title={t("Milestones are not available here")} actions={<Button href={hrefFor({ screen: "projects", slug: route.slug, section: "overview" })}>{t("Project overview")}</Button>}>
-              {t("This hosted workspace does not serve project milestones.")}
-            </PageState>
-          )
-        )}
-        {route.screen === "projects" && route.slug && route.section === "workflows" && (
-          workflowsOn ? (
-            <Context
-              noWiki={!wikiAvailable(meta)}
-              hosted={hosted}
-              viewerSub={viewerSub}
-              readOnly={projectReadOnly}
-              readOnlyReason={projectWriteBlock}
-              actor={actor}
-              onToast={say}
-              navHref={hrefFor}
-              project={route.slug}
-              workflowsEnabled={workflowsOn}
-              initialSubtab="workflows"
-              workflowsProps={{
-                viewer: { ...viewer, readOnly: projectReadOnly },
-                onOpenIssue: openIssue,
-                onHome: () => goRoute({ screen: "home" }),
-              }}
-            />
-          ) : (
-            <PageState title={t("Workflows live in Apps")} actions={<Button href="/apps">{t("Apps")}</Button>}>
-              {t("Hosted workspaces run workflows through installed apps.")}
-            </PageState>
-          )
-        )}
-        {route.screen === "projects" && route.section === "context" && (
-          <Context
-            noWiki={!wikiAvailable(meta)}
-            hosted={hosted}
-            viewerSub={viewerSub}
-            readOnly={projectReadOnly}
-            readOnlyReason={projectWriteBlock}
-            actor={actor}
-            onToast={say}
-            navHref={hrefFor}
-            project={project}
-            workflowsEnabled={workflowsOn}
-            initialSubtab="knowledge"
-            workflowsProps={{
-              viewer: { ...viewer, readOnly: projectReadOnly },
-              onOpenIssue: openIssue,
-              onHome: () => goRoute({ screen: "home" }),
-            }}
-          />
-        )}
+        <ProjectRoutes
+          loc={loc}
+          route={route}
+          search={search}
+          meta={meta}
+          project={project}
+          projects={projects}
+          issues={issues}
+          issuesState={issuesState}
+          archivedProjectsState={archivedProjectsState}
+          archivedIssuesState={archivedIssuesState}
+          viewedProjectArchived={viewedProjectArchived}
+          viewedProjectPolicy={viewedProjectPolicy}
+          boardProject={boardProject}
+          issueList={issueList}
+          agents={agents}
+          health={health}
+          view={view}
+          setView={setView}
+          query={query}
+          setQuery={setQuery}
+          filters={filters}
+          setFilters={setFilters}
+          readOnly={readOnly}
+          block={block}
+          projectReadOnly={projectReadOnly}
+          projectWriteBlock={projectWriteBlock}
+          hosted={hosted}
+          viewerSub={viewerSub}
+          actor={actor}
+          viewer={viewer}
+          accessOperator={access.operator}
+          milestonesOn={milestonesOn}
+          workflowsOn={workflowsOn}
+          documentsHosted={documentsHosted}
+          managedFiles={managedFiles}
+          stagedActions={decisions.rows}
+          hrefFor={hrefFor}
+          goRoute={goRoute}
+          openIssue={openIssue}
+          moveIssue={moveIssue}
+          applyWrite={applyWrite}
+          writeError={writeError}
+          handleLifecycleChange={handleLifecycleChange}
+          onRetryArchived={() => setLifecycleVersion((v) => v + 1)}
+          say={say}
+        />
         {route.screen === "apps" && !route.project && (
           <Apps key={`${viewer.operator}:${viewer.readOnly}`} viewer={viewer} installationsList={installations.list} hosted={hostedBoard} hostedRemovalEnabled={hostedRemovalEnabled} warmAppOnIntent={warmAppOnIntent} />
         )}
