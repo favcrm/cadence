@@ -16,6 +16,7 @@ use serde_json::json;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+pub mod adapter_contract;
 pub(crate) mod issue_contract;
 mod settings_authority;
 pub(crate) mod time;

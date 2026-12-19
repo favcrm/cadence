@@ -1,9 +1,10 @@
 //! Kickoff bodies: SHA trailer, spec inlining, host-path scrubbing.
 
-use crate::adapter::{pty, registry};
+use crate::adapter::registry;
 use crate::error::{Error, Result};
 use sha2::{Digest, Sha256};
 
+use super::adapter_contract::{MAX_BODY, SANDBOX_SPEC_BYTES};
 use super::agents::Agent;
 use super::messages::ENQUEUE_BYTES;
 use super::plans::{Job, Task};
@@ -300,11 +301,11 @@ fn cloud_session(provider: &str, endpoint_kind: &str) -> bool {
 /// inlines the spec), else the pty ceiling.
 pub fn kickoff_ceiling(provider: &str, endpoint_kind: &str) -> usize {
     if provider == "sandbox" && endpoint_kind == "sandbox" {
-        crate::adapter::sandbox::SANDBOX_SPEC_BYTES
+        SANDBOX_SPEC_BYTES
     } else if cloud_session(provider, endpoint_kind) {
         ENQUEUE_BYTES
     } else {
-        pty::MAX_BODY
+        MAX_BODY
     }
 }
 
@@ -355,7 +356,7 @@ pub fn job_kickoff(
     let cloud = cloud_session(provider, endpoint_kind);
     if !contract_in_context && cloud {
         let ceiling = if provider == "sandbox" && endpoint_kind == "sandbox" {
-            crate::adapter::sandbox::SANDBOX_SPEC_BYTES
+            SANDBOX_SPEC_BYTES
         } else {
             ENQUEUE_BYTES
         };
@@ -458,7 +459,7 @@ pub fn job_kickoff(
         "{head}{scope}{acceptance}{discovery}{issue}{report} Do not report a SHA you have not \
          committed.{correlation}"
     );
-    if full.len() <= pty::MAX_BODY {
+    if full.len() <= MAX_BODY {
         return Ok(full);
     }
     // CAD-160: over the pty ceiling, prose gives way — the issue note
@@ -466,7 +467,7 @@ pub fn job_kickoff(
     // pointers, every acceptance criterion, the report contract and
     // the correlation stay whole. If that still cannot fit, refuse.
     let compact = format!("{head}{scope}{acceptance}{discovery}{issue_short}{report}{correlation}");
-    if compact.len() <= pty::MAX_BODY {
+    if compact.len() <= MAX_BODY {
         return Ok(compact);
     }
     Err(criteria_too_long(
@@ -474,7 +475,7 @@ pub fn job_kickoff(
         "kickoff",
         compact.len(),
         acceptance.len(),
-        pty::MAX_BODY,
+        MAX_BODY,
         spec,
     ))
 }
@@ -531,10 +532,7 @@ mod cad1373_kickoff_pointer_tests {
         std::fs::write(&spec, "Do the sandbox task.").unwrap();
         let spec = spec.display().to_string();
         assert!(cloud_session("sandbox", "sandbox"));
-        assert_eq!(
-            kickoff_ceiling("sandbox", "sandbox"),
-            crate::adapter::sandbox::SANDBOX_SPEC_BYTES
-        );
+        assert_eq!(kickoff_ceiling("sandbox", "sandbox"), SANDBOX_SPEC_BYTES);
         let body = job_kickoff(
             &job(&spec),
             &task(&spec, "the sandbox task is done"),
@@ -626,14 +624,14 @@ mod cad1373_kickoff_pointer_tests {
         // compact form — shorter by the long issue note and the
         // closing reminder it drops — still fits.
         let full0 = kickoff_body(&j, &task(&spec, "x"), 1, "mid-cad1373", &worker).unwrap();
-        assert!(full0.len() <= pty::MAX_BODY);
+        assert!(full0.len() <= MAX_BODY);
         let long_note = " This job tracks issue CAD-9 — if you write an agent-note, \
                          put the header line `Issue: CAD-9` in it.";
         let reminder = " Do not report a SHA you have not committed.";
         assert!(full0.contains(long_note), "{full0}");
         assert!(full0.contains(reminder), "{full0}");
         let compact0 = full0.len() - long_note.len() + " Issue: CAD-9.".len() - reminder.len();
-        let criteria = "c".repeat(pty::MAX_BODY - compact0);
+        let criteria = "c".repeat(MAX_BODY - compact0);
         let t = task(&spec, &criteria);
         let body = kickoff_body(&j, &t, 1, "mid-cad1373", &worker).unwrap();
         // The compact form is provably taken: the full-only prose is
@@ -641,7 +639,7 @@ mod cad1373_kickoff_pointer_tests {
         assert!(!body.contains(long_note), "{body}");
         assert!(!body.contains(reminder), "{body}");
         assert!(body.contains(" Issue: CAD-9."), "{body}");
-        assert!(body.len() <= pty::MAX_BODY, "{} bytes", body.len());
+        assert!(body.len() <= MAX_BODY, "{} bytes", body.len());
         assert!(body.contains(" Acceptance: "), "{body}");
         assert!(body.contains(criteria.as_str()), "{body}");
         assert!(body.contains("Business knowledge"), "{body}");

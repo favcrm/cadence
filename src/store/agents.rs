@@ -602,7 +602,7 @@ impl Store {
     /// `endpoint` is the attachable transport address (`ws://…`,
     /// `tmux://…`) when the endpoint kind exposes one; `generation`
     /// partitions submission tokens per endpoint life.
-    pub fn set_identity(&self, alias: &str, id: &crate::adapter::Identity) -> Result<()> {
+    pub fn set_identity(&self, alias: &str, id: &super::adapter_contract::Identity) -> Result<()> {
         self.set_identity_inner(alias, id, None, None)
     }
 
@@ -612,7 +612,7 @@ impl Store {
     pub fn set_identity_with_quota(
         &self,
         alias: &str,
-        id: &crate::adapter::Identity,
+        id: &super::adapter_contract::Identity,
         quota: Option<Value>,
     ) -> Result<()> {
         self.set_identity_inner(alias, id, None, quota.as_ref())
@@ -626,7 +626,7 @@ impl Store {
     pub fn set_identity_adopted(
         &self,
         alias: &str,
-        id: &crate::adapter::Identity,
+        id: &super::adapter_contract::Identity,
         entries: &[AdoptEntry],
     ) -> Result<()> {
         self.set_identity_inner(alias, id, Some(entries), None)
@@ -638,7 +638,7 @@ impl Store {
     pub fn set_identity_adopted_with_quota(
         &self,
         alias: &str,
-        id: &crate::adapter::Identity,
+        id: &super::adapter_contract::Identity,
         entries: &[AdoptEntry],
         quota: Option<Value>,
     ) -> Result<()> {
@@ -648,7 +648,7 @@ impl Store {
     fn set_identity_inner(
         &self,
         alias: &str,
-        id: &crate::adapter::Identity,
+        id: &super::adapter_contract::Identity,
         adopted: Option<&[AdoptEntry]>,
         quota: Option<&Value>,
     ) -> Result<()> {
