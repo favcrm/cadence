@@ -1,16 +1,13 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, ApiError, type WriteResp } from "./lib/api";
+import { api, ApiError } from "./lib/api";
 import { useLocale } from "./lib/locale";
-import type { AgentTab } from "./features/agents/agentTabModel";
 import "./features/agents/recruit.css";
 import { useCanvasChrome } from "./features/canvas/canvasChrome";
 import { noteProjectVisit, updateSidebarPrefs, useSidebarPrefs } from "./features/app-shell/sidebarPrefs";
-import { restoreDetailFocus } from "./features/work-items/focus";
-import { applyDecisionDone, homeNeedIssueId, type HomeDecisionOpen, type MyWorkDraft, type WorkItemOrigin } from "./lib/workItems";
+import { homeNeedIssueId, type HomeDecisionOpen, type MyWorkDraft, type WorkItemOrigin } from "./lib/workItems";
 import { isProjectViewer, readPolicy } from "./features/projects/policyContract";
 import { issuePath } from "./features/issues/model";
 import { IssuePageSkeleton } from "./features/issues/IssueSkeleton";
-import { openIssueView } from "./features/canvas/canvasStore";
 import { onBrowserAlert } from "./features/canvas/browserStore";
 import { wikiHidesChatCanvas } from "./features/wiki/paths";
 import { documentsNavHidden, documentsProbe } from "./features/documents/documentsProbe";
@@ -18,7 +15,7 @@ import { parseHostedWorkspaces } from "./features/settings/accountDisplay";
 import { offersBilling, settingsLabel, settingsRedirect } from "./features/settings/settingsNav";
 import { ScreenLoading } from "./ui/ScreenLoading";
 import { useHostedTrialStatus } from "./features/settings/useHostedTrialStatus";
-import { MobileTrialPill, TrialStatusCard } from "./ui/TrialStatusCard";
+import { TrialStatusCard } from "./ui/TrialStatusCard";
 import { useHostedTemplatePendingCount } from "./features/templates/HostedTemplateReview";
 import type { DocumentFollowUpState } from "./features/home/NeedsRail";
 import { countNonLegacyRequests } from "./features/decisions/stagedWrite";
@@ -29,7 +26,6 @@ import { useManagedDeliveryActivity } from "./features/home/useManagedDeliveryAc
 import Sidebar from "./ui/Sidebar";
 import MobileNavigation from "./ui/MobileNavigation";
 import { NavList, ProjectList } from "./ui/NavList";
-import Link from "./ui/Link";
 import Button from "./ui/Button";
 import PageState from "./ui/PageState";
 import { wikiAvailable } from "./lib/wikiAvailable";
@@ -42,8 +38,7 @@ import ThemeToggle from "./ui/ThemeToggle";
 import LocalLanguage from "./ui/LocalLanguage";
 import BuildUpdateNotice from "./ui/BuildUpdateNotice";
 import RouteErrorBoundary from "./ui/RouteErrorBoundary";
-import HeaderSearch, { type HeaderSearchHandle } from "./ui/HeaderSearch";
-import NotificationInbox from "./features/threads/NotificationInbox";
+import type { HeaderSearchHandle } from "./ui/HeaderSearch";
 import { NotificationToastProvider } from "./features/threads/NotificationToast";
 import SetupNudge from "./features/setup/SetupNudge";
 import AuthBoundary, { type SubscribeVerifiedTick } from "./features/auth/AuthBoundary";
@@ -62,7 +57,7 @@ import { UI_BUILD } from "./lib/sse";
 import { runningRelease } from "./lib/fmt";
 import { applyDraft, composerField, sessionStore, takeDraft } from "./lib/draft";
 import Toast, { type ToastMsg } from "./ui/Toast";
-import { IconList, IconRefresh, IconSidebarCollapse, IconSidebarExpand } from "./ui/icons";
+import { IconRefresh } from "./ui/icons";
 import type { BoardFilters } from "./lib/filters";
 import type { UpdateBanner } from "./lib/types";
 import type { ResourceState } from "./lib/cache";
@@ -71,7 +66,7 @@ import { isPrintPath } from "./features/print/printRequest";
 import { useHomeUnread } from "./features/app-shell/chat/homeUnread";
 import { AssistantUnreadProbes } from "./features/app-shell/chat/unreadShell";
 import { WhatsAppUnreadProbes } from "./features/app-shell/WhatsAppUnreadProbes";
-import { applyIssueCollectionChange, cache, onIssueUnavailable, optimisticIssueStatus, resources } from "./lib/resources";
+import { cache, onIssueUnavailable, resources } from "./lib/resources";
 import { useMaybeResource, useResource } from "./lib/useResource";
 import { useDeferredOverview } from "./lib/useDeferredOverview";
 import {
@@ -79,22 +74,21 @@ import {
   CredentialEntry,
   currentLocation,
   Home,
-  mergePersonalCard,
   MyWork,
   navigationSearch,
   PrintView,
   reloadWithDraft,
   routeLoadingLabel,
-  SCREEN_LABEL,
   setMountedAppSectionQueries,
-  settingsHomeRoute,
   update,
   warmIssuePage,
   WorkItemDetail,
 } from "./app/lazyRoutes";
 import { ProjectRoutes } from "./app/ProjectRoutes";
 import { ProjectSubnav } from "./app/ProjectSubnav";
+import { WorkspaceHeader } from "./app/WorkspaceHeader";
 import { WorkspaceRoutes } from "./app/WorkspaceRoutes";
+import { useWorkItemActions } from "./app/useWorkItemActions";
 import { useWorkspaceAppNav } from "./app/useWorkspaceAppNav";
 import { useWorkspaceSync } from "./app/useWorkspaceSync";
 import {
@@ -107,7 +101,6 @@ import {
   type Route,
   type Screen,
 } from "./lib/router";
-import { humanThreadsAvailable } from "./lib/humanThreads";
 import { navigate, setHardNavPredicate, useHref } from "./lib/useLocation";
 import { NavigationProvider } from "../screen-ui/src/navigation";
 import { hostNavigation } from "./ui/hostNavigation";
@@ -253,7 +246,6 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   // issue; the origin and any hosted Home decision are mount state.
   const [workOrigin, setWorkOrigin] = useState<WorkItemOrigin | null>(null);
   const [decision, setDecision] = useState<HomeDecisionOpen | null>(null);
-  const workOpener = useRef<Element | null>(null);
   const headerSearch = useRef<HeaderSearchHandle>(null);
   // Late decision replies read the live selection, never the render they
   // were created in (CAD-1811 review): a dismissed/replaced decision must
@@ -710,126 +702,31 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   useEffect(() => onBrowserAlert((text) => say("err", t(text))), [say, t]);
 
 
-  /// A write response is authoritative: merge the fresh card into the
-  /// board and the fresh detail into the drawer — no second fetch.
-  const applyWrite = useCallback(
-    (resp: WriteResp, verb: string) => {
-      // A response can arrive after a newer GET retired this record. A
-      // successful current read, not an older write response, restores it.
-      if (resources.issue(resp.issue.id).get().discarded) {
-        void resources.issue(resp.issue.id).invalidate();
-        invalidatePersonal();
-        return;
-      }
-      applyIssueCollectionChange({ type: "upsert", card: resp.card });
-      resources.issue(resp.issue.id).write(() => resp.issue);
-      resources.myWork.mutate((body) => mergePersonalCard(body, resp.card));
-      // A status or owner change can move the row to another tab or person.
-      invalidatePersonal();
-      const warns = (resp.warnings ?? []).filter(Boolean);
-      if (warns.length) {
-        say("warn", `${verb} · ${warns.join(" · ")}`);
-      } else {
-        say("ok", verb);
-      }
-    },
-    [say, invalidatePersonal],
-  );
-
-  const writeError = useCallback(
-    (e: unknown, verb: string) => {
-      const err = e as ApiError;
-      // A delayed conflict snapshot can predate a newer move or removal.
-      // Re-read the authorized collections instead of replaying its card.
-      if (err.card) {
-        cache.invalidate("issues");
-        cache.invalidate("issue");
-        invalidatePersonal();
-      }
-      say("err", `${verb} failed: ${err.message ?? e}`);
-    },
-    [say, invalidatePersonal],
-  );
-
-  /// Drag or drawer status change. `rev` is the card's if_rev token;
-  /// Rollback only restores a row that is still speculative.
-  const moveIssue = useCallback(
-    (issue: IssueCard, status: string) => {
-      if (block) {
-        say("err", `writes are disabled — ${block}`);
-        return;
-      }
-      if (issue.status === status) return;
-      const rollback = optimisticIssueStatus(issue, status);
-      api
-        .patch(issue.id, { status }, issue.rev)
-        .then((resp) => applyWrite(resp, `${issue.id} → ${status}`))
-        .catch((e) => {
-          rollback();
-          writeError(e, `${issue.id} move`);
-        });
-    },
-    [applyWrite, writeError, block, say],
-  );
-
-  /**
-   * Open the shared detail for one issue. `nextDecision` carries the Home
-   * decision that owns this opening; every other opener retires any hosted
-   * decision immediately, so a late reply can never touch its successor.
-   */
-  const openWorkItem = useCallback((id: string, origin: WorkItemOrigin, nextDecision: HomeDecisionOpen | null = null) => {
-    if (!openIdRef.current) workOpener.current = document.activeElement;
-    decisionRef.current = nextDecision;
-    setDecision(nextDecision);
-    setWorkOrigin(origin);
-    update((c) => ({ ...c, openId: id }));
-  }, []);
-  const openIssue = useCallback((id: string) => openWorkItem(id, "issue"), [openWorkItem]);
-  const openHomeWork = useCallback((id: string) => openWorkItem(id, "home"), [openWorkItem]);
-  const openHomeChatIssue = useCallback((id: string) => { openIssueView({ issue: id }); }, []);
-  const openThreadsWork = useCallback((id: string) => openWorkItem(id, "threads"), [openWorkItem]);
-  const closeIssue = useCallback(() => update((c) => ({ ...c, openId: null })), []);
-  const rememberPersonal = useCallback((id: string) => {
-    personalReturn.current = { id, scroll: window.scrollY };
-  }, []);
-  const openPersonal = useCallback((id: string) => {
-    rememberPersonal(id);
-    openWorkItem(id, "myWork");
-  }, [rememberPersonal, openWorkItem]);
-  const openDecision = useCallback((open: HomeDecisionOpen) => {
-    const id = homeNeedIssueId(open.need);
-    if (id === null) return;
-    openWorkItem(id, "home", open);
-  }, [openWorkItem]);
-  /** Close the shared detail; My work gets its reading position back. */
-  const closeWorkItem = useCallback(() => {
-    const saved = effectiveOrigin === "myWork" ? personalReturn.current : null;
-    setDecision(null);
-    closeIssue();
-    restoreDetailFocus(workOpener.current);
-    if (saved !== null) requestAnimationFrame(() => window.scrollTo(0, saved.scroll));
-  }, [effectiveOrigin, closeIssue]);
-  /** A Home decision landed: mark the card, then move to the next reading item. */
-  const finishDecision = useCallback((done: HomeDecisionOpen, _key: string, text: string) => {
-    const outcome = applyDecisionDone(done, text, {
-      decision: decisionRef.current,
-      issueId: openIdRef.current,
-      origin: effectiveOrigin,
-    });
-    if (outcome.kind === "ignored") return;
-    if (outcome.kind === "closed") {
-      closeWorkItem();
-      return;
-    }
-    const id = homeNeedIssueId(outcome.next.need);
-    if (id === null) closeWorkItem();
-    else openWorkItem(id, "home", outcome.next);
-  }, [effectiveOrigin, closeWorkItem, openWorkItem]);
-  const openAgent = useCallback(
-    (alias: string | null, tab?: AgentTab, profileId?: string) =>
-      update((c) => ({ ...c, route: { screen: "agents", alias, profileId, ...(tab && tab !== "overview" ? { tab } : {}) } })),
-    [],
-  );
+  const {
+    applyWrite,
+    writeError,
+    moveIssue,
+    openIssue,
+    openHomeWork,
+    openHomeChatIssue,
+    openThreadsWork,
+    rememberPersonal,
+    openPersonal,
+    openDecision,
+    closeWorkItem,
+    finishDecision,
+    openAgent,
+  } = useWorkItemActions({
+    block,
+    effectiveOrigin,
+    openIdRef,
+    decisionRef,
+    personalReturn,
+    setDecision,
+    setWorkOrigin,
+    invalidatePersonal,
+    say,
+  });
   // CAD-561: the draining banner. Cheap (the daemon's own view), polled
   // board-wide so an update is visible on every page, not only Settings.
   // Reads never overlap: the next one is scheduled after the last settles.
@@ -1032,81 +929,36 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
       {/* Workspaces fill the dynamic viewport; their panes own scrolling.
           Other screens retain the natural document flow. */}
       <div data-canvas-main className={`min-w-0 flex flex-col ${fullHeight ? "h-full min-h-0" : ""}`}>
-        <header data-home-header={screen === "home" || undefined} data-installed-app={onAppScreen || undefined} className="app-header sticky top-0 z-10 flex items-center gap-2 sm:gap-3 px-4 lg:pr-8 border-b border-ink-700 bg-ink-900/95 backdrop-blur">
-          <button
-            onClick={() => setMenuOpen((o) => !o)}
-            className="header-menu header-icon -ml-1 shrink-0 gap-1 text-ink-200"
-            aria-label={t("Open navigation")}
-            aria-expanded={menuOpen}
-            aria-controls="mobile-navigation"
-          >
-            <IconList size={16} />
-          </button>
-          <div className="desktop-collapse-control">
-            <button ref={sidebarCollapseRef} type="button" className="header-icon text-ink-400" aria-label={t(sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar")} aria-expanded={!sidebarCollapsed} aria-controls="desktop-sidebar" title={t(sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar")} onClick={() => setSidebarCollapsed(!sidebarCollapsed)}>
-              {sidebarCollapsed ? <IconSidebarExpand size={16} /> : <IconSidebarCollapse size={16} />}
-            </button>
-          </div>
-          <nav className="header-breadcrumb min-w-0 flex-1" aria-label={t("Breadcrumb")}>
-            {onAppScreen ? (
-              <>
-                <Link href={hrefFor({ screen: "apps", project: null, name: null })}>{t("Apps")}</Link>
-                <span key="app-breadcrumb-target" ref={setAppBreadcrumbTarget} className="app-header-location-target" />
-              </>
-            ) : (
-              <>
-            {/* The organisation's display name, or the board's neutral
-                label — never a hostname or project mistaken for an org. */}
-            <span className="header-org hidden truncate font-medium text-ink-100 sm:inline" title={headerOrgName}>{headerOrgName}</span>
-            <span key="org-sep" className="hidden sm:inline text-ink-600" aria-hidden="true">/</span>
-            {route.screen === "projects" && route.slug ? (
-              <>
-                <Link href={hrefFor({ screen: "projects", slug: null, section: "overview" })} className="hidden sm:inline-flex">{t("Projects")}</Link>
-                <span className="hidden sm:inline text-ink-600" aria-hidden="true">/</span>
-                <span className="truncate text-ink-100" title={route.slug}>{route.slug}</span>
-              </>
-            ) : settingsCrumb ? (
-              <>
-                <Link href={hrefFor(settingsHomeRoute)} className="hidden sm:inline truncate text-ink-400">{t("Settings")}</Link>
-                <span className="hidden sm:inline text-ink-600" aria-hidden="true">/</span>
-                <span className="truncate text-ink-100">{t(settingsCrumb)}</span>
-              </>
-            ) : <span className="truncate text-ink-200 capitalize">{route.screen === "issue" ? route.id : t(SCREEN_LABEL[screen])}</span>}
-              </>
-            )}
-          </nav>
-
-          <HeaderSearch
-            ref={headerSearch}
-            noWiki={!wikiAvailable(meta)}
-            wikiDiscovery={wikiDiscovery && route.screen === "wiki"}
-            issueCatalog={resources.issues}
-            navHref={hrefFor}
-          />
-
-          {humanThreadsAvailable(meta) && (
-            <NotificationInbox
-              authEpoch={authEpoch}
-              localAssignmentTodos={privateAssistantView ? undefined : overviewState.data?.local_assignment_todos}
-              assignmentStatus={overviewState.assignmentRead?.status}
-              onOpenIssue={openHomeWork}
-            />
-          )}
-          {trialStatus !== null && <MobileTrialPill status={trialStatus} />}
-          <div className="app-header-utilities ml-auto flex items-center gap-1 shrink-0">
-            <StatusChips
-              variant="header"
-              readOnly={boardReadOnly}
-              health={health}
-              hosted={meta?.hosted === true}
-              onRefresh={refresh}
-            >
-              <SignIn meta={meta} onChange={refresh} access={viewer.access} recheckFinished={recheckFinished} onRetryWorkspace={reload} />
-            </StatusChips>
-            {meta?.signed_in !== true && <div className="header-local-preferences contents"><LocalLanguage /><ThemeToggle /></div>}
-          </div>
-          {onAppScreen && <div ref={setAppActionsTarget} className="app-header-actions-target" />}
-        </header>
+        <WorkspaceHeader
+          meta={meta}
+          route={route}
+          screen={screen}
+          onAppScreen={onAppScreen}
+          menuOpen={menuOpen}
+          onToggleMenu={() => setMenuOpen((o) => !o)}
+          sidebarCollapsed={sidebarCollapsed}
+          sidebarCollapseRef={sidebarCollapseRef}
+          onToggleSidebar={() => setSidebarCollapsed(!sidebarCollapsed)}
+          setAppBreadcrumbTarget={setAppBreadcrumbTarget}
+          setAppActionsTarget={setAppActionsTarget}
+          headerOrgName={headerOrgName}
+          settingsCrumb={settingsCrumb}
+          headerSearchRef={headerSearch}
+          wikiDiscovery={wikiDiscovery}
+          authEpoch={authEpoch}
+          privateAssistantView={privateAssistantView}
+          localAssignmentTodos={overviewState.data?.local_assignment_todos}
+          assignmentStatus={overviewState.assignmentRead?.status}
+          onOpenHomeWork={openHomeWork}
+          trialStatus={trialStatus}
+          boardReadOnly={boardReadOnly}
+          health={health}
+          viewerAccess={viewer.access}
+          recheckFinished={recheckFinished}
+          onRefresh={refresh}
+          onReload={reload}
+          hrefFor={hrefFor}
+        />
 
         {unreadProbesMounted && (
           <>
