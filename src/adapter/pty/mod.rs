@@ -697,10 +697,7 @@ pub fn caller_chain(mut pid: u32) -> Option<Vec<u32>> {
     Some(chain)
 }
 
-/// The pty paste ceiling in bytes: a body longer than this fails
-/// pre-write. Kickoffs and task-bound messages are composed to fit it —
-/// prose gives way, acceptance criteria never do (CAD-160).
-pub const MAX_BODY: usize = 4000;
+pub use crate::store::adapter_contract::MAX_BODY;
 
 /// Whether `text` holds a character the literal paste refuses: any C0
 /// control (newline included) or DEL. Shared by the adapter's pre-write

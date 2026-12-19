@@ -424,26 +424,7 @@ impl ProviderEnv {
     }
 }
 
-/// Native identity returned by a successful `open`.
-pub struct Identity {
-    pub thread_id: String,
-    pub session_id: String,
-    pub model: Option<String>,
-    /// Provider-confirmed reasoning effort for the opened native thread,
-    /// when the endpoint reports one (Codex app-server does).
-    pub effort: Option<String>,
-    pub pid: u32,
-    /// Attachable endpoint (`ws://…`, `tmux://…`) when the kind has one.
-    pub endpoint: Option<String>,
-    /// Live endpoint generation minted per `open` (pty uses it for
-    /// stale-report rejection); `None` where not applicable.
-    pub generation: Option<String>,
-    /// How the endpoint came up for attachable surfaces: `"adopted"`
-    /// when an existing pane was re-attached (same pid and native
-    /// session), `"respawned"` when a new pane was launched on the
-    /// recorded session. `None` for kinds with no such distinction.
-    pub attach: Option<&'static str>,
-}
+pub use crate::store::adapter_contract::Identity;
 
 /// A provider-initiated request (approval, user input). `id` is the raw
 /// JSON-RPC request id needed to reply.
