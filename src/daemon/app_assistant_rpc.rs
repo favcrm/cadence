@@ -563,7 +563,8 @@ impl Shared {
             "app_assistant_invoke" | "app_assistant_operation_show"
         ) {
             Some(
-                self.app_assistant_lock
+                self.app_screen
+                    .app_assistant_lock
                     .lock()
                     .map_err(|_| Error::internal("assistant mutation lock is poisoned"))?,
             )

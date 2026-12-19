@@ -14,7 +14,7 @@
 //! `app_capability_status(install_id, live_digest).state == "approved"`,
 //! re-runs [`crate::issue::app_screen_pkg::extract`], and mints one
 //! 256-bit frame capability plus a DISTINCT non-authorizing
-//! `bridge_nonce` (bound into the cap) into [`Shared::screen_caps`].
+//! `bridge_nonce` (bound into the cap) into [`runtime_state::AppScreenState::screen_caps`].
 //! Returns `{mount, bridge_nonce, generation, tag}` to the trusted host.
 //!
 //! `app_screen_consume {nonce}` — the SOLE authority is the one-use
@@ -239,6 +239,7 @@ impl Shared {
     fn check_mint_rate(&self, session: &str) -> Result<()> {
         let now = Instant::now();
         let mut map = self
+            .app_screen
             .screen_mint_rate
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -265,7 +266,8 @@ impl Shared {
     /// Drop expired capabilities — the sweep mint runs before admit.
     fn sweep_screen_caps(&self) {
         let now = Instant::now();
-        self.screen_caps
+        self.app_screen
+            .screen_caps
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|_, cap| now.duration_since(cap.issued) < CAP_TTL);
@@ -410,7 +412,11 @@ impl Shared {
         };
 
         self.sweep_screen_caps();
-        let mut caps = self.screen_caps.lock().unwrap_or_else(|e| e.into_inner());
+        let mut caps = self
+            .app_screen
+            .screen_caps
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if caps.len() >= CAP_GLOBAL {
             return Err(Error::rejected("screen capability map is full"));
         }
@@ -604,7 +610,11 @@ impl Shared {
         // Atomic burn — remove the cap before further verification, so a
         // second consume of the same nonce finds nothing (single-use).
         let cap = {
-            let mut caps = self.screen_caps.lock().unwrap_or_else(|e| e.into_inner());
+            let mut caps = self
+                .app_screen
+                .screen_caps
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             match caps.remove(nonce) {
                 Some(cap) => cap,
                 None => return Err(Error::rejected("screen capability is spent or unknown")),
@@ -702,7 +712,11 @@ impl Shared {
             return Value::Null;
         }
         let token = mint_nonce();
-        let mut map = self.tool_contexts.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self
+            .app_screen
+            .tool_contexts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         map.retain(|_, ctx| now.duration_since(ctx.issued) < super::app_tools_rpc::TOOL_CTX_TTL);
         if map.len() >= super::app_tools_rpc::TOOL_CTX_GLOBAL {

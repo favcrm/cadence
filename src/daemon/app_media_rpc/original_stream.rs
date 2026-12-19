@@ -125,6 +125,7 @@ impl Shared {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
                 let _release = self
+                    .app_screen
                     .app_release_lock
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
@@ -290,6 +291,7 @@ impl Shared {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let _release = self
+                .app_screen
                 .app_release_lock
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
@@ -455,7 +457,7 @@ impl Shared {
     fn live_public_original(&self, origin: Origin) -> bool {
         origin == Origin::Public
             && matches!(
-                self.membership_mode,
+                self.auth.membership_mode,
                 crate::daemon::public_membership::MembershipMode::Native(_)
                     | crate::daemon::public_membership::MembershipMode::Dedicated(_)
             )
@@ -607,13 +609,21 @@ impl Shared {
             return Err(Error::rejected("invalid tool action context"));
         }
         let ctx = {
-            let map = self.tool_contexts.lock().unwrap_or_else(|e| e.into_inner());
+            let map = self
+                .app_screen
+                .tool_contexts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             map.get(token)
                 .cloned()
                 .ok_or_else(|| Error::rejected("tool action context is stale or unknown"))?
         };
         if Instant::now().duration_since(ctx.issued) >= TOOL_CTX_TTL {
-            let mut map = self.tool_contexts.lock().unwrap_or_else(|e| e.into_inner());
+            let mut map = self
+                .app_screen
+                .tool_contexts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             map.remove(token);
             return Err(Error::rejected("tool action context expired"));
         }
@@ -661,6 +671,7 @@ impl Shared {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
                 let _release = self
+                    .app_screen
                     .app_release_lock
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
@@ -788,6 +799,7 @@ impl OriginalDelivery<'_> {
                         .unwrap_or_else(|e| e.into_inner());
                     let _release = self
                         .shared
+                        .app_screen
                         .app_release_lock
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
@@ -814,6 +826,7 @@ impl OriginalDelivery<'_> {
                         .unwrap_or_else(|e| e.into_inner());
                     let _release = self
                         .shared
+                        .app_screen
                         .app_release_lock
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
@@ -860,6 +873,7 @@ impl OriginalDelivery<'_> {
         }
         let map = self
             .shared
+            .app_screen
             .tool_contexts
             .lock()
             .unwrap_or_else(|e| e.into_inner());

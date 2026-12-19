@@ -83,3 +83,59 @@ pub(super) struct SocialRuntimeState {
     pub(crate) social_media_resolver:
         Option<std::sync::Arc<crate::platform::agenticos_external::media_import::MediaResolver>>,
 }
+
+pub(super) struct AuthState {
+    /// CAD-313: login links and board sessions ([`crate::operator_auth`]).
+    pub(super) operator_auth: Mutex<crate::operator_auth::Auth>,
+    /// CAD-313: the clock links and sessions expire by (epoch seconds) —
+    /// the wall clock in production, injectable in tests.
+    pub(super) operator_clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+    /// CAD-526: the platform JWKS the board-identity assertions verify
+    /// against — short-lived cache, refetched on an unknown `kid`
+    /// ([`crate::board_identity::JwksCache`]).
+    pub(super) board_jwks: Mutex<crate::board_identity::JwksCache>,
+    /// CAD-1374: the platform membership mode, captured once at startup
+    /// from the same `hosted` value the lease was acquired with.
+    pub(super) membership_mode: public_membership::MembershipMode,
+}
+
+pub(super) struct AppScreenState {
+    /// CAD-1006: outstanding one-use frame capabilities minted by
+    /// `app_screen_mint` — nonce → ScreenCap. Bounded (≤128 global,
+    /// ≤4/install, ≤8/session), 60 s TTL, atomic burn on consume.
+    /// In-memory: a daemon restart drops every minted mount.
+    pub(super) screen_caps: Mutex<HashMap<String, app_screens_rpc::ScreenCap>>,
+    /// CAD-1006: the mint RATE bound — per verified session, a rolling
+    /// 60 s window of mint timestamps. Distinct from the outstanding-cap
+    /// count: an attacker who mints-then-consumes forever would otherwise
+    /// spin the expensive digest/approval/package re-proof each call.
+    /// session_id → Vec<Instant> (≤64 per window); the map is bounded
+    /// (≤128 sessions) and swept on each mint.
+    pub(super) screen_mint_rate: Mutex<HashMap<String, Vec<Instant>>>,
+    /// CAD-1177: live mount action contexts minted at `app_screen_mint`.
+    /// An opaque token maps to a ToolContext binding the verified session,
+    /// install, digest and declared tool map server-side. The token is held
+    /// by the trusted host (never the frame); a tool call re-proves it plus
+    /// the live session/digest on every invoke. Bounded (≤256), 1 h TTL,
+    /// swept on mint. In-memory: a restart drops every live mount's action
+    /// context (the frame just remounts).
+    pub(super) tool_contexts: Mutex<HashMap<String, app_tools_rpc::ToolContext>>,
+    pub(super) screen_service_confirmations:
+        Mutex<HashMap<String, app_screen_services_rpc::ScreenServiceConfirmation>>,
+    pub(super) screen_service_csv: Mutex<HashSet<String>>,
+    /// Serializes an app's checked execution claim through bounded Local
+    /// commit/readback against binding/context/custody mutations.
+    pub(super) app_release_lock: Mutex<()>,
+    /// Process-local host dispatch ownership. Durable capability claims still
+    /// decide recovery after restart; this set only suppresses live re-entry.
+    pub(super) host_runs_in_flight: Mutex<HashSet<String>>,
+    /// Serializes local CRM assistant permission checks and their bounded
+    /// mutation/receipt writes. Never spans a network operation.
+    pub(super) app_assistant_lock: Mutex<()>,
+    /// Request/promotion writers serialize queue and ownership changes.
+    /// Publication holds a read guard from provenance proof through the
+    /// shared effect: concurrent publishers still use their atomic receipt
+    /// claim, while ownership cannot change under either of them.
+    pub(super) member_job_lock: std::sync::RwLock<()>,
+    pub(super) app_release_claim_gate: Option<effect_rpc::EffectExecuteGate>,
+}

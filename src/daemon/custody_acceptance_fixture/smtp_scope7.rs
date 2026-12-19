@@ -281,7 +281,7 @@ fn archived(v: &Value) {
     assert_eq!(v["context"]["revision"], 2);
 }
 fn release_free(rig: &Rig) -> bool {
-    match rig.shared.app_release_lock.try_lock() {
+    match rig.shared.app_screen.app_release_lock.try_lock() {
         Ok(guard) => {
             drop(guard);
             true

@@ -244,6 +244,7 @@ fn guarded_declaration<T>(
         })?;
         // Serialize against the release/consent writers that withdraw authority.
         let _release = shared
+            .app_screen
             .app_release_lock
             .lock()
             .unwrap_or_else(|e| e.into_inner());

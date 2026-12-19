@@ -189,6 +189,7 @@ impl Shared {
                 // Historical reconciliation deliberately needs neither a live
                 // installation nor PM/custody locks. It never executes a send.
                 let _release = self
+                    .app_screen
                     .app_release_lock
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
@@ -234,6 +235,7 @@ impl Shared {
                     |bundle, files| {
                         let _custody = self.custody_operation()?;
                         let _release = self
+                            .app_screen
                             .app_release_lock
                             .lock()
                             .unwrap_or_else(|e| e.into_inner());

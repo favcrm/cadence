@@ -38,7 +38,8 @@ impl Shared {
                 | "app_assistant_operation_operator_show"
         ) {
             Some(
-                self.app_assistant_lock
+                self.app_screen
+                    .app_assistant_lock
                     .lock()
                     .map_err(|_| Error::internal("assistant mutation lock is poisoned"))?,
             )
@@ -423,7 +424,7 @@ impl Shared {
     /// allowlist: hosted (`Native`) and `RequiredUnavailable` both refuse.
     fn membership_standalone(&self) -> bool {
         matches!(
-            self.membership_mode,
+            self.auth.membership_mode,
             super::super::public_membership::MembershipMode::Standalone
         )
     }
@@ -610,6 +611,7 @@ impl Shared {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let _release = self
+                .app_screen
                 .app_release_lock
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());

@@ -256,6 +256,7 @@ impl Shared {
                 .ok_or_else(|| Error::rejected("installation app identity unavailable"))?
                 .to_string();
             let _release = self
+                .app_screen
                 .app_release_lock
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());

@@ -407,6 +407,7 @@ impl Shared {
         ) = workspace::with_runtime_snapshot(&pm, id, |row, files| {
             let _custody = self.custody_operation()?;
             let _release = self
+                .app_screen
                 .app_release_lock
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
@@ -627,6 +628,7 @@ impl Shared {
         workspace::with_runtime_snapshot(&pm, id, |row, files| {
             let _custody = self.custody_operation()?;
             let _release = self
+                .app_screen
                 .app_release_lock
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
@@ -708,6 +710,7 @@ impl Shared {
         // the live executor alone, not mistake its claim for a crashed call.
         let _host_run = if run["snapshot"]["workflow"]["execution"] == "host" {
             let mut runs = self
+                .app_screen
                 .host_runs_in_flight
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
@@ -715,7 +718,7 @@ impl Shared {
                 return self.store.app_run_show(id);
             }
             Some(HostRunInFlight {
-                runs: &self.host_runs_in_flight,
+                runs: &self.app_screen.host_runs_in_flight,
                 id,
             })
         } else {
@@ -747,6 +750,7 @@ impl Shared {
                 |bundle, files| {
                     let _custody = self.custody_operation()?;
                     let _release = self
+                        .app_screen
                         .app_release_lock
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
@@ -838,6 +842,7 @@ impl Shared {
                 workspace::with_runtime_snapshot(&pm, &install, |row, files| {
                     let _custody = self.custody_operation()?;
                     let _release = self
+                        .app_screen
                         .app_release_lock
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
@@ -883,6 +888,7 @@ impl Shared {
         workspace::with_runtime_snapshot(&pm, &install, |row, files| {
             let _custody = self.custody_operation()?;
             let _release = self
+                .app_screen
                 .app_release_lock
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());

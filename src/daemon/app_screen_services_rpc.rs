@@ -695,6 +695,7 @@ impl Shared {
             return Ok(None);
         }
         let mut live = self
+            .app_screen
             .screen_service_csv
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -707,7 +708,7 @@ impl Shared {
         }
         Ok(Some(CsvInFlight {
             key: proof.action_token.clone(),
-            live: &self.screen_service_csv,
+            live: &self.app_screen.screen_service_csv,
         }))
     }
 
@@ -820,6 +821,7 @@ impl Shared {
                         .unwrap_or_else(|e| e.into_inner())
                 });
                 let _release = self
+                    .app_screen
                     .app_release_lock
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
@@ -828,7 +830,11 @@ impl Shared {
                     .map_err(|error| {
                         screen_authority_error(error, "screen mount or session unavailable")
                     })?;
-                let mounts = self.tool_contexts.lock().unwrap_or_else(|e| e.into_inner());
+                let mounts = self
+                    .app_screen
+                    .tool_contexts
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 let mounted = mounts
                     .get(&proof.action_token)
                     .ok_or_else(|| screen_access_denied("screen mount retired"))?;
@@ -927,6 +933,7 @@ impl Shared {
         } else {
             workspace::with_runtime_snapshot(&pm, install, |_, _| {
                 let _release = self
+                    .app_screen
                     .app_release_lock
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());

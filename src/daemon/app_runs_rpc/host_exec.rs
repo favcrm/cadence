@@ -195,6 +195,7 @@ impl Shared {
             snap(&mut |bundle, files, producer| {
                 let _custody = self.custody_operation()?;
                 let _release = self
+                    .app_screen
                     .app_release_lock
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
@@ -378,6 +379,7 @@ impl Shared {
             let recorded = snap(&mut |bundle, files, producer| {
                 let _custody = self.custody_operation()?;
                 let _release = self
+                    .app_screen
                     .app_release_lock
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
@@ -492,6 +494,7 @@ impl Shared {
             return snap(&mut |bundle, files, producer| {
                 let _custody = self.custody_operation()?;
                 let _release = self
+                    .app_screen
                     .app_release_lock
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
@@ -506,6 +509,7 @@ impl Shared {
         workspace::with_runtime_snapshot(&pm, install, |bundle, files| {
             let _custody = self.custody_operation()?;
             let _release = self
+                .app_screen
                 .app_release_lock
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
@@ -568,6 +572,7 @@ impl Shared {
         workspace::with_runtime_snapshot(&pm, &install, |row, files| {
             let _custody = self.custody_operation()?;
             let _release = self
+                .app_screen
                 .app_release_lock
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());

@@ -84,6 +84,7 @@ impl Shared {
             |bundle, files| {
                 let _custody = self.custody_operation()?;
                 let _release = self
+                    .app_screen
                     .app_release_lock
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
@@ -298,6 +299,7 @@ impl Shared {
             |bundle, files| {
                 let _custody = self.custody_operation()?;
                 let _release = self
+                    .app_screen
                     .app_release_lock
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
@@ -331,6 +333,7 @@ impl Shared {
                 // No SQLite guard survives the checked claim. The trusted barrier
                 // exposes precisely the Local commit/revoke ordering in tests.
                 if self
+                    .app_screen
                     .app_release_claim_gate
                     .as_ref()
                     .is_some_and(|gate| !gate(&row))
@@ -451,6 +454,7 @@ impl Shared {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
                 let _release = self
+                    .app_screen
                     .app_release_lock
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());

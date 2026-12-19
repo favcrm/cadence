@@ -241,11 +241,14 @@ fn operator_audit(
 
 impl Shared {
     pub(super) fn operator_now(&self) -> i64 {
-        (self.operator_clock)()
+        (self.auth.operator_clock)()
     }
 
     pub(super) fn operator_auth(&self) -> std::sync::MutexGuard<'_, auth::Auth> {
-        self.operator_auth.lock().unwrap_or_else(|e| e.into_inner())
+        self.auth
+            .operator_auth
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     /// The gate for the operator-auth verbs a CLI runs: no agent identity
@@ -626,7 +629,7 @@ impl Shared {
     /// Custody requires an authority that can confirm current membership.
     fn require_live_public_entry_authority(&self) -> Result<()> {
         if matches!(
-            &self.membership_mode,
+            &self.auth.membership_mode,
             public_membership::MembershipMode::Native(_)
                 | public_membership::MembershipMode::Dedicated(_)
         ) {
@@ -999,7 +1002,7 @@ impl Shared {
         // browser-intent check. A UI restarted without its startup setting
         // cannot offer the legacy exchange to a still-dedicated daemon.
         let deployment = params.get("dedicated_deployment");
-        let mode_matches = match &self.membership_mode {
+        let mode_matches = match &self.auth.membership_mode {
             public_membership::MembershipMode::Dedicated(ctx) => {
                 deployment.and_then(Value::as_str) == Some(ctx.deployment.as_str())
             }
@@ -1045,7 +1048,11 @@ impl Shared {
             ));
         }
         let key = {
-            let mut cache = self.board_jwks.lock().unwrap_or_else(|e| e.into_inner());
+            let mut cache = self
+                .auth
+                .board_jwks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             cache
                 .key(&config.issuer, parsed.kid(), now)
                 // A fetched-but-unpublished `kid` is the caller's bad
