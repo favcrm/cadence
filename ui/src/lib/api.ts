@@ -1,9 +1,3 @@
-import type {
-  LanePayload,
-  LaneSnapshotDiffPayload,
-  LaneSnapshotsPayload,
-  LaneSnapshotUndoPayload,
-} from "../features/issues/lane";
 import { sendMasterMessageViaSocket } from "./boardSocket";
 import { ApiError, errorMessage } from "./apiError";
 import { sessionHeaders } from "./sessionKey";
@@ -15,9 +9,7 @@ import {
 } from "./privateSession";
 import {
   get,
-  patch,
   post,
-  put,
   refusedUpload,
   unwrapPostJson,
   write,
@@ -78,15 +70,80 @@ import {
   protectedManagementAction,
   protectedManagementStatus,
 } from "./api/credentials";
+import {
+  projects,
+  createProject,
+  updateProject,
+  archivedProjects,
+  archivedProjectIssues,
+  projectLifecycle,
+  archiveProject,
+  restoreProject,
+  upsertMilestone,
+  projectFinancials,
+  upsertBudgetLine,
+  proposeVariation,
+  approveVariation,
+  draftQuotation,
+  awardVendorQuote,
+  advanceClientQuote,
+  submitBill,
+  draftClientInvoice,
+  approveVendorBill,
+  uploadProjectFinancialFile,
+  assignVendor,
+  createShareLink,
+  revokeShareLink,
+  projectPolicy,
+  setProjectPolicyNative,
+  setProjectPolicyHosted,
+  projectReviewWorkflow,
+  saveProjectReviewWorkflow,
+  projectContext,
+  workflows,
+  workflowPreview,
+  workflowPropose,
+  milestones,
+  projectTimeline,
+} from "./api/projects";
+import {
+  submitDeliverable,
+  decideDeliverable,
+  moveStage,
+  mergeDelivery,
+  declineDelivery,
+  approvalGate,
+  approvalRequests,
+  approvalRequest,
+  rejectApprovalRequest,
+  startManagedReviews,
+  approveAndMerge,
+  sendBackApproval,
+  sendApprovalStepUp,
+  verifyApprovalStepUp,
+  approveHead,
+  approvalState,
+  revokeApproval,
+  updateStatus,
+  updateBanner,
+  updateCheck,
+  startUpdate,
+  lane,
+  laneAsk,
+  laneInstruct,
+  laneInterrupt,
+  laneStop,
+  laneUnfence,
+  laneReassign,
+  laneSnapshots,
+  laneSnapshotDiff,
+  laneSnapshotUndo,
+  localDaemons,
+  localDispatch,
+  localDispatchCancel,
+  localDispatchRetry,
+} from "./api/delivery";
 import type {
-  ApprovalRequestState,
-  ApproveCardView,
-  HostedApprovalRequest,
-  HostedMergeReceipt,
-  HostedReviewReceipt,
-  HostedSendBackReceipt,
-  HostedStepUpChallenge,
-  HostedStepUpVerified,
   InstructionsRead,
   MasterIdentityUpdate,
   MasterIdentityUpdateResult,
@@ -128,13 +185,7 @@ import type {
   AppOutputsPayload,
   AppRunsPayload,
   AppsPayload,
-  HostedLocalDaemonsResponse,
-  HostedLocalCancelRequest,
-  HostedLocalDispatchRequest,
-  HostedLocalDispatchResponse,
-  HostedLocalRetryRequest,
   Health,
-  ProjectTimeline,
   IssueCard,
   IssueDetail,
   IssueHistoryEntry,
@@ -145,33 +196,15 @@ import type {
   MemoryCard,
   MemoryDetail,
   Meta,
-  MilestoneRow,
   AgentCatalog,
   AgentPreviewResult,
   AgentSettingsConfig,
   AgentSettingsSnapshot,
   AgentSyncResult,
   OutboxDetail,
-  UpdateBanner,
-  UpdateCheck,
-  UpdateStatus,
   OutboxList,
   Overview,
-  Project,
-  CreateProjectInput,
-  CreateProjectResponse,
-  UpdateProjectInput,
-  UpdateProjectResponse,
-  ProjectContext,
-  ProjectFinancialsSummary,
-  ProjectLifecycle,
-  ProjectReviewWorkflowResponse,
-  SaveProjectReviewWorkflowInput,
-  ArchivedProjectsPayload,
-  ContextRole,
   ThreadRef,
-  WorkflowPreview,
-  WorkflowsPayload,
 } from "./types";
 
 export type { KickoffOptions, WriteResp } from "./api/http";
@@ -364,193 +397,37 @@ export const api = {
   localAssignmentTodos: () => get<unknown>("/api/overview/local-assignment-todos"),
   myWork: (query: string, signal?: AbortSignal) => get<MyWorkPayload>(`/api/my-work?${query}`, signal),
   myWorkIssue: (id: string) => get<MyWorkMembership>(`/api/my-work/issues/${encodeURIComponent(id)}`),
-  projects: () => get<{ projects: Project[] }>("/api/projects"),
-  createProject: (req: CreateProjectInput) =>
-    post<CreateProjectResponse>("/api/projects", req),
-  updateProject: (project: string, req: UpdateProjectInput) =>
-    patch<UpdateProjectResponse>(`/api/projects/${encodeURIComponent(project)}`, req),
-  archivedProjects: () => get<ArchivedProjectsPayload>("/api/projects?archived=1"),
-  archivedProjectIssues: (project: string) =>
-    get<{ issues: IssueCard[] }>(`/api/issues?project=${encodeURIComponent(project)}&archived=1`),
-  projectLifecycle: (project: string) =>
-    get<ProjectLifecycle>(`/api/projects/${encodeURIComponent(project)}/lifecycle`),
-  archiveProject: (project: string, req: { confirmation: string; expected_revision: number }) =>
-    post<ProjectLifecycle>(`/api/projects/${encodeURIComponent(project)}/archive`, req),
-  restoreProject: (project: string, req: { confirmation: string; expected_revision: number }) =>
-    post<ProjectLifecycle>(`/api/projects/${encodeURIComponent(project)}/restore`, req),
-  upsertMilestone: (
-    project: string,
-    req: {
-      id: string;
-      title: string;
-      exit?: string;
-      description?: string;
-      owner?: string;
-      start_date?: string;
-      target_date?: string;
-      status?: "planned" | "active" | "achieved" | "cancelled";
-    },
-  ) => post<unknown>(`/api/projects/${encodeURIComponent(project)}/milestones`, req),
-  submitDeliverable: (id: string, req: { summary: string; artifact?: string }) =>
-    post<WriteResp>(`/api/issues/${encodeURIComponent(id)}/deliverable/submit`, req),
-  decideDeliverable: (
-    id: string,
-    req: { decision: "approved" | "changes_requested"; version: number; source: string; note?: string },
-  ) => post<WriteResp>(`/api/issues/${encodeURIComponent(id)}/deliverable/decide`, req),
-  projectFinancials: (project: string) =>
-    get<ProjectFinancialsSummary>(`/api/projects/${encodeURIComponent(project)}/financials`),
-  upsertBudgetLine: (
-    project: string,
-    req: { code: string; category: string; budget_minor: number; vendor_name?: string; currency?: string },
-  ) => post<unknown>(`/api/projects/${encodeURIComponent(project)}/financials/budget`, req),
-  proposeVariation: (
-    project: string,
-    req: { title: string; cost_code: string; revenue_delta_minor?: number; cost_delta_minor?: number; task_id?: string },
-  ) => post<unknown>(`/api/projects/${encodeURIComponent(project)}/financials/variations`, req),
-  approveVariation: (project: string, itemId: string, source = "board") =>
-    post<unknown>(
-      `/api/projects/${encodeURIComponent(project)}/financials/variations/${encodeURIComponent(itemId)}/approve`,
-      { source },
-    ),
-  draftQuotation: (
-    project: string,
-    req: {
-      direction: "client_quote" | "vendor_quote";
-      title: string;
-      amount_minor: number;
-      vendor_name?: string;
-      trade?: string;
-      cost_code?: string;
-      template_name?: string;
-      note?: string;
-      task_id?: string;
-    },
-  ) => post<unknown>(`/api/projects/${encodeURIComponent(project)}/financials/quotations`, req),
-  awardVendorQuote: (project: string, itemId: string) =>
-    post<unknown>(
-      `/api/projects/${encodeURIComponent(project)}/financials/quotations/${encodeURIComponent(itemId)}/award`,
-      {},
-    ),
-  advanceClientQuote: (project: string, itemId: string) =>
-    post<unknown>(
-      `/api/projects/${encodeURIComponent(project)}/financials/quotations/${encodeURIComponent(itemId)}/advance`,
-      {},
-    ),
-  submitBill: (
-    project: string,
-    req: {
-      title: string;
-      amount_minor: number;
-      direction?: "vendor_bill" | "client_invoice";
-      vendor_name?: string;
-      cost_code?: string;
-      milestone_id?: string;
-      due_date?: string;
-      po_match?: boolean;
-      verified_match?: boolean;
-      flag_note?: string;
-      task_id?: string;
-    },
-  ) => post<unknown>(`/api/projects/${encodeURIComponent(project)}/financials/invoices`, req),
-  draftClientInvoice: (project: string, itemId: string) =>
-    post<unknown>(
-      `/api/projects/${encodeURIComponent(project)}/financials/invoices/${encodeURIComponent(itemId)}/draft`,
-      {},
-    ),
-  approveVendorBill: (project: string, itemId: string) =>
-    post<unknown>(
-      `/api/projects/${encodeURIComponent(project)}/financials/bills/${encodeURIComponent(itemId)}/approve`,
-      {},
-    ),
-  uploadProjectFinancialFile: (
-    project: string,
-    kind: "quotations" | "bills" | "invoices" | "variations",
-    itemId: string,
-    file: File,
-  ) =>
-    usingPrivateOperation(undefined, async (op) => {
-      const form = new FormData();
-      form.append("file", file, file.name);
-      const resp = await privateFetch(
-        `/api/projects/${encodeURIComponent(project)}/financials/${kind}/${encodeURIComponent(itemId)}/file`,
-        {
-          method: "POST",
-          headers: {
-            "X-Cadence-Board": "1",
-            ...sessionHeaders(),
-          },
-          body: form,
-        },
-        op,
-      );
-      const parsed = await resp.json().catch(() => null);
-      op.assertCurrent();
-      return unwrapPostJson<{ ok: true; id: string; wiki_path: string }>(
-        resp.status,
-        `${resp.status} ${resp.statusText}`,
-        parsed,
-      );
-    }),
-  assignVendor: (
-    project: string,
-    req: { name: string; trade?: string; contact_name?: string; payment_terms?: string; accounting_contact_ref?: string },
-  ) => post<unknown>(`/api/projects/${encodeURIComponent(project)}/financials/vendors`, req),
-  createShareLink: (
-    project: string,
-    req: { task_id: string; kind: "client_signoff" | "vendor_upload"; version?: number },
-  ) =>
-    post<{ id: string; url: string; token: string; task_id: string; kind: string; version: number }>(
-      `/api/projects/${encodeURIComponent(project)}/share-links`,
-      req,
-    ),
-  revokeShareLink: (project: string, itemId: string) =>
-    post<unknown>(
-      `/api/projects/${encodeURIComponent(project)}/share-links/${encodeURIComponent(itemId)}/revoke`,
-      {},
-    ),
-  /** `GET /api/projects/<key>/policy` — the board's own policy record. The
-   *  native and hosted shapes differ (CAD-2255), so this is handed back
-   *  untyped and `features/projects/policyContract` validates it. */
-  projectPolicy: (project: string) =>
-    get<unknown>(`/api/projects/${encodeURIComponent(project)}/policy`),
-  /** `POST /api/projects/<key>/policy` (CAD-1950, native) — the same writer
-   *  the CLI calls. `members` is the full grant list. */
-  setProjectPolicyNative: (
-    project: string,
-    req: { visibility: "workspace-visible" | "private"; members: string[] },
-  ) =>
-    post<unknown>(`/api/projects/${encodeURIComponent(project)}/policy`, req),
-  /** `PUT /api/projects/<key>/policy` (AOS-530, hosted) — `grants` are
-   *  verified member subject ids, `agent_grants` are verified `ap_<uuid>`
-   *  agent profile ids, and `if_rev` pins the stored revision
-   *  (`""` for a project with no row yet). */
-  setProjectPolicyHosted: (
-    project: string,
-    req: {
-      visibility: "workspace-visible" | "private";
-      grants: string[];
-      members?: Array<{ userId: string; role: "owner" | "member" | "viewer" }>;
-      agent_grants?: string[];
-      if_rev: string;
-    },
-  ) =>
-    put<unknown>(`/api/projects/${encodeURIComponent(project)}/policy`, req),
-  projectReviewWorkflow: (project: string) =>
-    get<ProjectReviewWorkflowResponse>(
-      `/api/projects/${encodeURIComponent(project)}/review-workflow`,
-    ),
-  saveProjectReviewWorkflow: (project: string, req: SaveProjectReviewWorkflowInput) =>
-    put<ProjectReviewWorkflowResponse>(
-      `/api/projects/${encodeURIComponent(project)}/review-workflow`,
-      req,
-    ),
-  projectContext: (project: string, role: ContextRole = "pm", expectedRevision?: string) => {
-    const query = new URLSearchParams({ role });
-    if (expectedRevision) query.set("expected_revision", expectedRevision);
-    return get<ProjectContext>(
-      `/api/projects/${encodeURIComponent(project)}/context?${query.toString()}`,
-    );
-  },
+  projects,
+  createProject,
+  updateProject,
+  archivedProjects,
+  archivedProjectIssues,
+  projectLifecycle,
+  archiveProject,
+  restoreProject,
+  upsertMilestone,
+  submitDeliverable,
+  decideDeliverable,
+  projectFinancials,
+  upsertBudgetLine,
+  proposeVariation,
+  approveVariation,
+  draftQuotation,
+  awardVendorQuote,
+  advanceClientQuote,
+  submitBill,
+  draftClientInvoice,
+  approveVendorBill,
+  uploadProjectFinancialFile,
+  assignVendor,
+  createShareLink,
+  revokeShareLink,
+  projectPolicy,
+  setProjectPolicyNative,
+  setProjectPolicyHosted,
+  projectReviewWorkflow,
+  saveProjectReviewWorkflow,
+  projectContext,
   issues: (project?: string) =>
     get<{ issues: IssueCard[] }>(
       project ? `/api/issues?project=${encodeURIComponent(project)}` : "/api/issues",
@@ -1142,9 +1019,7 @@ export const api = {
         ...(opts?.expect_rev ? { expect_rev: opts.expect_rev } : {}),
       },
     ),
-  /** `GET /api/projects/<key>/workflows` — the project's stored workflows (CAD-496). */
-  workflows: (project: string) =>
-    get<WorkflowsPayload>(`/api/projects/${encodeURIComponent(project)}/workflows`),
+  workflows,
   /**
    * `GET /api/apps` — every installed app, one row per `<project>/<app>`
    * (CAD-557). `?project=` scopes the list to one project.
@@ -1259,149 +1134,25 @@ export const api = {
   protectedManagementSession,
   protectedManagementAction,
   protectedManagementStatus,
-  /**
-   * `GET /api/projects/<key>/workflows/<name>/preview?inputs=<json>` —
-   * what `plan propose --workflow` renders for these inputs. The query
-   * is built by hand (encodeURIComponent, not URLSearchParams) because
-   * the server decodes %XX but does not treat '+' as a space.
-   */
-  workflowPreview: (project: string, name: string, inputs: Record<string, string>) =>
-    get<WorkflowPreview>(
-      `/api/projects/${encodeURIComponent(project)}/workflows/${encodeURIComponent(name)}/preview` +
-        `?inputs=${encodeURIComponent(JSON.stringify(inputs))}`,
-    ),
-  /**
-   * `POST /api/projects/<key>/workflows/<name>/propose` — relays the
-   * daemon's `plan_propose` (the same call `cadence plan propose
-   * --workflow` makes); operator-only on the board.
-   */
-  workflowPropose: (project: string, name: string, inputs: Record<string, string>) =>
-    post<Record<string, unknown>>(
-      `/api/projects/${encodeURIComponent(project)}/workflows/${encodeURIComponent(name)}/propose`,
-      { inputs },
-    ),
-  /** `GET /api/milestones?project=` — progress and worst health per milestone. */
-  milestones: (project: string) =>
-    get<{ milestones: MilestoneRow[] }>(`/api/milestones?project=${encodeURIComponent(project)}`),
-  /** CAD-2240: `GET /api/projects/<key>/timeline` — hosted boards only; any other board answers 501. */
-  projectTimeline: (project: string, query: { before?: string | null; kinds?: string[]; open?: boolean; limit?: number }, signal?: AbortSignal) => {
-    const params = new URLSearchParams();
-    if (query.limit) params.set("limit", String(query.limit));
-    if (query.before) params.set("before", query.before);
-    if (query.kinds?.length) params.set("kind", query.kinds.join(","));
-    if (query.open) params.set("open", "1");
-    const qs = params.toString();
-    return get<ProjectTimeline>(`/api/projects/${encodeURIComponent(project)}/timeline${qs ? `?${qs}` : ""}`, signal);
-  },
-  /** `POST /api/epics/<id>/stage` — relays `epic_stage`; operator-only on the board. */
-  moveStage: (epic: string, stage: string, note?: string) =>
-    post<{ epic: string; from: string; to: string; by: string; at: string }>(
-      `/api/epics/${encodeURIComponent(epic)}/stage`,
-      note && note.trim() ? { stage, note: note.trim() } : { stage },
-    ),
-  /** `POST /api/delivery/<id>/merge` — the operator's merge approval
-   *  (CAD-431, CAD-140): the daemon records the approval object and
-   *  lands pinned to the reviewed head. `sha` is REQUIRED — the head
-   *  the card showed; a moved head refuses with 409 `head_moved` and
-   *  nothing is recorded. */
-  mergeDelivery: (issue: string, sha: string) =>
-    post<Record<string, unknown>>(
-      `/api/delivery/${encodeURIComponent(issue)}/merge`,
-      sha ? { sha } : {},
-    ),
-  /** `POST /api/delivery/<id>/decline` — the operator declines with a
-   *  reason (CAD-140); the worker loop stands down. */
-  declineDelivery: (issue: string, reason: string) =>
-    post<Record<string, unknown>>(`/api/delivery/${encodeURIComponent(issue)}/decline`, { reason }),
-  /** Hosted tenant board's `GET /api/approvals/gate` (`CAD-1946`) — server-side merge gate card state. */
-  approvalGate: (
-    repo: string,
-    pr: number,
-    context?: { issue?: string; project?: string; head?: string; fresh?: boolean },
-    signal?: AbortSignal,
-  ) =>
-    get<ApproveCardView>(
-      `/api/approvals/gate?repo=${encodeURIComponent(repo)}&pr=${pr}${context?.project ? `&project=${encodeURIComponent(context.project)}` : ""}${context?.issue ? `&issue=${encodeURIComponent(context.issue)}` : ""}${context?.head ? `&head=${encodeURIComponent(context.head)}` : ""}${context?.fresh ? "&fresh=1" : ""}`,
-      signal,
-    ),
-  /** Hosted tenant board's `GET /api/approvals/requests` (`AOS-919`) — list staged `apr_*` approval requests. */
-  approvalRequests: (
-    params?: { project?: string; issue?: string; state?: ApprovalRequestState },
-    signal?: AbortSignal,
-  ) => {
-    const query = new URLSearchParams();
-    if (params?.project) query.set("project", params.project);
-    if (params?.issue) query.set("issue", params.issue);
-    if (params?.state) query.set("state", params.state);
-    const qs = query.toString();
-    return get<{ ok: true; requests: HostedApprovalRequest[] }>(
-      `/api/approvals/requests${qs ? `?${qs}` : ""}`,
-      signal,
-    );
-  },
-  /** Hosted tenant board's `GET /api/approvals/requests/:id` (`AOS-919`) — fetch one `apr_*` or `APR-*` request. */
-  approvalRequest: (id: string, signal?: AbortSignal) =>
-    get<{ ok: true; request: HostedApprovalRequest }>(
-      `/api/approvals/requests/${encodeURIComponent(id)}`,
-      signal,
-    ),
-  /** Hosted tenant board's `POST /api/approvals/requests/:id/reject` (`AOS-919`) — owner-only rejection of a pending request. */
-  rejectApprovalRequest: (id: string, reason?: string) =>
-    post<{ ok: true; request: HostedApprovalRequest }>(
-      `/api/approvals/requests/${encodeURIComponent(id)}/reject`,
-      reason && reason.trim() ? { reason: reason.trim() } : {},
-    ),
-  startManagedReviews: (body: { project: string; issue: string; repo: string; pr: number; head: string }) =>
-    post<HostedReviewReceipt>("/api/approvals/reviews", body),
-  /** Hosted tenant board's `POST /api/approvals/merge` (`CAD-1946`) — record approval + enqueue atomically (requires fresh OTP step-up). */
-  approveAndMerge: (body: {
-    repo: string;
-    pr: number;
-    head: string;
-    issue?: string;
-    project?: string;
-    request_id?: string;
-    intent?: "queue" | "approve_and_queue";
-  }) => post<HostedMergeReceipt>("/api/approvals/merge", body),
-  /** Hosted tenant board's `POST /api/approvals/send-back` (`CAD-1946`) — send ticket back and dequeue PR if queued. */
-  sendBackApproval: (body: {
-    project: string;
-    issue: string;
-    reason: string;
-    repo?: string;
-    pr?: number;
-  }) => post<HostedSendBackReceipt>("/api/approvals/send-back", body),
-  /** Hosted tenant board's `POST /api/approvals/step-up/send` (`CAD-1946`) — start a 6-digit email OTP step-up challenge. */
-  sendApprovalStepUp: () => post<HostedStepUpChallenge>("/api/approvals/step-up/send", {}),
-  /** Hosted tenant board's `POST /api/approvals/step-up/verify` (`CAD-1946`) — complete 6-digit email OTP step-up for 15 minutes. */
-  verifyApprovalStepUp: (challenge_id: string, code: string) =>
-    post<HostedStepUpVerified>("/api/approvals/step-up/verify", { challenge_id, code }),
-  /** `POST /api/approvals/approve` (CAD-1218) — records the operator's
-   *  merge approval for the exact head the drawer showed. A moved head
-   *  refuses with 409 `head_moved`; a head with an earlier record refuses. */
-  approveHead: (repo: string, pr: number, head: string, context?: { issue?: string; project?: string }) =>
-    post<{ approval_id: string }>("/api/approvals/approve", {
-      repo,
-      pr,
-      head,
-      ...(context?.issue ? { issue: context.issue } : {}),
-      ...(context?.project ? { project: context.project } : {}),
-    }),
-  /** `GET /api/approvals/state` (CAD-1218) — whether this head has an
-   *  approval in force, revoked, or none. */
-  approvalState: (repo: string, pr: number, head: string, context?: { issue?: string; project?: string }) =>
-    get<{
-      state: "in-force" | "revoked" | "missing";
-      approval_id?: string;
-      board_revocable?: boolean;
-      verdicts?: unknown[];
-      precheck?: { verdicts?: unknown[] };
-    }>(
-      `/api/approvals/state?repo=${encodeURIComponent(repo)}&pr=${pr}&head=${encodeURIComponent(head)}${context?.issue ? `&issue=${encodeURIComponent(context.issue)}` : ""}${context?.project ? `&project=${encodeURIComponent(context.project)}` : ""}`,
-    ),
-  /** `POST /api/approvals/<id>/revoke` (CAD-1218) — withdraw that approval. */
-  revokeApproval: (id: string, reason: string) =>
-    post<Record<string, unknown>>(`/api/approvals/${encodeURIComponent(id)}/revoke`, { reason }),
+  workflowPreview,
+  workflowPropose,
+  milestones,
+  projectTimeline,
+  moveStage,
+  mergeDelivery,
+  declineDelivery,
+  approvalGate,
+  approvalRequests,
+  approvalRequest,
+  rejectApprovalRequest,
+  startManagedReviews,
+  approveAndMerge,
+  sendBackApproval,
+  sendApprovalStepUp,
+  verifyApprovalStepUp,
+  approveHead,
+  approvalState,
+  revokeApproval,
   /** `GET /api/master/summary?since=` — 501 on a daemon without it. */
   masterSummary: (since: number) =>
     get<Record<string, unknown>>(`/api/master/summary?since=${Math.floor(since)}`),
@@ -1444,55 +1195,22 @@ export const api = {
     post<AgentSyncResult>("/api/settings/agents/sync", body),
   previewAgentLaunch: (body: { expected_revision: string; profile: string; harness: string }) =>
     post<AgentPreviewResult>("/api/settings/agents/preview", body),
-  /** CAD-561: the Settings Update card — current version, the last
-   *  check, the running update's progress and the drain state. */
-  updateStatus: () => get<UpdateStatus>("/api/update"),
-  /** The draining banner, cheap enough for every page to poll. */
-  updateBanner: () => get<UpdateBanner | null>("/api/update/banner"),
-  /** Run the real check (gh) now — the operator's Check for updates. */
-  updateCheck: () => post<UpdateCheck>("/api/update/check", {}),
-  /** Start the update: the same pipeline as `cadence update`. */
-  startUpdate: () => post<{ started: boolean }>("/api/update", {}),
-  /** `GET /api/issues/<id>/lane` — the card's live agent, or `lane: null`. */
-  lane: (id: string) => get<LanePayload>(`/api/issues/${encodeURIComponent(id)}/lane`),
-  /** Ask for status. Optional extra is appended to the `status?` template server-side. */
-  laneAsk: (id: string, text?: string) =>
-    post<Record<string, unknown>>(
-      `/api/issues/${encodeURIComponent(id)}/lane/ask`,
-      text ? { text } : {},
-    ),
-  /** A real operator instruction on the lane thread. */
-  laneInstruct: (id: string, text: string) =>
-    post<Record<string, unknown>>(`/api/issues/${encodeURIComponent(id)}/lane/instruct`, { text }),
-  laneInterrupt: (id: string) =>
-    post<Record<string, unknown>>(`/api/issues/${encodeURIComponent(id)}/lane/interrupt`, {}),
-  laneStop: (id: string) =>
-    post<Record<string, unknown>>(`/api/issues/${encodeURIComponent(id)}/lane/stop`, {}),
-  laneUnfence: (id: string, body: { status: string; note?: string; resume?: boolean }) =>
-    post<Record<string, unknown>>(`/api/issues/${encodeURIComponent(id)}/lane/unfence`, body),
-  laneReassign: (id: string, body: { provider: string; model?: string; effort?: string; note?: string }) =>
-    post<Record<string, unknown>>(`/api/issues/${encodeURIComponent(id)}/lane/reassign`, body),
-  laneSnapshots: (id: string) =>
-    get<LaneSnapshotsPayload>(`/api/issues/${encodeURIComponent(id)}/lane/snapshots`),
-  laneSnapshotDiff: (id: string, from: string, to?: string) => {
-    const qs = new URLSearchParams({ from });
-    if (to) qs.set("to", to);
-    return get<LaneSnapshotDiffPayload>(`/api/issues/${encodeURIComponent(id)}/lane/snapshots/diff?${qs.toString()}`);
-  },
-  laneSnapshotUndo: (id: string, to: string, force = false) =>
-    post<LaneSnapshotUndoPayload>(`/api/issues/${encodeURIComponent(id)}/lane/snapshot-undo`, {
-      to,
-      force,
-    }),
-  /** CAD-2746: owner-only connected local daemons directory. */
-  localDaemons: (signal?: AbortSignal) => get<HostedLocalDaemonsResponse>("/api/local-agents", signal),
-  /** CAD-2746: owner-only hosted issue -> connected daemon dispatch. */
-  localDispatch: (id: string, body: HostedLocalDispatchRequest) =>
-    post<HostedLocalDispatchResponse>(`/api/issues/${encodeURIComponent(id)}/local-dispatch`, body),
-  /** CAD-2777: owner-only cancel of an active hosted local assignment. */
-  localDispatchCancel: (id: string, body: HostedLocalCancelRequest) =>
-    post<HostedLocalDispatchResponse>(`/api/issues/${encodeURIComponent(id)}/local-dispatch/cancel`, body),
-  /** CAD-2777: owner-only retry of a blocked hosted local assignment. */
-  localDispatchRetry: (id: string, body: HostedLocalRetryRequest) =>
-    post<HostedLocalDispatchResponse>(`/api/issues/${encodeURIComponent(id)}/local-dispatch/retry`, body),
+  updateStatus,
+  updateBanner,
+  updateCheck,
+  startUpdate,
+  lane,
+  laneAsk,
+  laneInstruct,
+  laneInterrupt,
+  laneStop,
+  laneUnfence,
+  laneReassign,
+  laneSnapshots,
+  laneSnapshotDiff,
+  laneSnapshotUndo,
+  localDaemons,
+  localDispatch,
+  localDispatchCancel,
+  localDispatchRetry,
 };
