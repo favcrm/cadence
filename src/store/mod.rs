@@ -20,6 +20,7 @@ pub(crate) mod issue_contract;
 mod settings_authority;
 pub(crate) mod time;
 pub use settings_authority::{ProfileBody, SettingsDoc, SettingsSnapshot};
+pub mod campaign_work_contract;
 /// CAD-1085: the native protected Connection authority (config, reviewed
 /// operation policy, manifest, one-use approval, quotes, immutable dispatch
 /// rows, settlement and the metadata-only protected ledger).
