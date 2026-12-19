@@ -1,0 +1,397 @@
+import type * as Api from "../generated/board-api";
+import type { MasterIdentity } from "./issues";
+
+/** A task assignment an agent is bound to through its job. */
+export type AgentTask = Api.AgentTask;
+
+export type UsageState =
+  | "available"
+  | "unknown"
+  | "stale"
+  | "error"
+  | "unavailable"
+  | "blocked";
+
+/** Account/pool-scoped provider allowance telemetry. Optional because the
+ * current daemon has no quota collector for most providers. */
+export interface UsageLimit {
+  state?: UsageState | string | null;
+  provider?: string | null;
+  assignee?: string | null;
+  account_id?: string | null;
+  thread_id?: string | null;
+  used?: number | null;
+  used_percent?: number | null;
+  remaining?: number | null;
+  limit?: number | null;
+  unit?: string | null;
+  window?: string | null;
+  window_seconds?: number | null;
+  reset_at?: string | null;
+  source?: string | null;
+  observed_at?: string | null;
+  updated_at?: string | null;
+  message?: string | null;
+  reason?: string | null;
+  /** Provider-owned buckets are preserved without collapsing them into a
+   * synthetic scalar. */
+  data?: Record<string, unknown> | null;
+  pool?: {
+    id?: string | null;
+    label?: string | null;
+    agents?: string[];
+    count?: number | null;
+  } | null;
+}
+
+/** One `/api/agents` row. Generated from the daemon's Rust type, except the
+ *  fields re-declared here: a registered agent always reports `provider` and
+ *  `endpoint_kind`, the board reads the allowance record as the wider
+ *  `UsageLimit`, and the detail read merges the launch `params` in.
+ *  CAD-2215: a scoped row reports `state` only when the reader's own work
+ *  proves it (`"busy"`, else `null`) and omits `dead`/`fenced`, so those are
+ *  nullable/optional here — absence is unavailable, never false. */
+export type Agent = Omit<
+  Api.AgentRow,
+  "provider" | "endpoint_kind" | "state" | "dead" | "fenced" | "quota" | "usage_limit" | "model_selection" | "last_activity"
+> & {
+  provider: string;
+  endpoint_kind: string;
+  /** `"busy"` on work the reader can see running; `null` when unreported. */
+  state: string | null;
+  dead?: boolean | null;
+  fenced?: boolean | null;
+  /** Launch params; the detail read carries them. */
+  params?: Record<string, unknown>;
+  model_selection?: {
+    source?: string | null;
+    lookup_role?: string | null;
+    revision?: number | null;
+    model?: string | null;
+  } | null;
+  quota?: UsageLimit | null;
+  usage_limit?: UsageLimit | null;
+  /** Daemon messages use epoch seconds; older observations may use ISO text. */
+  last_activity?: string | number | null;
+  /** CAD-2353: hosted only. The `master` row says `"workspace"` (the company
+   *  Master); absent on an older API and on native boards. */
+  scope?: "workspace";
+  /** True when bound as a member personal assistant (`assistants` table). */
+  personal_assistant?: boolean;
+  /** The workspace's own name for the company Master, when it has one. */
+  name?: string | null;
+};
+
+/** CAD-2353: the caller's own assistant, beside the roster (hosted `GET
+ *  /api/agents`). Absent on an older API and on native boards. `name` already
+ *  carries the "Assistant" fallback; `conversation_id` is null until Home has
+ *  been opened once. */
+export interface PersonalAssistantRow {
+  scope: "personal";
+  opens: "home";
+  name: string;
+  look?: string | null;
+  bootstrap_state?: string | null;
+  conversation_id?: string | null;
+}
+
+export type AgentFeedState =
+  | "action_required"
+  | "working"
+  | "monitoring"
+  | "unverifiable"
+  | "blocked"
+  | "completed"
+  | "failed";
+
+export type AgentFeedCategory = "working" | "uploaded" | "completed" | "external";
+
+export interface AgentFeedStep {
+  label: string;
+  status: "done" | "active" | "wait" | "fail";
+}
+
+export interface AgentFeedGate {
+  name: string;
+  status: string;
+  ok: boolean;
+}
+
+export interface AgentFeedOperatorAction {
+  kind: "delivery_enqueue" | "retry_assignment" | "review_gate";
+  title: string;
+  guard: "operator_only_terminal";
+  command: string;
+  head_sha?: string | null;
+  gates?: AgentFeedGate[];
+}
+
+export interface AgentFeedItem {
+  id: string;
+  alias: string;
+  look?: string | null;
+  role: string;
+  state: AgentFeedState;
+  state_label: string;
+  ticket_id?: string | null;
+  pr_ref?: string | null;
+  head_sha?: string | null;
+  task_title: string;
+  action_verb: string;
+  latest_action: string;
+  updated_at: string;
+  started_at?: string | null;
+  runner_label?: string | null;
+  steps?: AgentFeedStep[];
+  operator_action?: AgentFeedOperatorAction | null;
+  category: AgentFeedCategory;
+}
+
+/** `GET /api/agents` (the roster beside its snapshot's freshness). */
+export type AgentsPayload = Omit<Api.AgentsResponse, "agents"> & {
+  agents: Agent[];
+  /** CAD-2353: the caller's own assistant; hosted only, absent on an older API. */
+  personal_assistant?: PersonalAssistantRow | null;
+  /** AOS-759 / CAD-2786: compact live feed items for Home's right-panel Feed tab. */
+  feed_items?: AgentFeedItem[];
+};
+
+/** One profile of `GET /api/agents` (CAD-1989): who an agent is, with the
+ *  aliases of the runtimes registered against it. */
+/** `wiki_root` is the hosted board's: a native profile's folder is its alias. */
+export type HiredProfile = Api.AgentProfile & { wiki_root?: string };
+
+/** Best-effort destination for a verified app-scoped master turn. This is
+ * navigation metadata only; the app route proves its binding independently. */
+export interface MasterAppOrigin {
+  install_id: string;
+  context_id: string;
+  conversation_id: string;
+}
+
+/** `GET /api/master/state` (CAD-551) — the master's provider session for
+ * the header chips and the working row. `null`/`undefined` fields are
+ * "the provider could not say", never a fabricated value; a daemon that
+ * predates the route answers 501 and the UI falls back to `/api/agents`. */
+export interface MasterState {
+  alias: string;
+  provider: string;
+  endpoint_kind: string;
+  /** A live provider endpoint answered — chips marked live only then. */
+  live: boolean;
+  /** Effective model id (live session wins over launch config). */
+  model?: string | null;
+  /** Display name when the provider has one (else `model`). */
+  model_label?: string | null;
+  effort?: string | null;
+  context?: {
+    tokens?: number | null;
+    window?: number | null;
+    percent?: number | null;
+  } | null;
+  session?: {
+    id?: string | null;
+    messages?: number | null;
+    streaming?: boolean | null;
+    compacting?: boolean | null;
+  } | null;
+  /** Provider session verbs the daemon will relay. */
+  commands?: string[];
+  /** The turn in flight, retrying with backoff, or the queue head waiting on one. */
+  turn?: {
+    state: "working" | "queued" | "retrying";
+    message: string;
+    /** The persisted message's conversation, when its enqueue entry exists. */
+    conversation?: string | null;
+    /** Current verified app scope; null when no origin can be re-proved. */
+    app_origin?: MasterAppOrigin | null;
+    summary?: string | null;
+    /** Epoch seconds the message started (working) or was created (queued). */
+    since?: number | null;
+    /** 1-based queue position of a queued message; null while working. */
+    position?: number | null;
+    /** Optional structured backoff metadata when the turn is retrying transiently. */
+    retry?: {
+      attempt?: number | null;
+      max_attempts?: number | null;
+      retry_after_secs?: number | null;
+      next_at?: number | null;
+      reason?: string | null;
+    } | null;
+  } | null;
+  /** Queued master messages in delivery order (max 20). */
+  queue?: { message: string; conversation?: string | null }[];
+  queued?: number;
+  /**
+   * The runtime's own sentence for a blocking compaction that failed and left
+   * its run unanswered, or null. Never provider text.
+   */
+  compaction_failure?: string | null;
+  /** CAD-1817: the workspace coordinator's committed identity — its own
+   *  protected IDENTITY/SOUL projection, never a member's private profile.
+   *  Generated as `MasterIdentity` from the daemon's Rust type. */
+  identity: MasterIdentity;
+  /** Hosted-only actor projection, bound to its selected conversation. */
+  actor_identity?: Api.MasterState["actor_identity"];
+}
+
+/** `POST /api/master/command` — one allowlisted session verb's answer. */
+export interface MasterCommandResult {
+  command: string;
+  ok: boolean;
+  result?: unknown;
+  /** Queued messages the command withdrew: this surface offers them back. */
+  withdrawn?: string[];
+}
+
+/**
+ * `GET /api/master/models` — the model picker's read (CAD-575's route;
+ * CAD-574's dropdowns consume it). `cost_tier` is the catalog's
+ * Free / Low cost / Paid / unknown; `allowed_for` names the roles the
+ * model may serve. Every field is optional — a daemon or provider that
+ * cannot say simply omits it.
+ */
+export interface MasterModels {
+  current?: { model?: string | null; effort?: string | null } | null;
+  models?: {
+    id?: string;
+    label?: string | null;
+    is_default?: boolean;
+    efforts?: string[];
+    default_effort?: string | null;
+    cost_tier?: string | null;
+    allowed_for?: string[];
+  }[];
+  efforts?: string[];
+}
+
+/** A needs-me subject a thread message cites (CAD-574 `thread_send` refs). */
+export interface ThreadRef {
+  kind: string;
+  id: string;
+  form?: string;
+}
+
+/** CAD-2092: one bundled skill on a native agent detail payload. */
+export interface NativeSkillItem {
+  name: string;
+  line: string;
+  source: string;
+  bundled: boolean;
+  required: boolean;
+  enabled: boolean;
+  /** Strictly from live runtime evidence; null when the runtime did not report. */
+  loaded: boolean | null;
+  applies: "next_launch" | "immediate";
+  skill_md: string;
+  files: string[];
+}
+
+/** CAD-2092: one built-in runtime tool on a native agent detail payload. */
+export interface NativeToolItem {
+  name: string;
+  line: string;
+  description: string;
+  source: string;
+  bundled: boolean;
+  required: boolean;
+  enabled: boolean;
+  applies: "next_launch" | "immediate";
+}
+
+export interface AgentSkillsResult {
+  alias: string;
+  state: string;
+  applies: string;
+  skills: string[];
+}
+
+export interface AgentToolsResult {
+  alias: string;
+  state: string;
+  applies: string;
+  disabled_tools: string[];
+}
+
+/** GET /api/agents/<alias> — the drawer detail. */
+export interface AgentDetail {
+  agent: {
+    alias: string;
+    provider: string;
+    endpoint_kind: string;
+    role?: string;
+    cwd?: string;
+    sandbox?: string;
+    thread_id?: string | null;
+    session_id?: string | null;
+    model?: string | null;
+    model_reported?: string | null;
+    model_configured?: string | null;
+    model_source?: string | null;
+    effort?: string | null;
+    effort_reported?: string | null;
+    effort_source?: string | null;
+    effort_applicable?: boolean | null;
+    quota?: UsageLimit | null;
+    usage_limit?: UsageLimit | null;
+    pid?: number | null;
+    /** `"busy"` on work the reader can see running; `null` when unreported. */
+    state: string | null;
+    enabled: boolean;
+    error?: string | null;
+    endpoint?: string | null;
+    params?: Record<string, unknown>;
+    generation?: number;
+    dead?: boolean | null;
+    silent_secs?: number;
+    stalled?: boolean;
+    capabilities?: Record<string, unknown> | null;
+    tasks?: string[];
+    /** CAD-1752: the project of the task this agent is running now. */
+    turn_project?: string | null;
+    /** The stored job, when the board serves it. */
+    instructions?: string | null;
+    team_role?: string | null;
+    /** CAD-2092: runtime-reported loaded skill names for the live session only. */
+    loaded_skills?: string[] | null;
+  };
+  queued: number;
+  unknown: number;
+  /** The agent page's figures; a null one is genuinely absent. */
+  stats?: {
+    hired_at: number | null;
+    tasks_done: number;
+    reports: number;
+    avg_turn_secs: number | null;
+    prs_merged: number | null;
+    drafts_sent: number | null;
+  } | null;
+  /** CAD-2092: native bundled skills with per-agent toggle and runtime evidence. */
+  native_skills?: NativeSkillItem[] | null;
+  /** CAD-2092: native built-in runtime tools with per-agent toggle. */
+  native_tools?: NativeToolItem[] | null;
+  running: {
+    id: string;
+    task?: string;
+    created?: string;
+    summary?: string | null;
+  }[];
+  /** Why `events` is empty when the daemon's event read failed. */
+  events_error?: string | null;
+  events: ({
+    alias: string;
+    kind: string;
+    payload?: Record<string, unknown>;
+    job_id?: string | null;
+    task_id?: string | null;
+    at: string;
+  } & ({ seq: number; id?: never; cursor?: never } | { id: string; cursor: string; seq?: never }))[];
+  /** Whether the agent is fenced; `null`/absent for a scoped reader, whose
+   *  daemon reports no state to decide it from. */
+  fenced?: boolean | null;
+  recovery?: string | null;
+  resume?: string | null;
+  tasks?: string[];
+  /** Issue ids bound through tasks × jobs.issue_id. */
+  on?: string[];
+}
