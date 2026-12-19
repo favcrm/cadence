@@ -3,23 +3,13 @@ import { api, ApiError, type WriteResp } from "./lib/api";
 import { useLocale } from "./lib/locale";
 import type { AgentTab } from "./features/agents/agentTabModel";
 import "./features/agents/recruit.css";
-import { installationAppHref } from "./features/apps/appViewModel";
-import type { ActiveInstallation } from "./features/app-shell/AppShell";
-import { ScreenLoading } from "./ui/ScreenLoading";
-import { buildAppNav, readLastApp, sectionFromSearch, writeLastApp, type LastApp, type VerifiedApp } from "./features/app-shell/appNav";
-import { useWhatsAppUnread } from "./features/app-shell/whatsappUnread";
 import { useCanvasChrome } from "./features/canvas/canvasChrome";
-import { noteAppScreen, noteProjectVisit, updateSidebarPrefs, useSidebarPrefs } from "./features/app-shell/sidebarPrefs";
-import { parseAppDisplayI18n } from "./features/workspace-apps/appLocale";
-import { parseNavigation } from "./features/workspace-apps/screen/screenLifecycle";
-import { useInstallations } from "./features/workspace-apps/useInstallations";
-import { APPS_CHANGED_EVENT } from "./features/workspace-apps/workspaceApps";
-import { appLoadErrorCopy } from "./features/explorer/appErrors";
+import { noteProjectVisit, updateSidebarPrefs, useSidebarPrefs } from "./features/app-shell/sidebarPrefs";
 import { restoreDetailFocus } from "./features/work-items/focus";
 import { applyDecisionDone, homeNeedIssueId, type HomeDecisionOpen, type MyWorkDraft, type WorkItemOrigin } from "./lib/workItems";
 import { presetPresentation } from "./features/projects/presetModel";
 import { isProjectViewer, readPolicy } from "./features/projects/policyContract";
-import { issuePath, refreshIssueIds } from "./features/issues/model";
+import { issuePath } from "./features/issues/model";
 import { IssuePageSkeleton } from "./features/issues/IssueSkeleton";
 import { openIssueView } from "./features/canvas/canvasStore";
 import { onBrowserAlert } from "./features/canvas/browserStore";
@@ -28,6 +18,7 @@ import { documentsNavHidden, documentsProbe } from "./features/documents/documen
 import { documentsViewer } from "./features/documents/documentsAccess";
 import { parseHostedWorkspaces } from "./features/settings/accountDisplay";
 import { isPersonalOwnerSession, offersBilling, settingsLabel, settingsNavGroups, settingsRedirect } from "./features/settings/settingsNav";
+import { ScreenLoading } from "./ui/ScreenLoading";
 import { useHostedTrialStatus } from "./features/settings/useHostedTrialStatus";
 import { MobileTrialPill, TrialStatusCard } from "./ui/TrialStatusCard";
 import { useHostedTemplatePendingCount } from "./features/templates/HostedTemplateReview";
@@ -37,7 +28,6 @@ import { ownerDecisionsOn, useDecisions } from "./features/decisions/useDecision
 import { useHomeCount } from "./features/home/todoLocal";
 import { HomeViewerName } from "./features/home/homeViewer";
 import { useManagedDeliveryActivity } from "./features/home/useManagedDeliveryActivity";
-import { contextNavigationSearch } from "./features/projects/contextRoute";
 import Sidebar from "./ui/Sidebar";
 import MobileNavigation from "./ui/MobileNavigation";
 import { NavList, ProjectList } from "./ui/NavList";
@@ -73,7 +63,6 @@ import { HireBlock, WriteGate } from "./features/auth/WriteGate";
 import { sessionHeaders } from "./lib/sessionKey";
 import { onPrivateSessionReset, privateReadsAllowed, privateSessionGeneration, withPrivateOperation } from "./lib/privateSession";
 import { watchUiBuild } from "./lib/chunkRecovery";
-import { useBoardLiveUpdates } from "./lib/useBoardLiveUpdates";
 import { UI_BUILD } from "./lib/sse";
 import { runningRelease } from "./lib/fmt";
 import { applyDraft, composerField, sessionStore, takeDraft } from "./lib/draft";
@@ -81,9 +70,7 @@ import Toast, { type ToastMsg } from "./ui/Toast";
 import { IconList, IconRefresh, IconSidebarCollapse, IconSidebarExpand } from "./ui/icons";
 import type { BoardFilters } from "./lib/filters";
 import type { UpdateBanner } from "./lib/types";
-import { RESOURCE_NAMES, type ResourceState } from "./lib/cache";
-import { noteThreadsChanged } from "./features/threads/threadsClient";
-import { noteMasterChanged } from "./lib/masterChanged";
+import type { ResourceState } from "./lib/cache";
 import { applyThemePref } from "./lib/theme";
 import { isPrintPath } from "./features/print/printRequest";
 import { useHomeUnread } from "./features/app-shell/chat/homeUnread";
@@ -130,7 +117,6 @@ import {
   Plan,
   PlatformAccount,
   Preferences,
-  primaryScreenLaunch,
   PrintView,
   ProjectFinancials,
   ProjectSettings,
@@ -149,19 +135,19 @@ import {
   Timeline,
   update,
   Update,
-  warmAppShell,
   warmIssuePage,
   Wiki,
   WorkItemDetail,
 } from "./app/lazyRoutes";
 import { WorkspaceAppEntry } from "./app/WorkspaceAppEntry";
+import { useWorkspaceAppNav } from "./app/useWorkspaceAppNav";
+import { useWorkspaceSync } from "./app/useWorkspaceSync";
 import {
   goTo,
   legacyRedirect,
   locationHref,
   matchRoute,
   openProject,
-  stripAppRouteParams,
   withProject,
   type Route,
   type Screen,
@@ -174,7 +160,7 @@ import {
   persistBrowserProjectView,
   type ProjectView,
 } from "./lib/urlState";
-import type { Health, IssueCard, Meta, Project } from "./lib/types";
+import type { IssueCard, Meta, Project } from "./lib/types";
 
 export default function App() {
   // CAD-1085: the trusted entry page is deliberately OUTSIDE AuthBoundary.
@@ -251,12 +237,6 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     screen === "workspaceApp" || screen === "workspaceAppKey" ||
     (route.screen === "projects" && route.section === "context" && Boolean(route.slug));
   const search = href.includes("?") ? href.slice(href.indexOf("?")) : "";
-  const [activeApp, setActiveApp] = useState<ActiveInstallation | null>(null);
-  const onAppScreen = route.screen === "workspaceApp" || route.screen === "workspaceAppKey";
-  // Fetch the route chunk while the installed-app index is being verified.
-  useEffect(() => {
-    if (onAppScreen) warmAppShell();
-  }, [onAppScreen]);
   const setView = useCallback(
     (v: ProjectView) => update((c) => ({ ...c, view: v }), { replace: true }),
     [],
@@ -310,9 +290,6 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const issues = issuesState.data ?? [];
   const projects = projectsState.data ?? [];
   const agents = agentsState.data;
-  const [health, setHealth] = useState<Health | null | "unavailable">(null);
-  const [partialUpdates, setPartialUpdates] = useState(false);
-  const [streamHealthy, setStreamHealthy] = useState(false);
   const [updateBanner, setUpdateBanner] = useState<UpdateBanner | null>(null);
   // The open drawer's detail, cached per id: reopening a drawer paints
   // the last payload while it revalidates.
@@ -513,14 +490,6 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     };
   }, [viewedProjectArchived, viewedProjectSlug, lifecycleVersion]);
 
-  const handleLifecycleChange = useCallback(() => {
-    setLifecycleVersion((v) => v + 1);
-    void resources.projects.refresh();
-    void issueListRef.current.refresh();
-    if (overviewWantedRef.current) void resources.overview.refresh();
-    if (personalWanted.current) void resources.myWork.refresh();
-  }, []);
-
   const viewedProjectPolicyResource = useMemo(
     () => (hostedBoard && viewedProjectSlug ? resources.projectPolicy(viewedProjectSlug) : null),
     [hostedBoard, viewedProjectSlug],
@@ -629,42 +598,6 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     persistBrowserProjectView(view);
   }, [view]);
 
-  // Home and Apps consume the overview payload.
-  const overviewWanted = screen === "home" || screen === "apps";
-  const overviewWantedRef = useRef(overviewWanted);
-  overviewWantedRef.current = overviewWanted;
-
-
-  // The peek's id and the issue page's id, read through refs so the
-  // stream and poll handlers stay stable. The page clears `openId`, so
-  // the fallback has to name the id on screen or that detail goes stale
-  // while `/api/stream` is down.
-  const openIdRef = useRef(openId);
-  openIdRef.current = openId;
-  const pageIssueRef = useRef<string | null>(route.screen === "issue" ? route.id : null);
-  pageIssueRef.current = route.screen === "issue" ? route.id : null;
-  const hostedRef = useRef(meta?.hosted === true);
-  hostedRef.current = meta?.hosted === true;
-  const loadDetail = useCallback((force = true) => {
-    for (const id of refreshIssueIds(openIdRef.current, pageIssueRef.current)) {
-      if (force) {
-        void resources.issue(id).invalidate();
-        if (!hostedRef.current) void resources.lane(id).invalidate();
-      } else {
-        void resources.issue(id).revalidate();
-        if (!hostedRef.current) void resources.lane(id).revalidate();
-      }
-    }
-    // The peek's quick actions need a current membership too, so a refresh
-    // recovers a failed membership read without reopening the peek.
-    if (personalWanted.current && openIdRef.current) {
-      if (force) void resources.myWorkIssue(openIdRef.current).invalidate();
-      else void resources.myWorkIssue(openIdRef.current).revalidate();
-    }
-  }, []);
-  useEffect(() => {
-    if (openId) void resources.issue(openId).revalidate();
-  }, [openId]);
   useEffect(() => {
     setWorkOrigin(null);
   }, [screen]);
@@ -709,102 +642,6 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     return () => cancelAnimationFrame(frame);
   }, [screen, personalState?.data, personalState?.status]);
 
-  // The overview costs a daemon probe + gh cache read (~seconds), so it
-  // is fetched only while a screen that reads it is on screen —
-  // revalidated when that screen comes back, painting the last payload
-  // meanwhile. Requests coalesce.
-  useEffect(() => {
-    if (overviewWanted) void resources.overview.revalidate();
-  }, [overviewWanted]);
-
-  // Bootstrap is owned by AuthBoundary. A private refresh first verifies
-  // the current session; failed verification pauses this entire Activity.
-  const healthRequest = useRef(0);
-  const initialRouteRef = useRef(route);
-  const deferredBootTimer = useRef<number | null>(null);
-  const deferredBootUnsub = useRef<(() => void) | null>(null);
-  useEffect(() => () => {
-    if (deferredBootTimer.current !== null) window.clearTimeout(deferredBootTimer.current);
-    deferredBootUnsub.current?.();
-  }, []);
-
-  const runWorkspaceWave = useCallback((generation: number, force: boolean) => {
-    if (!privateReadsAllowed() || generation !== privateSessionGeneration()) return;
-    const healthProbe = ++healthRequest.current;
-    api.health()
-      .then((next) => {
-        if (healthProbe === healthRequest.current) setHealth(next);
-      })
-      .catch(() => {
-        if (healthProbe === healthRequest.current) setHealth("unavailable");
-      });
-    void resources.projects.refresh();
-    const activeIssues = issueListRef.current;
-    void activeIssues.refresh();
-    if (activeIssues !== resources.issues && resources.issues.observed()) void resources.issues.refresh();
-    void resources.agents.refresh();
-    // A remounted boot effect can follow the route's settled Overview read.
-    if (overviewWantedRef.current) void (force ? resources.overview.refresh() : resources.overview.revalidate());
-    if (personalWanted.current) void resources.myWork.refresh();
-    // CAD-2286: a probe that failed recovers on the routine recheck; a
-    // latched `unavailable` answers from the store without a request.
-    if (documentsHosted) void documentsProbe.revalidate();
-  }, [documentsHosted]);
-
-  const runRefreshReads = useCallback((generation: number, force = true, coldRoute: Route | null = null) => {
-    if (!privateReadsAllowed() || generation !== privateSessionGeneration()) return;
-    loadDetail(force);
-    // CAD-3141: on a cold deep-link to an issue/approval URL, prioritize the issue +
-    // approval request reads first and defer heavy workspace-wide list scans until the
-    // initial issue read settles (or 1.5 s fallback) so they do not saturate the DO.
-    if (coldRoute?.screen === "issue") {
-      if (hostedRef.current && coldRoute.approvalId?.trim()) {
-        void resources.approvalRequest(coldRoute.approvalId.trim()).revalidate();
-      }
-      const issueStore = resources.issue(coldRoute.id);
-      const snap = issueStore.get();
-      if (!snap.inFlight && snap.status !== "loading") {
-        runWorkspaceWave(generation, force);
-        return;
-      }
-      let flushed = false;
-      const flush = () => {
-        if (flushed) return;
-        flushed = true;
-        if (deferredBootTimer.current !== null) {
-          window.clearTimeout(deferredBootTimer.current);
-          deferredBootTimer.current = null;
-        }
-        deferredBootUnsub.current?.();
-        deferredBootUnsub.current = null;
-        runWorkspaceWave(generation, force);
-      };
-      deferredBootUnsub.current?.();
-      deferredBootUnsub.current = issueStore.subscribe(() => {
-        const next = issueStore.get();
-        if (!next.inFlight && next.status !== "loading") flush();
-      });
-      if (deferredBootTimer.current !== null) window.clearTimeout(deferredBootTimer.current);
-      deferredBootTimer.current = window.setTimeout(flush, 1_500);
-      return;
-    }
-    runWorkspaceWave(generation, force);
-  }, [loadDetail, runWorkspaceWave]);
-  const runRefresh = useCallback((verifySession: boolean, force = true, coldRoute: Route | null = null) => {
-    const generation = privateSessionGeneration();
-    if (!verifySession) {
-      runRefreshReads(generation, force, coldRoute);
-      return;
-    }
-    void recheck().then((verified) => {
-      if (!verified) return;
-      runRefreshReads(generation, force, coldRoute);
-    });
-  }, [recheck, runRefreshReads]);
-  const refresh = useCallback(() => {
-    runRefresh(true);
-  }, [runRefresh]);
-  const retryAccess = useCallback(() => { void recheck(); }, [recheck]);
   // An unsigned reader (admitted only by --allow-anonymous-reads) is a
   // resolved non-operator: the server omits `operator` for it. Only a
   // claimed session whose proof is missing is genuinely unavailable.
@@ -817,59 +654,33 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     const timer = window.setTimeout(() => setRecheckFinished(true), 60_000);
     return () => window.clearTimeout(timer);
   }, [metaUnavailable]);
-  const initialMountGenRef = useRef<number | null>(privateReadsAllowed() ? privateSessionGeneration() : null);
-  const initialReconcileGenRef = useRef<number | null>(privateReadsAllowed() ? privateSessionGeneration() : null);
-  const bootedAtRef = useRef(Date.now());
-  useEffect(() => {
-    const generation = privateSessionGeneration();
-    if (initialMountGenRef.current !== null && initialMountGenRef.current === generation && privateReadsAllowed()) {
-      initialMountGenRef.current = null;
-      runRefresh(false, false, initialRouteRef.current);
-      return;
-    }
-    runRefresh(true, false, initialRouteRef.current);
-  }, [runRefresh]);
+  const retryAccess = useCallback(() => { void recheck(); }, [recheck]);
 
-  const reconcile = useCallback(() => {
-    const generation = privateSessionGeneration();
-    const isInitialBootReconcile =
-      initialReconcileGenRef.current !== null &&
-      initialReconcileGenRef.current === generation &&
-      privateReadsAllowed();
-    if (isInitialBootReconcile) {
-      initialReconcileGenRef.current = null;
-      // Initial mount already kicked off fresh reads for boot resources (`health`,
-      // `projects`, `issues`, `agents`, `document-types`, `master`). When SSE
-      // opens within 5s of mount, skip the duplicate post-open refetch wave.
-      if (Date.now() - bootedAtRef.current < 5000) return;
-    }
-    // A GET begun before subscription can still be in flight. Invalidate
-    // before refresh so it schedules one trailing post-subscription read;
-    // refresh alone would merely join the potentially stale request.
-    for (const key of RESOURCE_NAMES) {
-      if (key === "overview" && !overviewWantedRef.current) resources.overview.markInvalid();
-      else cache.invalidate(key);
-    }
-    cache.invalidate("lane");
-    invalidatePersonal();
-    noteThreadsChanged();
-    noteMasterChanged();
-    if (isInitialBootReconcile) {
-      runRefresh(false);
-      return;
-    }
-    refresh();
-  }, [refresh, runRefresh, invalidatePersonal]);
-
-  const liveUpdates = useBoardLiveUpdates(
-    reconcile, invalidatePersonal, overviewWantedRef, mergePersonalCard, setPartialUpdates, setStreamHealthy,
-    hostedBoard ? undefined : setNativeStaleBuild,
-  );
+  const {
+    health,
+    partialUpdates,
+    streamHealthy,
+    overviewWantedRef,
+    openIdRef,
+    refresh,
+  } = useWorkspaceSync({
+    route,
+    screen,
+    openId,
+    hostedBoard,
+    documentsHosted,
+    metaHosted: meta?.hosted === true,
+    recheck,
+    subscribeVerifiedTick,
+    issueListRef,
+    personalWantedRef: personalWanted,
+    invalidatePersonal,
+    onNativeStaleBuild: hostedBoard ? undefined : setNativeStaleBuild,
+  });
 
   // Reload is explicit — never automatic. The composer draft is
   // stashed first so one click costs no text (CAD-573).
   const reload = useCallback(reloadWithDraft, []);
-
   // Detect UI-only deploys lazily on tab focus and upgrade cleanly on the
   // next navigation when no composer draft is active (CAD-3026).
   useEffect(() => watchUiBuild({
@@ -880,7 +691,6 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     setHardNavPredicate(() => pendingBuild !== null);
     return () => setHardNavPredicate(null);
   }, [pendingBuild]);
-
   // After that reload the draft waits in storage; write it back once
   // the composer mounts — the reload may land on any route.
   useEffect(() => {
@@ -904,33 +714,13 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     };
   }, []);
 
-  // Full reads are recovery only: suppress them while named heartbeat
-  // frames prove the stream healthy; reconnects resync immediately.
-  useEffect(() => {
-    const onFocus = () => {
-      if (!liveUpdates.current?.healthy()) {
-        setStreamHealthy(false);
-        refresh();
-      }
-    };
-    const tick = () => {
-      if (document.visibilityState === "visible") onFocus();
-    };
-    const timer = hostedBoard ? undefined : setInterval(tick, 30_000);
-    const unsubscribe = hostedBoard ? subscribeVerifiedTick((generation) => {
-      if (liveUpdates.current?.healthy()) return;
-      setStreamHealthy(false);
-      runRefreshReads(generation);
-    }) : undefined;
-    addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      clearInterval(timer);
-      unsubscribe?.();
-      removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, [hostedBoard, refresh, runRefreshReads, subscribeVerifiedTick]);
+  const handleLifecycleChange = useCallback(() => {
+    setLifecycleVersion((v) => v + 1);
+    void resources.projects.refresh();
+    void issueListRef.current.refresh();
+    if (overviewWantedRef.current) void resources.overview.refresh();
+    if (personalWanted.current) void resources.myWork.refresh();
+  }, [overviewWantedRef]);
 
   const say = useCallback((kind: ToastMsg["kind"], text: string) => {
     setToast({ kind, text });
@@ -1128,116 +918,40 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const shortcutSlug = route.screen === "projects" ? route.slug : null;
   const navProject = shortcutSlug && projects.some((item) => item.key === shortcutSlug && !item.archived) ? shortcutSlug : null;
   useEffect(() => { if (navProject) noteProjectVisit(navProject); }, [navProject]);
-  // Board-level Apps menu (CAD-784, CAD-1116): the installed apps come
-  // from the verified installation list (or the shell's receipt for the
-  // open one), never from the bare route, so a forged installId in the
-  // URL produces no entry. The active or last-used app also lists its
-  // sections, and that stays on every screen.
-  const reportInstallation = useCallback((info: ActiveInstallation | null) => {
-    setActiveApp((prev) => {
-      if (prev === null && info === null) return prev;
-      if (
-        prev !== null && info !== null &&
-        prev.installId === info.installId && prev.kind === info.kind && prev.title === info.title &&
-        JSON.stringify(prev.navigation) === JSON.stringify(info.navigation) &&
-        JSON.stringify(prev.i18n) === JSON.stringify(info.i18n)
-      ) {
-        return prev;
-      }
-      return info;
-    });
-  }, []);
-  // Loading, error and ready stay separate: a failed refresh keeps the last
-  // good list and says so; a busy daemon is retried before it does.
-  // Only the operator may read the list; member and agent sessions would get a
-  // 403 and a permanent notice, so they do not ask. CAD-1537: a signed-in
-  // viewer of a `--read-only` board reads it as the operator's session does.
-  const screenReader = meta?.operator === false && meta.signed_in === true &&
-    (meta.session?.user?.role === "member" || boardReadOnly);
-  const [appsTick, setAppsTick] = useState(0);
-  useEffect(() => {
-    const bump = () => setAppsTick((n) => n + 1);
-    window.addEventListener(APPS_CHANGED_EVENT, bump);
-    return () => window.removeEventListener(APPS_CHANGED_EVENT, bump);
-  }, []);
-  const listReader = meta?.operator === true || screenReader;
-  // CAD-1537: a member resolves app keys from `/api/app-home`, never the
-  // operator-only installed-app list.
-  const memberHome = screenReader && !boardReadOnly;
-  const onAppsBrowserRoute = route.screen === "apps" || route.screen === "appsExplore";
-  const wasOnAppsBrowserRef = useRef(onAppsBrowserRoute);
-  const [appsVisitTick, setAppsVisitTick] = useState(0);
-  useEffect(() => {
-    const entering = onAppsBrowserRoute && !wasOnAppsBrowserRef.current;
-    wasOnAppsBrowserRef.current = onAppsBrowserRoute;
-    if (entering) setAppsVisitTick((n) => n + 1);
-  }, [onAppsBrowserRoute]);
-  const installationsRefreshKey = `${appsVisitTick}:${appsTick}`;
-  const installations = useInstallations(listReader, installationsRefreshKey, memberHome ? "home" : "list", meta?.operator === true);
-  const screenLaunchScope = hostedBoard && meta.screen_launch_scope === true;
-  const warmAppOnIntent = (installId: string, href: string): boolean => {
-    if (!screenLaunchScope || href.includes("?")) return false;
-    const installation = installations.list?.find((entry) => entry.install_id === installId);
-    if (!installation || !primaryScreenLaunch(installation)) return false;
-    // Intent can warm static code, never mint a document or action capability.
-    warmAppShell();
-    return true;
-  };
-  // A removed or disabled app is not an app to open: drop it from the menu.
-  // It stays visible on the Apps surface, which is where it is managed.
-  const installed: VerifiedApp[] = useMemo(
-    () => (installations.list ?? [])
-      .filter((i) => i.removed == null && (i.state ?? "active") === "active")
-      .map((i) => ({
-        installId: i.install_id,
-        kind: i.name,
-        title: i.title || i.name,
-        navigation: parseNavigation(i.navigation),
-        i18n: parseAppDisplayI18n(i.i18n, { wire: true }),
-        listing: i.listing ?? null,
-      })),
-    [installations.list],
-  );
-  const keyInstallations = route.screen === "workspaceAppKey"
-    ? (installations.list ?? []).filter((installation) =>
-        installation.name === route.appKey &&
-        installation.removed == null &&
-        (installation.state ?? "active") === "active",
-      )
-    : [];
-  let routeInstallId: string | null = null;
-  if (route.screen === "workspaceApp") routeInstallId = route.installId;
-  else if (route.screen === "workspaceAppKey" && installations.error === null && keyInstallations.length === 1) {
-    routeInstallId = keyInstallations[0].install_id;
-  }
-  // CAD-1438: resolve an install id to its canonical `/apps/<key>` path
-  // against the operator-verified list only — a removed install, an
-  // unknown id or a shared key answers null (retired), never a guess.
-  const resolveAppPath = useCallback(
-    (installId: string) => installationAppHref(installations.list, installId),
-    [installations.list],
-  );
-  const [appBreadcrumbTarget, setAppBreadcrumbTarget] = useState<HTMLSpanElement | null>(null);
-  const [appActionsTarget, setAppActionsTarget] = useState<HTMLDivElement | null>(null);
-  const receipt = onAppScreen && activeApp !== null && activeApp.installId === routeInstallId ? activeApp : null;
-  const menuApps = receipt === null ? installed
-    : installed.some((a) => a.installId === receipt.installId)
-      ? installed.map((app) => app.installId === receipt.installId
-          ? {
-              ...app,
-              navigation: receipt.navigation ?? app.navigation,
-              i18n: receipt.i18n ?? app.i18n,
-            }
-          : app)
-      : [...installed, receipt];
-  const activeId = onAppScreen && routeInstallId !== null
-    ? menuApps.find((a) => a.installId === routeInstallId)?.installId ?? null
-    : null;
+
+  const {
+    onAppScreen,
+    waitForApp,
+    onAppsBrowserRoute,
+    reportInstallation,
+    screenReader,
+    listReader,
+    memberHome,
+    installations,
+    screenLaunchScope,
+    warmAppOnIntent,
+    installed,
+    resolveAppPath,
+    appBreadcrumbTarget,
+    setAppBreadcrumbTarget,
+    appActionsTarget,
+    setAppActionsTarget,
+    activeSectionQueries,
+    appMenu,
+  } = useWorkspaceAppNav({
+    meta,
+    loc,
+    route,
+    href,
+    search,
+    hostedBoard,
+    boardReadOnly,
+  });
+
   // Keep existing unread subscriptions once mounted. Only defer initial
   // probes on an Apps route when the sidebar does not display those badges.
   const browsingApps = onAppsBrowserRoute || route.screen === "appsCatalog" || route.screen === "appsManage";
   const appsSidebarVisible = appsOpen && (menuOpen || (desktopSidebar && !sidebarCollapsed));
-  const waitForApp = onAppScreen && activeApp === null;
   const deferUnreadProbes = waitForApp || route.screen === "settings" || (browsingApps && !appsSidebarVisible);
   const [unreadProbesMounted, setUnreadProbesMounted] = useState(false);
   useEffect(() => {
@@ -1250,81 +964,10 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
       setUnreadProbesMounted(true);
       return;
     }
-    // Bound the delay so a cold visit with a closed sidebar still gets
-    // background notifications. Opening the sidebar cancels the delay.
     const timer = window.setTimeout(() => setUnreadProbesMounted(true), 2500);
     return () => window.clearTimeout(timer);
   }, [listReader, unreadProbesMounted, deferUnreadProbes]);
-  // CAD-1193: one viewer for every consumer — `access` splits the
-  // `operator: null` unknown into "checking" (a probe is still in
-  // flight or has never run) and "unavailable" (a completed probe
-  // could not answer), and `onRetryAccess` gives the surfaces a real
-  // re-check instead of a reload. `operator === true` stays the only
-  // grant; both unknowns and every failure grant nothing.
-  const viewer = {
-    readOnly,
-    operator: access.operator,
-    access: access.access,
-    onRetryAccess: retryAccess,
-    screenReader,
-  };
-  const [last, setLast] = useState<LastApp | null>(() => readLastApp());
-  const selectedMenuApp = menuApps.find((app) => app.installId === activeId);
-  const rememberedSectionQuery = onAppScreen && last?.sectionQuery && (
-    (route.screen === "workspaceApp" && last.installId === route.installId) ||
-    (route.screen === "workspaceAppKey" && last.appKey === route.appKey)
-  ) ? last.sectionQuery : null;
-  const keyMatchedSectionQuery = route.screen === "workspaceAppKey"
-    ? installed.find((app) => app.kind === route.appKey)?.navigation?.section_query ?? null
-    : null;
-  const currentSectionQuery = onAppScreen
-    ? (selectedMenuApp?.navigation?.section_query ??
-        receipt?.navigation?.section_query ??
-        keyMatchedSectionQuery ??
-        rememberedSectionQuery)
-    : null;
-  const activeSectionQueries = useMemo(() => {
-    if (!onAppScreen) return [];
-    const set = new Set<string>();
-    if (currentSectionQuery) set.add(currentSectionQuery);
-    for (const app of menuApps) {
-      if (app.navigation?.section_query) set.add(app.navigation.section_query);
-    }
-    return Array.from(set);
-  }, [onAppScreen, currentSectionQuery, menuApps]);
-  useEffect(() => {
-    setMountedAppSectionQueries(activeSectionQueries);
-    return () => {
-      setMountedAppSectionQueries([]);
-    };
-  }, [activeSectionQueries]);
-  const activeAppKey = selectedMenuApp?.kind ?? receipt?.kind ?? (route.screen === "workspaceAppKey" ? route.appKey : null);
-  const activeDeclaredSectionQuery = selectedMenuApp?.navigation?.section_query ?? receipt?.navigation?.section_query ?? null;
-  const activeSection = selectedMenuApp ? sectionFromSearch(search, selectedMenuApp.navigation) : null;
-  useEffect(() => {
-    if (activeId === null) return;
-    setLast((prev) => {
-      if (
-        prev !== null &&
-        prev.installId === activeId &&
-        prev.section === activeSection &&
-        (prev.appKey ?? null) === activeAppKey &&
-        (prev.sectionQuery ?? null) === activeDeclaredSectionQuery
-      ) {
-        return prev;
-      }
-      const next: LastApp = {
-        installId: activeId,
-        section: activeSection,
-        ...(activeAppKey ? { appKey: activeAppKey } : {}),
-        ...(activeDeclaredSectionQuery ? { sectionQuery: activeDeclaredSectionQuery } : {}),
-      };
-      writeLastApp(next);
-      return next;
-    });
-  }, [activeId, activeSection, activeAppKey, activeDeclaredSectionQuery]);
-  // CAD-1692: the sidebar unfolds Apps on entering an app, judged from the route.
-  useEffect(() => { noteAppScreen(onAppScreen, activeId); }, [onAppScreen, activeId]);
+
   /** The href of a route, carrying the scope and drawer like `goTo`. */
   const hrefFor = (r: Route) => {
     // The directory is an explicit destination, not the carried project scope.
@@ -1343,52 +986,19 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     const next = withProject(loc, key);
     return locationHref(next, navigationSearch(route, next.route, search, activeSectionQueries), route);
   };
-  const whatsappUnread = useWhatsAppUnread();
-  const hiddenAppSections = useCallback(
-    (app: VerifiedApp): ReadonlySet<string> | null => {
-      if (app.kind !== "waba") return null;
-      // Templates & Broadcasts are Official API only; hide when unconfigured, loading, or Linked.
-      const provider = whatsappUnread.get(app.installId)?.provider ?? null;
-      return provider === "official" ? null : new Set(["templates", "broadcasts"]);
-    },
-    [whatsappUnread],
-  );
-  const appMenu = {
-    ...buildAppNav({
-      apps: menuApps,
-      onAppScreen,
-      activeId,
-      activeHref: href,
-      last,
-      hiddenSections: hiddenAppSections,
-      locale,
-      t,
-      installHref: (installId) => {
-        // CAD-1438: app menu entries emit only the canonical key route.
-        // A receipt-only app (in the menu but not the list) or a shared
-        // key cannot spell one — the entry falls back to the inert
-        // current href rather than the retired installation-ID route.
-        const href2 = resolveAppPath(installId);
-        if (href2 === null) return href;
-        // `installationAppHref` returns the encoded path; the route stores
-        // the decoded key, and valid keys carry no encodable characters.
-        const next: Route = { screen: "workspaceAppKey", appKey: decodeURIComponent(href2.slice("/apps/".length)) };
-        if (installId === activeId) {
-          return locationHref(goTo(loc, next), contextNavigationSearch(route, next, search), next);
-        }
-        const targetSectionQuery = menuApps.find((app) => app.installId === installId)?.navigation?.section_query ?? null;
-        return locationHref(
-          goTo(loc, next),
-          stripAppRouteParams(navigationSearch(route, next, search, activeSectionQueries), targetSectionQuery),
-          route,
-        );
-      },
-    }),
-    notice: installations.retrying
-      ? { text: "The workspace is busy. Retrying the app list…", retrying: true, onRetry: installations.retry }
-      : installations.error !== null
-        ? { text: appLoadErrorCopy(installations.error, "Your apps didn't load."), retrying: false, onRetry: installations.retry }
-        : null,
+
+  // CAD-1193: one viewer for every consumer — `access` splits the
+  // `operator: null` unknown into "checking" (a probe is still in
+  // flight or has never run) and "unavailable" (a completed probe
+  // could not answer), and `onRetryAccess` gives the surfaces a real
+  // re-check instead of a reload. `operator === true` stays the only
+  // grant; both unknowns and every failure grant nothing.
+  const viewer = {
+    readOnly,
+    operator: access.operator,
+    access: access.access,
+    onRetryAccess: retryAccess,
+    screenReader,
   };
   const accountFooter = (
     <VersionLine
