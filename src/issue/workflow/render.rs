@@ -4,12 +4,11 @@
 #![cfg_attr(not(test), deny(clippy::wildcard_imports, clippy::unwrap_used))]
 
 use std::collections::BTreeMap;
-use std::sync::LazyLock;
-
-use regex::Regex;
 
 use crate::error::{Error, Result};
 use crate::issue::{parse, plan};
+use crate::store::issue_contract::bad_value_char;
+pub use crate::store::issue_contract::source_input_line;
 
 use super::{
     bare_placeholder, check_shape, parse_template, shape_problem, ticket_meta, InputSpec, Template,
@@ -239,18 +238,6 @@ pub fn render(text: &str, provided: &BTreeMap<String, String>) -> Result<String>
 /// and whitespace that is not an ordinary interior space keep refusing
 /// through the other arms — each is invisible or splitting in some
 /// reader, and none changes what a value names.
-fn bad_value_char(c: char) -> bool {
-    /// `\p{Cf}` ∪ `\p{Default_Ignorable_Code_Point}` — `Cf` stays named
-    /// because Unicode holds a few format controls outside the class.
-    static INVISIBLE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"[\p{Cf}\p{Default_Ignorable_Code_Point}]")
-            .expect("a constant Unicode-category pattern compiles")
-    });
-    c.is_control()
-        || INVISIBLE.is_match(c.encode_utf8(&mut [0; 4]))
-        || (c.is_whitespace() && c != ' ')
-}
-
 /// Short, visible, one-line guidance; never enough room to smuggle a
 /// second task or crowd out the fixed source and review instructions.
 pub(crate) fn bounded_content(value: &str) -> bool {
@@ -267,23 +254,6 @@ pub(crate) fn visible_source_facts(value: &str) -> bool {
         && value.trim() == value
         && value.len() <= 16 * 1024
         && !value.chars().any(bad_value_char)
-}
-
-/// A provider caption remains byte-exact in its receipt. Only this derived
-/// display line enters a rendered workflow, whose input grammar is deliberately
-/// single-line to prevent provider data from becoming plan structure.
-pub fn source_input_line(caption: &str) -> Result<String> {
-    let clean: String = caption
-        .chars()
-        .map(|c| if bad_value_char(c) { ' ' } else { c })
-        .collect();
-    let line = clean.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.is_empty() || line.len() > 16 * 1024 {
-        return Err(Error::rejected(
-            "selected source caption is empty or too large after normalization",
-        ));
-    }
-    Ok(line)
 }
 
 /// Parse a rendered plan into its doc and per-ticket metadata lines —

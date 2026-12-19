@@ -862,7 +862,7 @@ impl Store {
     ) -> Result<(bool, Job)> {
         identifier(id, "Job id")?;
         if let Some(issue) = issue_id {
-            crate::issue::model::check_id(issue)?;
+            cadence_core::issue::check_id(issue)?;
         }
         if max_revisions < 0 {
             return Err(Error::rejected("--max-revisions must be >= 0"));

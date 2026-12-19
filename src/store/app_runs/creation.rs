@@ -9,9 +9,9 @@ use super::{
     ARTIFACT_BYTES, KICKOFF_DEPENDENCY_BYTES, RUN_ARTIFACT_BYTES,
 };
 use crate::error::{Error, Result};
-use crate::issue::workflow;
 use crate::store::{
-    app_bindings, app_capabilities, app_contexts, now, Store, StoreConn, ENQUEUE_BYTES,
+    app_bindings, app_capabilities, app_contexts, issue_contract, now, Store, StoreConn,
+    ENQUEUE_BYTES,
 };
 
 impl Store {
@@ -233,7 +233,7 @@ impl Store {
                         let caption = selected["caption"]
                             .as_str()
                             .ok_or_else(|| Error::rejected("selected post has no normalized caption"))?;
-                        let display = workflow::source_input_line(caption)?;
+                        let display = issue_contract::source_input_line(caption)?;
                         if inputs.get("source").map(String::as_str) != Some(display.as_str()) {
                             return Err(Error::rejected(
                                 "run source input differs from the selected provider post",

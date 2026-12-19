@@ -46,7 +46,7 @@ fn owner_ok(owner: &str) -> Result<()> {
 }
 
 fn install_id_ok(install: &str) -> Result<()> {
-    crate::issue::app_catalog::InstallationId::parse(install)?;
+    crate::store::issue_contract::InstallationId::parse(install)?;
     Ok(())
 }
 
@@ -285,7 +285,7 @@ impl Store {
         requested_by: &str,
         human: Option<&Value>,
     ) -> Result<Value> {
-        if !crate::issue::model::valid_tag(catalog_id) {
+        if !cadence_core::issue::valid_tag(catalog_id) {
             return Err(Error::rejected("invalid catalog id"));
         }
         owner_ok(requested_by)?;

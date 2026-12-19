@@ -436,7 +436,7 @@ impl Store {
             // be authorized after the connection and SQLite writer waits.
             if !retry
                 && authorized_until
-                    .is_some_and(|until| crate::issue::time::now_epoch() as f64 >= until)
+                    .is_some_and(|until| crate::store::time::now_epoch() as f64 >= until)
             {
                 return Err(Error::rejected(
                     "the bound grant expired before the queue write — nothing was queued",

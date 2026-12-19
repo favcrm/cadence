@@ -277,7 +277,7 @@ impl Store {
         let caption = post["caption"]
             .as_str()
             .ok_or_else(|| Error::rejected("selected post has no normalized caption"))?;
-        crate::issue::workflow::source_input_line(caption)
+        crate::store::issue_contract::source_input_line(caption)
     }
 
     #[doc(hidden)]

@@ -11,7 +11,6 @@ pub mod workspace;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
-use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
@@ -26,42 +25,7 @@ const MAX_INSTALLATIONS: usize = 1024;
 const MAX_INVENTORY_ENTRIES: usize = 4096;
 const JOURNAL_CAP: u64 = 32 * 1024 * 1024;
 
-/// A validated immutable identity; an app name is never its fallback.
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
-#[serde(transparent)]
-pub struct InstallationId(String);
-
-impl InstallationId {
-    pub fn parse(value: &str) -> Result<Self> {
-        if value.is_empty()
-            || value.len() > 128
-            || !value
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
-            return Err(Error::rejected("invalid installation ID"));
-        }
-        Ok(Self(value.into()))
-    }
-}
-impl Deref for InstallationId {
-    type Target = str;
-    fn deref(&self) -> &str {
-        &self.0
-    }
-}
-impl PartialEq<&str> for InstallationId {
-    fn eq(&self, other: &&str) -> bool {
-        self.0 == *other
-    }
-}
-impl<'de> Deserialize<'de> for InstallationId {
-    fn deserialize<D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<Self, D::Error> {
-        Self::parse(&String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
-    }
-}
+pub use crate::store::issue_contract::InstallationId;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]

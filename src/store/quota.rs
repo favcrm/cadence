@@ -6,7 +6,7 @@ use super::agents::Agent;
 use super::now;
 
 pub(super) fn quota_now_iso() -> String {
-    crate::issue::time::iso(crate::issue::time::now_epoch())
+    crate::store::time::iso(crate::store::time::now_epoch())
 }
 
 /// Merge a sparse provider update. Omitted fields retain their last confirmed
@@ -172,7 +172,7 @@ pub(super) fn automatic_quota_error(agent: &Agent) -> Option<String> {
     let Some(observed_at) = quota
         .get("observed_at")
         .and_then(Value::as_str)
-        .and_then(crate::issue::time::parse_iso)
+        .and_then(crate::store::time::parse_iso)
     else {
         return Some("quota unknown: provider evidence has no canonical timestamp".to_string());
     };
