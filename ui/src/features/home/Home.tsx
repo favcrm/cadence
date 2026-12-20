@@ -1,5 +1,5 @@
 import { useWriteBlock, WriteGate } from "../auth/WriteGate";
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AttachmentNamesContext, SkillDraftReviewContext, homeToolWrites } from "./TurnRichCards";
 import { useHomeSkillReview } from "./HomeSkillReview";
 import { activityAfterStagedTool, attachmentNames, stagedActionId } from "./turnCards";
@@ -11,9 +11,8 @@ import { navigate } from "../../lib/useLocation";
 import { useQuery } from "../../lib/useResource";
 import { useTranslate } from "../../lib/locale";
 import { trackUpgradeEvent, upgradeHref } from "../settings/upgradeTelemetry";
-import type { MasterAppOrigin, MasterCommandResult, ThreadRef } from "../../lib/types";
+import type { MasterCommandResult, ThreadRef } from "../../lib/types";
 import Link from "../../ui/Link";
-import Md from "../../ui/Md";
 import { IconCaret } from "../../ui/icons";
 import { buildMentionCandidates } from "../mentions/candidates";
 import { useWorkspaceTeammates } from "../mentions/useWorkspacePeople";
@@ -21,21 +20,16 @@ import {
   composerBlock,
   fmtCommandResult,
   helpText,
-  kvRows,
   MASTER,
   masterStatus,
   restingStatus,
   SLASH_COMMANDS,
-  START_COMMAND,
-  RESUME_COMMAND,
   WIKI_COMMAND,
   turnState,
-  type MasterStatus,
-  type TurnState,
 } from "./master";
 import { useAssistantModelState } from "../app-shell/chat/assistantModelState";
 import { useCanvasFeed } from "../canvas/feed";
-import { BrowserCard, BrowserHeaderToggle } from "../canvas/BrowserPanel";
+import { BrowserHeaderToggle } from "../canvas/BrowserPanel";
 import { useBrowserFeed } from "../canvas/browserStore";
 import { ImageConversation } from "../canvas/imageConversation";
 import Composer from "./Composer";
@@ -44,7 +38,6 @@ import {
   AssistantActorProvider,
   AssistantBootstrapCard,
   AssistantFace,
-  useAssistantActor,
   useConversationActor,
   useHostedPersonalBootstrap,
 } from "../assistant/AssistantIdentity";
@@ -62,12 +55,9 @@ import { homeDecisions, useDecisions } from "../decisions/useDecisions";
 import { StagedSourceContext } from "../../ui/StagedChip";
 import { askDraft, type HomeNeed } from "./needs";
 import type { HomeDecisionOpen } from "../../lib/workItems";
-import PlanCard from "./PlanCard";
-import PermissionsSlashCard from "./PermissionsSlashCard";
 import { appendRejectReplyDraft, PermissionEnabledContext, PermissionReplyContext } from "./PermissionCard";
 import { appendComposerDraft, ComposerFillContext } from "./composerFill";
 import { PdfPageTarget } from "./PdfPageAction";
-import Conversation from "../app-shell/chat/Conversation";
 import { useChatAutoScroll } from "./useChatAutoScroll";
 import { useDockHeight } from "./useDockHeight";
 import {
@@ -92,582 +82,33 @@ import { closeDrawer as closeCanvas, openWikiView } from "../canvas/canvasStore"
 import { useSendHandoff } from "./sendHandoff";
 import { memberScope } from "./memberThread";
 import { AgentSurfaceScopeContext, useAgentSurfaceScope } from "./surfaceCanvas";
-import { CloudContentNotice, StreamBanner, ThreadTurn, time } from "./ThreadView";
-import { formatElapsed } from "./turnText";
+import { CloudContentNotice } from "./ThreadView";
 import CredentialRequestList from "../connections/CredentialRequestCard";
 import { useQueuedTurnDispatcher } from "./useMidRunQueue";
 import { sendToMaster } from "./send";
 import SinceCard from "./SinceCard";
 import {
-  discardPending,
   failWithdrawn,
-  inFlightTurnKey,
-  unnamedTurnAnswered,
   lastSeq,
   newMessageId,
   openStep,
-  planAnchors,
-  stepSummary,
   threadItems,
   toolApprovalDecisionId,
-  visibleWindow,
   WINDOW,
   type PendingAttachment,
-  type ThreadEntry,
-  type ThreadItem,
 } from "./thread";
+import {
+  CmdCard,
+  Examples,
+  HOME_COMPOSER_ID,
+  NotStarted,
+  WorkingRow,
+  type CmdResult,
+} from "./HomeStatusCards";
+import { discard, ThreadList } from "./HomeThreadList";
 
-export const EXAMPLES = [
-  "Plan a small feature for one of my projects and show me the tickets before anyone starts.",
-  "What is every agent working on right now, and is anything stuck?",
-  "Summarise what changed on the tracker since yesterday.",
-];
-
-export const DAY0_EXAMPLES = [
-  "Paste a customer WhatsApp inquiry and draft a polished bilingual reply.",
-  "Extract vendor, date, and HKD totals from a receipt or invoice I upload.",
-  "Draft a Hong Kong client quotation outline and turn the follow-ups into tracked tickets.",
-  "Recommend my first AI specialist and built-in workspace app — no external account setup needed.",
-];
-
-
-/**
- * The in-flight turn line (CAD-551): the pulse and elapsed clock while a
- * turn works, the live step cross-fading as it moves, queued/compacting
- * badges, and Stop → `/stop`. `queued`/`submitting` give the operator
- * the honest "behind a turn"/"still sending" states instead of silence.
- */
-function appOriginHref(
-  origin: MasterAppOrigin | null,
-  resolveAppPath: (installId: string) => string | null,
-): string | null {
-  if (!origin || typeof origin !== "object") return null;
-  const { install_id, context_id, conversation_id } = origin;
-  // Strict, fail-closed ids: malformed or foreign shapes give no link. An
-  // empty context is a real destination (a no-context app conversation),
-  // so it only omits the `ctx` selector.
-  const strict = (id: unknown): id is string => typeof id === "string" && id.length > 0 && id.trim() === id;
-  if (!strict(install_id) || !strict(conversation_id)) return null;
-  if (context_id !== "" && !strict(context_id)) return null;
-  // CAD-1438: the canonical `/apps/<key>` route, resolved against the
-  // authorized install list. An ambiguous, removed or unknown install has
-  // no link — never another key's route. `install` pins the immutable id
-  // so a reinstalled/renamed app at the same key can never open this
-  // context and conversation under the replacement.
-  const appPath = resolveAppPath(install_id);
-  if (appPath === null) return null;
-  const ctx = context_id === "" ? "" : `ctx=${encodeURIComponent(context_id)}&`;
-  return `${appPath}?install=${encodeURIComponent(install_id)}&${ctx}conversation=${encodeURIComponent(conversation_id)}`;
-}
-
-/** CAD-1462: the subtle live state on the running turn's own name row
- *  (the approved mock's `.who .live`): pulse dot, "Working" and the
- *  elapsed clock right-aligned beside the row's real name and
- *  timestamp. The row itself supplies who/when; Stop and the truthful
- *  queued/submitting/compacting information stay in the dock's status
- *  line, outside the message rows. */
-function AssistantActivity({ since }: { since: number | null }) {
-  const t = useTranslate();
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  const elapsed = since !== null && Number.isFinite(since) ? formatElapsed(Math.max(0, Math.floor(now / 1000 - since)), t) : null;
-  return (
-    <span className="flex gap-1.5 items-center" data-assistant-activity>
-      <span className="workdot live" aria-hidden />
-      <span>{t("Working")}</span>
-      {/* The 1s-ticking counter is decorative — the dock `.workrow`
-         role=status already announces the truthful state, so this
-         stays silent (CAD-1419: no elapsed-second SR chatter). */}
-      {elapsed !== null && <span className="text-ink-500" aria-hidden>{elapsed}</span>}
-    </span>
-  );
-}
-
-/** A timestamped Assistant name row — the mock's `.who` — for in-flight
- *  content that has no bubble of its own (tool steps, commentary), so
- *  the running turn still shows its name, timestamp and live state on
- *  one header. `at` is the anchored entry's own timestamp. */
-function AssistantNameRow({ at, live }: { at?: string; live: ReactNode }) {
-  const t = useTranslate();
-  const actor = useAssistantActor();
-  return (
-    <div className="flex gap-2 items-center text-micro text-ink-400" data-kind="assistant-name">
-      <span className="text-ink-100 font-medium">{displayName(actor.read, actor.scope, t)}</span>
-      {at ? <span>{at}</span> : null}
-      {/* The same `.chat-live` wrapper Bubble uses: right-aligned accent. */}
-      <span className="chat-live num">{live}</span>
-    </div>
-  );
-}
-
-/** The item the running turn's name-row activity belongs to: the last
- *  thread item holding a stored entry stamped with the turn's own
- *  `message` id. Stored entries are per-turn, so commentary, tool
- *  groups and the answering row of THIS turn carry it; a newer queued
- *  or failed pending message — or another conversation's turn —
- *  carries a different id and can never steal the indicator. A pending
- *  row holds no stored entry yet, so it never matches; an unidentified
- *  turn anchors nothing here rather than guessing a row. */
-export function activityAnchor(items: ThreadItem[], message: string | undefined | null): string | null {
-  if (typeof message !== "string" || message === "") return null;
-  let found: string | null = null;
-  let answerKey: string | null = null;
-  let cardKey: string | null = null;
-  for (const item of items) {
-    // An artifact card sits after the run that put it (or between two runs'
-    // cards): the header never rides on one while the run itself is there.
-    if (item.type === "artifact" || item.type === "image" || item.type === "video") {
-      if (item.entry.message === message) cardKey = item.key;
-      continue;
-    }
-    const entries =
-      item.type === "tools"
-        ? item.entries
-        : item.type === "pending"
-          ? []
-          : [item.entry];
-    if (entries.some((e) => e.message === message)) {
-      found = item.key;
-      if (item.type === "answer") answerKey = item.key;
-    }
-  }
-  // An answer bubble carries the indicator on its own timestamped name
-  // row — prefer it over in-progress steps/commentary of the same turn.
-  return answerKey ?? found ?? cardKey;
-}
-
-/** The dock's one-line turn status (CAD-551, placed in `chatdock` by
- *  CAD-1462): the truthful queued/submitting/compacting/queued-count
- *  state, the live step while the turn works, the app-scope link, and
- *  Stop — the supported interruption, always outside the message rows.
- *  The working state's row presentation itself moved onto the turn's
- *  own name row (`AssistantActivity`), so nothing here re-paints a
- *  full-width loading bar inside the thread. */
-function WorkingRow({
-  turn,
-  appOrigin,
-  step,
-  resolveAppPath,
-}: {
-  turn: TurnState;
-  appOrigin: MasterAppOrigin | null;
-  step: ThreadEntry | null;
-  /** CAD-1438: resolves an install id to its unique canonical path (or null). */
-  resolveAppPath: (installId: string) => string | null;
-}) {
-  const t = useTranslate();
-  const appHref = appOriginHref(appOrigin, resolveAppPath);
-  if (turn.kind === "idle") return null;
-  const stepText = step ? stepSummary(step.text) : null;
-  return (
-    <div className="workrow" role="status" aria-live="polite" data-turn={turn.kind}>
-      {turn.kind === "queued" && (
-        <span className="text-ink-400 min-w-0">
-          {t("Queued")}{turn.summary ? ` — ${stepSummary(turn.summary)}` : ""}
-        </span>
-      )}
-      {turn.kind === "submitting" && <span className="text-ink-400">{t("Sending…")}</span>}
-      {turn.kind === "working" && stepText && (
-        <span key={stepText} className="stepfade num text-ink-500 truncate min-w-0">
-          {stepText}
-        </span>
-      )}
-      {turn.kind === "working" && !stepText && (
-        <span className="text-ink-500 min-w-0">{t("Turn in progress")}</span>
-      )}
-      {turn.kind === "working" && turn.compacting === true && (
-        <span className="chip bg-warn/10 text-warn shrink-0">{t("compacting")}</span>
-      )}
-      {turn.kind === "working" && (turn.queued ?? 0) > 0 && (
-        <span className="chip bg-ink-800 text-ink-400 shrink-0">{turn.queued} queued</span>
-      )}
-      <span className="flex-1" />
-      {appHref && (turn.kind === "working" || turn.kind === "queued") && (
-        <Link href={appHref} className="lnk text-micro shrink-0">
-          {t("Open its conversation")} <span aria-hidden>↗</span>
-        </Link>
-      )}
-    </div>
-  );
-}
-
-/** A `/` command's answer card (CAD-551), kept client-side — a read's
- * result, a mutation's ack (the durable system line also lands via the
- * stream), or the failure the daemon returned. */
-const HOME_COMPOSER_ID = "cadence-home-composer";
-
-interface CmdResult {
-  id: number;
-  name: string;
-  arg?: string;
-  running?: boolean;
-  ok?: boolean;
-  text?: string;
-  /** Composer-local rich slash cards handled completely in client state. */
-  kind?: "permissions";
-  /** This board cannot run the command: nothing was sent, and nothing failed. */
-  unavailable?: boolean;
-  /** The verb exists, but what was typed was not a use of it: nothing was sent. */
-  notRun?: boolean;
-  /** A JSON answer — listed as fields, with raw JSON one toggle away. */
-  value?: unknown;
-}
-
-/**
- * A JSON command answer (CAD-551 r2): the fields as a compact key/value
- * list — model, effort, session, context, pending first — with the raw
- * pretty JSON one toggle away, never the only read.
- */
-function CmdJson({ value }: { value: unknown }) {
-  const [raw, setRaw] = useState(false);
-  const rows = useMemo(() => kvRows(value), [value]);
-  const json = useMemo(() => JSON.stringify(value, null, 2), [value]);
-  return (
-    <div className="mt-1 min-w-0" data-kind="cmdjson">
-      {rows.length > 0 && (
-        <div className="flex justify-end -mt-1">
-          <button type="button" className="lnk text-micro" onClick={() => setRaw((r) => !r)}>
-            {raw ? "fields" : "raw"}
-          </button>
-        </div>
-      )}
-      {!raw && rows.length > 0 ? (
-        <dl className="kvlist">
-          {rows.map(([k, v]) => (
-            <div key={k} className="kvrow">
-              {/* CAD-569: the wrapped label keeps the full key one
-                  hover away when a long wire name folds. */}
-              <dt title={k}>{k}</dt>
-              <dd>{v}</dd>
-            </div>
-          ))}
-        </dl>
-      ) : (
-        <pre className="num text-micro overflow-x-auto">{json}</pre>
-      )}
-    </div>
-  );
-}
-
-function CmdCard({
-  cmd,
-  onOpenIssue,
-  readOnly,
-  permissionsHref,
-}: {
-  cmd: CmdResult;
-  onOpenIssue: (id: string) => void;
-  readOnly: boolean;
-  permissionsHref: string;
-}) {
-  const t = useTranslate();
-  return (
-    <div className="cmdcard card px-3 py-2 ml-8 min-w-0" data-cmd={cmd.name}>
-      <div className="flex items-center gap-2 text-micro">
-        <span className="num text-accent font-medium">
-          /{cmd.name}
-          {cmd.arg ? ` ${cmd.arg}` : ""}
-        </span>
-        {cmd.running ? (
-          <span className="steps-running text-ink-500">{t("running…")}</span>
-        ) : cmd.unavailable ? (
-          <span className="text-ink-500">{t("not available")}</span>
-        ) : cmd.notRun ? (
-          <span className="text-ink-500">{t("not run")}</span>
-        ) : cmd.ok === false ? (
-          <span className="text-fail">{t("failed")}</span>
-        ) : (
-          <span className="text-ink-500">{t("done")}</span>
-        )}
-      </div>
-      {cmd.kind === "permissions" ? (
-        <PermissionsSlashCard readOnly={readOnly} permissionsHref={permissionsHref} />
-      ) : cmd.value !== undefined ? (
-        <CmdJson value={cmd.value} />
-      ) : (
-        cmd.text && (
-          <div className="issue-reader mt-1 text-secondary text-ink-300 break-words min-w-0">
-            <Md text={cmd.text} onOpen={onOpenIssue} />
-          </div>
-        )
-      )}
-    </div>
-  );
-}
-
-function NotStarted({ status, hosted }: { status: MasterStatus; hosted: boolean | null }) {
-  const t = useTranslate();
-  const stopped = status.kind === "stopped";
-  return (
-    <div className="card px-4 py-4 space-y-3" data-empty="master">
-      <h2 className="text-cardtitle font-semibold text-ink-100">
-        {hosted === null ? t("Checking assistant availability…") : hosted ? t("Your assistant is unavailable") : stopped ? t("The master is stopped") : t("Start the master to chat")}
-      </h2>
-      <p className="text-secondary text-ink-400">
-        {hosted === null ? t("Checking this board’s session and assistant state.") : hosted ? t("Your workspace administrator can check the assistant’s setup and restore it. You can send messages once it is available.") : t("The master is the agent you talk to here. It plans work with you and hands approved tickets to your agents. Start or resume it from a terminal on this machine:")}
-      </p>
-      {hosted === false && <pre className="num text-secondary text-ink-200 bg-ink-800 rounded px-3 py-2 overflow-x-auto">
-        {stopped ? RESUME_COMMAND : START_COMMAND}
-      </pre>}
-      <div className="grid sm:grid-cols-2 gap-3 text-label">
-        <div>
-          <div className="slabel mb-1">{t("it can")}</div>
-          <ul className="list-disc pl-4 space-y-0.5 text-ink-300">
-            <li>{t("read the tracker, reports and what agents are doing")}</li>
-            <li>{t("propose a plan — tickets with size and acceptance")}</li>
-            <li>{t("dispatch tickets of a plan you approved")}</li>
-            <li>{t("answer workers' questions, and bring you the ones it can't")}</li>
-          </ul>
-        </div>
-        <div>
-          <div className="slabel mb-1">{t("it can't")}</div>
-          <ul className="list-disc pl-4 space-y-0.5 text-ink-300">
-            <li>{t("approve its own plans — only you do, here or with `cadence plan approve`")}</li>
-            <li>{t("start work outside an approved plan")}</li>
-            <li>{t("merge, push or reach your git credentials")}</li>
-            <li>{t("change settings or other agents")}</li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export function Examples({
-  onPick,
-  disabled,
-  workspaceEmpty = false,
-  compact = false,
-  sending = null,
-}: {
-  onPick: (text: string) => void;
-  disabled: boolean;
-  workspaceEmpty?: boolean;
-  compact?: boolean;
-  sending?: string | null;
-}) {
-  const t = useTranslate();
-  const actor = useAssistantActor();
-  const list = workspaceEmpty ? DAY0_EXAMPLES : EXAMPLES;
-  return (
-    <div className="card px-4 py-4" data-empty="thread">
-      {!compact && (
-        <h2 className="text-cardtitle font-semibold text-ink-100">{`${t("Ask")} ${displayName(actor.read, actor.scope, t)}`}</h2>
-      )}
-      <p className={compact ? "text-secondary text-ink-400" : "text-secondary text-ink-400 mt-1"}>
-        {t(compact ? "Or jump straight in — tap any prompt to start:" : "Tap a prompt to start immediately:")}
-      </p>
-      <div className="mt-3 grid gap-2">
-        {list.map((ex) => {
-          const localized = t(ex);
-          return (
-            <button
-              key={ex}
-              type="button"
-              disabled={disabled || sending !== null}
-              onClick={() => onPick(localized)}
-              className="flex items-center justify-between gap-3 text-left px-3 py-2 rounded border border-ink-700 text-secondary text-ink-200 hover:border-accent/60 hover:text-accent disabled:opacity-50 disabled:hover:border-ink-700 disabled:hover:text-ink-200"
-            >
-              <span>{localized}</span>
-              <IconCaret size={12} className="shrink-0 opacity-60" />
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-const discard = (message: string) => resources.masterThread.write((s) => discardPending(s, message));
-
-/**
- * The rendered thread: a bounded window of the newest items (a long
- * thread renders at most `limit`), with "load earlier" above it. Memoized
- * — it re-renders when the thread or the window changes, not on
- * unrelated Home state. Items arriving after `liveAfter` (the seq held
- * at mount) carry the enter animation; history paged in above it does
- * not fly in.
- */
-const ThreadList = memo(function ThreadList({
-  items,
-  conversation,
-  limit,
-  moreBefore,
-  loadingEarlier,
-  onEarlier,
-  readOnly,
-  hosted,
-  onOpenIssue,
-  liveAfter,
-  onRetry,
-  onReusePrompt,
-  onRerunPrompt,
-  turnBusy = false,
-  working,
-  queued,
-  stale,
-}: {
-  items: ThreadItem[];
-  /** The Home conversation this list shows (CAD-2228): its live preview
-   *  text paints on the turn that is generating. */
-  conversation: string | null;
-  limit: number;
-  moreBefore: boolean;
-  loadingEarlier: boolean;
-  onEarlier: () => void;
-  readOnly: boolean;
-  hosted: boolean;
-  onOpenIssue: (id: string) => void;
-  onRetry: (
-    message: string,
-    text: string,
-    refs?: ThreadRef[],
-    attachments?: PendingAttachment[],
-    conversation?: string,
-  ) => void;
-  onReusePrompt?: (text: string, refs?: ThreadRef[]) => void;
-  onRerunPrompt?: (text: string, refs?: ThreadRef[]) => void;
-  turnBusy?: boolean;
-  liveAfter: number;
-  /** The live turn: its own `message` id picks the row the activity
-   *  belongs to; `since` drives the elapsed clock. Null otherwise. */
-  /** `unnamed`: the host verified a turn is working but gave no id for it. */
-  working: { message: string | null; since: number | null; unnamed?: boolean } | null;
-  /** Messages still queued behind the running turn: a run's send skips them. */
-  queued: string[];
-  /** CAD-1782: the thread stream is down, so these rows are a snapshot. */
-  stale: boolean;
-}) {
-  const t = useTranslate();
-  const { shown, hidden } = useMemo(() => visibleWindow(items, limit), [items, limit]);
-  const anchors = useMemo(() => planAnchors(items), [items]);
-  // The name-row activity's row: this turn's own last item only — a
-  // newer pending message or a plan card's anchor never steals it, and
-  // it renders independently of PlanCard (separate slots).
-  const anchorKey = working ? activityAnchor(shown, working.message) : null;
-  // The item the anchored key names: its entry's own timestamp drives
-  // the standalone name row (the turn's newest in-flight moment).
-  const anchorItem = anchorKey === null ? null : shown.find((i) => i.key === anchorKey) ?? null;
-  const anchorEntry: ThreadEntry | null =
-    anchorItem === null
-      ? null
-      : anchorItem.type === "tools"
-        ? anchorItem.entries[anchorItem.entries.length - 1] ?? null
-        : anchorItem.type === "pending"
-          ? null
-          : anchorItem.entry;
-  // A daemon that cannot name its running turn's message still owes an
-  // honest Working signal, and so does a named turn whose first stored
-  // entry has not landed yet: the bounded fallback rides the tail item —
-  // including an answer tail that belongs to an EARLIER turn (a stale or
-  // failed reply). That answer keeps its own header slot, and the
-  // running turn gets a standalone row after it, so a turn is never
-  // invisible in the transcript while the dock counts it working
-  // (CAD-1533).
-  const fallbackItem =
-    working && anchorItem === null && shown.length > 0 ? shown[shown.length - 1] : null;
-  const activityItem = anchorItem ?? fallbackItem;
-  // Once this send already has reasoning or tool rows, those rows ARE the
-  // turn. A second empty assistant (face, "now", dots) under them is the
-  // splash: hosted agent entries often carry no message id, so the anchor
-  // misses them and the fallback used to append another head.
-  const flightKey = inFlightTurnKey(shown, working?.message ?? null, working?.unnamed === true);
-  // A hire proposal paints as flat rows, never as a ThreadTurn, so the
-  // suppression below would leave that still-working turn with no
-  // indicator at all. Keep the fallback activity for a flat run.
-  const flightFlat = (() => {
-    if (flightKey === null) return false;
-    const start = shown.findIndex((item) => item.key === flightKey);
-    if (start < 0) return false;
-    for (let i = start; i < shown.length; i++) {
-      const item = shown[i];
-      if (item.type === "operator" || item.type === "pending") break;
-      if (item.type === "hire") return true;
-    }
-    return false;
-  })();
-  if (items.length === 0 && !moreBefore) return null;
-  return (
-    <>
-      {stale && <StreamBanner onRetry={() => window.location.reload()} />}
-      {(hidden > 0 || moreBefore) && (
-        <div className="flex justify-center">
-          <button className="lnk text-label disabled:opacity-50" disabled={loadingEarlier} onClick={onEarlier}>
-            {loadingEarlier ? t("Loading…") : t("Load earlier messages")}
-          </button>
-        </div>
-      )}
-      <Conversation
-        mode={{ kind: "home" }}
-        highlightSkillCommand={hosted}
-        homeToolApprovals={hosted}
-        items={shown}
-        conversation={conversation}
-        readOnly={readOnly}
-        liveAfter={liveAfter}
-        running={working?.message ?? null} /* null while a send is only submitting */
-        runningUnnamed={working?.unnamed === true}
-        queued={queued}
-        legacyTranscript={!items.some((item) => item.type === "answer")}
-        onOpenIssue={onOpenIssue}
-        onRetry={onRetry}
-        onReusePrompt={onReusePrompt}
-        onRerunPrompt={onRerunPrompt}
-        turnBusy={turnBusy}
-        onDiscard={discard}
-        activity={(item) => {
-          if (flightKey !== null && !flightFlat) return null;
-          if (working?.unnamed === true && unnamedTurnAnswered(shown)) return null;
-          if (!working || activityItem === null || item.key !== activityItem.key) return null;
-          const live = <AssistantActivity since={working.since} />;
-          // The anchored row shows this turn's own newest entry time. A
-          // fallback row rides the tail item, which may belong to an
-          // EARLIER turn (a stale or failed reply), so it is stamped with
-          // the running turn's start — never with that foreign time
-          // (CAD-1533 review, finding 1).
-          const at =
-            anchorItem !== null
-              ? anchorEntry
-                ? time(anchorEntry.created)
-                : undefined
-              : working.since !== null
-                ? time(new Date(working.since * 1000).toISOString())
-                : undefined;
-          // The answer bubble carries the indicator on its own name row;
-          // a standalone row covers in-flight steps/commentary that have
-          // none of their own, and the running turn when the row it would
-          // anchor to is another turn's reply (CAD-1533). A turn with no
-          // stored entry yet has nothing to anchor to, so it shows the
-          // inline typing bubble after the operator's own message instead.
-          if (item.type === "answer" && anchorItem !== null) return { kind: "header", node: live };
-          const below = item.type === "operator" || item.type === "pending" || item.type === "answer";
-          const needsTypingTurn =
-            anchorItem === null || item.type === "operator" || item.type === "pending";
-          return {
-            kind: "row",
-            // One assistant turn: face, "now", and the typing bubble. HomeList
-            // paints it as its own row under the message, and keeps that row's
-            // key when the real steps arrive, so the head does not splash.
-            node: needsTypingTurn ? <ThreadTurn items={[]} running previewConversation={conversation} /> : <AssistantNameRow at={at} live={live} />,
-            position: below ? "after" : "before",
-            ...(anchorItem === null ? { fallback: true as const } : {}),
-          };
-        }}
-        after={(item) =>
-          anchors.has(item.key) ? (
-            <div className="ml-8">
-              <PlanCard epic={anchors.get(item.key)!} readOnly={readOnly} onOpenIssue={onOpenIssue} />
-            </div>
-          ) : null
-        }
-      />
-      <BrowserCard />
-    </>
-  );
-});
+export { EXAMPLES, DAY0_EXAMPLES, activityAnchor } from "./homeHelpers";
+export { Examples };
 
 /**
  * Home (CAD-328): the master's thread with a composer, the "since you
