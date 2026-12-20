@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useWriteBlock } from "../auth/WriteGate";
 import type { HomeOverview } from "../../lib/useDeferredOverview";
 import type { AgentFeedItem, AgentsPayload, DocumentFollowUps, HostedLocalAssignmentTodo, ManagedDeliveryTarget } from "../../lib/types";
@@ -13,7 +13,7 @@ import { useTranslate } from "../../lib/locale";
 import { READ_ONLY_COPY } from "./AnswerForm";
 import TodoCard from "./TodoCard";
 import { RailCard } from "./RailCard";
-import { LiveJobCard } from "./LiveJobCard";
+import { NeedsRailActivitySections, type ActivityFilter } from "./NeedsRailActivitySections";
 import RailTodoDrawer, { type RailTodoTarget } from "./RailTodoDrawer";
 import RailFeedDrawer, { canCheckActivityReceipt, type RailFeedTarget } from "./RailFeedDrawer";
 import {
@@ -27,18 +27,15 @@ import {
   coveredAttentionIssueIds,
   decidedWriteStatusLabel,
   dedupeAttentionFeedItems,
-  FEED_CATEGORY_ORDER,
   feedCategoriesForDecidedWrite,
   feedCategoriesForInfoNeed,
   formatRailErrorTitle,
   formatRailSourceLabel,
   localAssignmentPresentation,
   sortUnifiedTodos,
-  stagedApprovalGroupKey,
   TODO_CATEGORY_ORDER,
   todoCategoryForNeed,
   waitingRoutineReason,
-  type FeedCategory,
   type FeedCategoryKey,
   type TodoCategory,
   type TodoCategoryKey,
@@ -68,11 +65,7 @@ export { NeedMenu } from "./NeedMenu";
 
 export type DocumentFollowUpState = DocumentFollowUps | { status: "loading" };
 
-const APPROVAL_PREVIEW = 3;
-const ATTENTION_PREVIEW = 5;
-const LIVE_PREVIEW = 3;
 const RAIL_WIDTH = 1100;
-type ActivityFilter = FeedCategory | "tickets" | "workspace";
 type DeliveryCard = ManagedDeliveryActivity["cards"][number];
 const NO_DELIVERY_CARDS: readonly DeliveryCard[] = [];
 const NO_DELIVERY_FAILURES: ManagedDeliveryActivity["failures"] = [];
@@ -240,26 +233,6 @@ export default function NeedsRail({
   const activityTitle = useRef<HTMLHeadingElement | null>(null);
   const scroll = useRef<HTMLDivElement | null>(null);
   const recentHeading = useRef<HTMLHeadingElement | null>(null);
-  const approvalListId = useId();
-  const attentionListId = useId();
-  const measureApprovalPin = useCallback((pin: HTMLElement | null) => {
-    const viewport = pin?.closest<HTMLElement>(".activity-scroll");
-    if (!pin || !viewport || typeof ResizeObserver === "undefined") return;
-    const header = pin.firstElementChild;
-    const measure = () => {
-      // When only the heading is sticky, the section uses display: contents.
-      const height = pin.getBoundingClientRect().height || header?.getBoundingClientRect().height || 0;
-      viewport.style.setProperty("--activity-pinned-height", `${Math.ceil(height)}px`);
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(pin);
-    if (header) observer.observe(header);
-    measure();
-    return () => {
-      observer.disconnect();
-      viewport.style.removeProperty("--activity-pinned-height");
-    };
-  }, []);
   useEffect(() => {
     if (!drawer) return;
     const onResize = () => {
@@ -473,7 +446,6 @@ export default function NeedsRail({
     if (row.category === "approvals" && batch?.status !== "running" && batch?.status !== "partial_failed") approvals.push(row);
     else attention.push(row);
   }
-  const visibleApprovals = expanded ? approvals : approvals.slice(0, APPROVAL_PREVIEW);
   const settled = unifiedTodos.filter((row) => row.kind === "need" && isDone(row.need));
   useEffect(() => {
     if (highlightApprovals <= 0) return;
@@ -971,8 +943,6 @@ export default function NeedsRail({
       }
     }
     const liveFeedItems = sortLiveFeedItems(liveFeedItemsRaw);
-    const stalledCount = liveFeedItems.filter((item) => item.state === "unverifiable").length;
-    const visibleLive = liveExpanded ? liveFeedItems : liveFeedItems.slice(0, LIVE_PREVIEW);
     for (const doc of recentDocuments) {
       recent.push({
         at: doc.at,
@@ -1111,7 +1081,6 @@ export default function NeedsRail({
       ? attentionFeedEntries
       : attentionFeedEntries.filter((entry) => entry.category === effectiveTodoFilter)
     ).map((entry) => entry.row);
-    const hasAttention = filteredAttention.length > 0 || filteredLegacy.length > 0 || filteredNeedsAttention.length > 0;
     const hasAnyAttention = attention.length > 0 || legacyRequests.length > 0 || attentionFeedEntries.length > 0;
 
     const renderApprovalItem = (item: UnifiedTodoItem | DeliveryCard) => {
@@ -1138,58 +1107,6 @@ export default function NeedsRail({
         }
       }
       return renderUnifiedTodoItem(item);
-    };
-
-    const visibleStagedWrites = visibleApprovals.flatMap((item) => {
-      if (item.kind !== "need" || item.need.action.type !== "staged") return [];
-      const write = stagedById.get(item.need.action.id);
-      return write ? [{ item, write }] : [];
-    });
-    const renderApprovalsBody = () => {
-      if (visibleStagedWrites.length < 2) {
-        return visibleApprovals.map(renderApprovalItem);
-      }
-      const groups = new Map<string, { item: UnifiedTodoItem | DeliveryCard; write: StagedWrite }[]>();
-      for (const entry of visibleStagedWrites) {
-        const key = stagedApprovalGroupKey(entry.write);
-        const list = groups.get(key) ?? [];
-        list.push(entry);
-        groups.set(key, list);
-      }
-      const nonStagedVisible = visibleApprovals.filter(
-        (item) => !(item.kind === "need" && item.need.action.type === "staged" && stagedById.has(item.need.action.id)),
-      );
-      return (
-        <>
-          {Array.from(groups.entries()).map(([groupName, entries]) => {
-            const groupIds = entries.filter(({ write }) => write.customMcp?.activity?.priceReview === undefined).map(({ write }) => write.id);
-            return (
-              <li key={`grp:${groupName}`} className="activity-app-group" data-approval-group={groupName}>
-                <div className="activity-app-group-head">
-                  <span className="activity-app-group-title">
-                    <bdi>{isolate(groupName)}</bdi>{" "}
-                    <span className="todo-count">{entries.length}</span>
-                  </span>
-                  {groupIds.length > 1 && (
-                    <button
-                      type="button"
-                      className="activity-expand"
-                      data-review-group={groupName}
-                      onClick={(event) => reviewStaged(groupIds, 0, event.currentTarget, "overview")}
-                    >
-                      {t("Review group")} ({groupIds.length})
-                    </button>
-                  )}
-                </div>
-                <ul className="rail-cards todo-list">
-                  {entries.map((e) => renderApprovalItem(e.item))}
-                </ul>
-              </li>
-            );
-          })}
-          {nonStagedVisible.map(renderApprovalItem)}
-        </>
-      );
     };
 
     return (
@@ -1224,219 +1141,61 @@ export default function NeedsRail({
               ))}
             </div>
           )}
-          {showApprovals && (
-            <section
-              ref={measureApprovalPin}
-              className={`activity-pin${expanded ? " is-expanded" : ""}${highlightPin ? " is-highlighted" : ""}`}
-              aria-label={t("Pending approval")}
-            >
-              <div className="activity-approval-head activity-section-head">
-                <h3>{t("Pending approval")} <span className="todo-count on">{approvals.length}</span></h3>
-                {approvals.length > APPROVAL_PREVIEW && (
-                  <button
-                    type="button"
-                    className="activity-expand"
-                    aria-expanded={expanded}
-                    aria-controls={approvalListId}
-                    onClick={() => {
-                      setExpanded(!expanded);
-                      if (scroll.current) scroll.current.scrollTop = 0;
-                    }}
-                  >
-                    {expanded ? t("Show fewer") : t("Show {count} more").replace("{count}", String(approvals.length - APPROVAL_PREVIEW))}
-                  </button>
-                )}
-              </div>
-              <ul className="rail-cards todo-list activity-approval-preview" id={approvalListId}>
-                {renderApprovalsBody()}
-              </ul>
-            </section>
-          )}
-          {notices}
-          {hasAttention && (() => {
-            const attentionRows: ReactNode[] = [
-              ...filteredAttention.map(renderUnifiedTodoItem),
-              ...filteredLegacy.map((write) => {
-                const activity = write.customMcp?.activity;
-                const source = write.customMcp?.connectionName ?? write.app;
-                const subject = mcpActivitySubject(activity, t);
-                return (
-                  <li key={`legacy:${write.id}`} className="needrow">
-                    <RailCard
-                      tone="warn"
-                      statusLabel={t("Outcome unconfirmed")}
-                      source={source ? <bdi>{isolate(source)}</bdi> : t("Workspace")}
-                      title={<bdi>{isolate(activity ? mcpActivityTitle(activity, t) : titleOf(write, t))}</bdi>}
-                      subject={subject ? <bdi>{isolate(subject)}</bdi> : undefined}
-                      age={ageText(write.createdAt, t)}
-                      meta={activity?.impact ? t(activity.impact) : t("External")}
-                      external
-                      onOpen={(event) => reviewStaged([write.id], 0, event.currentTarget)}
-                    />
-                  </li>
-                );
-              }),
-              ...filteredNeedsAttention,
-            ];
-            const visibleAttention = attentionExpanded ? attentionRows : attentionRows.slice(0, ATTENTION_PREVIEW);
-            return (
-              <section className="activity-section" aria-label={t("Needs attention")}>
-                <div className="activity-section-head">
-                  <h3>{t("Needs attention")} <span className="todo-count">{attentionRows.length}</span></h3>
-                  {attentionRows.length > ATTENTION_PREVIEW && (
-                    <button
-                      type="button"
-                      className="activity-expand"
-                      data-attention-expand
-                      aria-expanded={attentionExpanded}
-                      aria-controls={attentionListId}
-                      onClick={() => setAttentionExpanded((open) => !open)}
-                    >
-                      {attentionExpanded
-                        ? t("Show fewer")
-                        : t("Show {count} more").replace("{count}", String(attentionRows.length - ATTENTION_PREVIEW))}
-                    </button>
-                  )}
-                </div>
-                <ul className="rail-cards todo-list" id={attentionListId}>
-                  {visibleAttention}
-                </ul>
-              </section>
-            );
-          })()}
-          {(deliverySlowCount > 0 || deliveryFailures.length > 0) && (
-            <section className="activity-section" aria-label={t("Delivery status")}>
-              <div className="activity-section-head"><h3>{t("Delivery status")}</h3></div>
-              {deliverySlowCount > 0 && (
-                <p className="activity-delivery-loading" role="status">
-                  {deliverySlowCount === 1
-                    ? t("Loading PR status…")
-                    : t("Loading PR status for {count} pull requests…").replace("{count}", String(deliverySlowCount))}
-                </p>
-              )}
-              {deliveryFailures.length > 0 && (
-                <ul className="rail-cards">
-                  {deliveryFailures.map(({ target, retrying }) => (
-                    <li key={deliveryTargetKey(target)} className="needrow">
-                      <RailCard
-                        className="activity-delivery-failure"
-                        tone="warn"
-                        statusLabel={t("Delivery status unavailable")}
-                        source={target.issue}
-                        meta={`PR #${target.pr}`}
-                        title={<bdi>{isolate(target.title)}</bdi>}
-                        disabled={!onOpenIssue}
-                        onOpen={() => openIssue(target.issue)}
-                        details={
-                          <button
-                            type="button"
-                            className="activity-delivery-retry lnk"
-                            aria-label={retrying ? t("Retrying…") : t("Retry delivery status for {issue}").replace("{issue}", target.issue)}
-                            aria-disabled={retrying}
-                            onClick={(event) => {
-                              if (retrying) return;
-                              deliveryRetryOpener.current = event.currentTarget;
-                              managedDelivery?.refresh(target);
-                            }}
-                          >
-                            {t(retrying ? "Retrying…" : "Retry")}
-                          </button>
-                        }
-                      />
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          )}
-          {count === 0 && !hasAnyAttention && liveFeedItems.length === 0 && agentKnown && actionSourcesKnown && (
-            <p className="activity-empty">{t("No approvals or follow-ups pending.")}</p>
-          )}
-          {liveFeedItems.length > 0 && (
-            <section className="activity-section" aria-label={t("In progress")}>
-              <div className="activity-section-head">
-                <h3>
-                  <Link href="/activity?state=in_progress" className="activity-head-link" onClick={closeDrawerImmediate}>
-                    <span>{t("In progress")}</span>
-                    <span className="todo-count live">{liveFeedItems.length}</span>
-                    <span className="activity-head-chev" aria-hidden="true">›</span>
-                  </Link>
-                  {stalledCount > 0 && (
-                    <Link href="/activity?state=stalled" className="stalled-chip num" onClick={closeDrawerImmediate}>
-                      {t("{count} stalled").replace("{count}", String(stalledCount))}
-                    </Link>
-                  )}
-                </h3>
-                {liveFeedItems.length > LIVE_PREVIEW && (
-                  <button
-                    type="button"
-                    className="activity-expand"
-                    aria-expanded={liveExpanded}
-                    onClick={() => setLiveExpanded((open) => !open)}
-                  >
-                    {liveExpanded
-                      ? t("Show fewer")
-                      : t("Show {count} more").replace("{count}", String(liveFeedItems.length - LIVE_PREVIEW))}
-                  </button>
-                )}
-              </div>
-              <ul className="rail-cards">
-                {visibleLive.map((item) => (
-                  <li key={`agent:${item.id}`} className="needrow" data-feed-item={item.id} data-feed-state={item.state}>
-                    <LiveJobCard
-                      item={item}
-                      inlineOpen={inlineOpenId === item.id}
-                      readOnly={readOnly}
-                      onToggleInline={() => setInlineOpenId((cur) => (cur === item.id ? null : item.id))}
-                      onOpen={(opener) => openFeedDetail({ kind: "feed_item", item }, opener)}
-                      onSteer={onSteerFeedItem}
-                      onCheckStatus={() => {
-                        void resources.agents.revalidate();
-                        onToast?.(t("Checked daemon status"));
-                      }}
-                      onOpenIssue={onOpenIssue ? openIssue : undefined}
-                      onAsk={onAskFeedItem}
-                    />
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          <section className="activity-section" aria-label={t("Recent activity")}>
-            <div className="activity-section-head">
-              <h3 tabIndex={-1} ref={recentHeading}>{t("Recent activity")}</h3>
-              <select
-                className="activity-filter"
-                aria-label={t("Filter recent activity")}
-                value={feedFilter}
-                onChange={(event) => setFeedFilter(event.currentTarget.value as ActivityFilter)}
-              >
-                <option value="all">{t("All updates")}</option>
-                <option value="tickets">{t("Tickets")}</option>
-                <option value="workspace">{t("Workspace")}</option>
-                {FEED_CATEGORY_ORDER.filter((entry) => entry.key !== "action").map(({ key, label }) => (
-                  <option key={key} value={key}>{t(label)}</option>
-                ))}
-              </select>
-            </div>
-            {agentNotices}
-            {recentRows.length > 0 || (feedFilter === "all" && settled.length > 0) ? (
-              <ul className="rail-cards">
-                {recentRows.map((row) => row.row)}
-                {feedFilter === "all" && settled.map(renderUnifiedTodoItem)}
-              </ul>
-            ) : !loading && agentKnown && actionSourcesKnown && (feedFilter !== "all" || decided.length === 0) && (
-              <p className="activity-empty">{t("No activity in this category yet.")}</p>
-            )}
-            {feedFilter === "all" && permissionHistory}
-            {(items.length > 0 || recentRows.length > 0) && (
-              <div className="recent-history-foot">
-                <Link href="/activity" className="activity-view-all" onClick={closeDrawerImmediate}>
-                  {t("View all")} →
-                </Link>
-              </div>
-            )}
-          </section>
+          <NeedsRailActivitySections
+            showApprovals={showApprovals}
+            approvals={approvals}
+            stagedById={stagedById}
+            expanded={expanded}
+            highlightPin={highlightPin}
+            onToggleApprovals={() => {
+              setExpanded(!expanded);
+              if (scroll.current) scroll.current.scrollTop = 0;
+            }}
+            renderApprovalItem={renderApprovalItem}
+            onReviewStaged={reviewStaged}
+            notices={notices}
+            filteredAttention={filteredAttention}
+            filteredLegacy={filteredLegacy}
+            filteredNeedsAttention={filteredNeedsAttention}
+            attentionExpanded={attentionExpanded}
+            onToggleAttention={() => setAttentionExpanded((open) => !open)}
+            renderUnifiedTodoItem={renderUnifiedTodoItem}
+            deliverySlowCount={deliverySlowCount}
+            deliveryFailures={deliveryFailures}
+            onRetryDelivery={(target, opener) => {
+              deliveryRetryOpener.current = opener;
+              managedDelivery?.refresh(target);
+            }}
+            pendingCount={count}
+            hasAnyAttention={hasAnyAttention}
+            agentKnown={agentKnown}
+            actionSourcesKnown={actionSourcesKnown}
+            liveFeedItems={liveFeedItems}
+            liveExpanded={liveExpanded}
+            onToggleLive={() => setLiveExpanded((open) => !open)}
+            inlineOpenId={inlineOpenId}
+            onToggleInline={(id) => setInlineOpenId((cur) => (cur === id ? null : id))}
+            readOnly={readOnly}
+            onOpenFeedItem={(item, opener) => openFeedDetail({ kind: "feed_item", item }, opener)}
+            onSteerFeedItem={onSteerFeedItem}
+            onCheckLiveStatus={() => {
+              void resources.agents.revalidate();
+              onToast?.(t("Checked daemon status"));
+            }}
+            onOpenIssue={onOpenIssue ? openIssue : undefined}
+            onAskFeedItem={onAskFeedItem}
+            onCloseDrawer={closeDrawerImmediate}
+            recentHeadingRef={recentHeading}
+            feedFilter={feedFilter}
+            onFeedFilterChange={setFeedFilter}
+            agentNotices={agentNotices}
+            recentRows={recentRows.map((row) => row.row)}
+            settled={settled}
+            loading={loading}
+            decidedCount={decided.length}
+            permissionHistory={permissionHistory}
+            hasFeedItems={items.length > 0}
+          />
         </div>
       </div>
     );
