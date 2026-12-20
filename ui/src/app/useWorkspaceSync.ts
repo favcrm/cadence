@@ -22,7 +22,7 @@ export interface UseWorkspaceSyncOptions {
   metaHosted: boolean;
   recheck: () => Promise<boolean>;
   subscribeVerifiedTick: SubscribeVerifiedTick;
-  issueListRef: RefObject<Resource<IssueCard[]>>;
+  issueListRef: RefObject<Resource<IssueCard[]> | null>;
   personalWantedRef: RefObject<boolean>;
   invalidatePersonal: () => void;
   onNativeStaleBuild?: (build: string | null) => void;
@@ -116,7 +116,7 @@ export function useWorkspaceSync({
       });
     void resources.projects.refresh();
     const activeIssues = issueListRef.current;
-    void activeIssues.refresh();
+    void activeIssues?.refresh();
     if (activeIssues !== resources.issues && resources.issues.observed()) void resources.issues.refresh();
     void resources.agents.refresh();
     // A remounted boot effect can follow the route's settled Overview read.

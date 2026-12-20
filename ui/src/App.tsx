@@ -210,13 +210,16 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   // distinct, and a failed refresh keeps the last good payload as stale.
   const boardProject = route.screen === "projects" && route.section === "issues" ? route.slug : null;
   const issueList = useMemo(() => boardProject === null ? resources.issues : resources.projectIssues(boardProject), [boardProject]);
-  const issueListRef = useRef(issueList);
+  // My Work owns a paged queue. Only consumers like open header search
+  // should observe the full catalog here, including during live invalidation.
+  const routeIssues = screen === "myWork" ? null : issueList;
+  const issueListRef = useRef(routeIssues);
   useEffect(() => {
-    if (issueListRef.current === issueList) return;
-    issueListRef.current = issueList;
-    void issueList.revalidate();
-  }, [issueList]);
-  const issuesState = useResource(issueList);
+    if (issueListRef.current === routeIssues) return;
+    issueListRef.current = routeIssues;
+    void routeIssues?.revalidate();
+  }, [routeIssues]);
+  const issuesState = useMaybeResource(routeIssues) ?? issueList.get();
   const projectsState = useResource(resources.projects);
   const agentsState = useResource(resources.agents);
   const rawOverviewState = useResource(resources.overview);
@@ -664,7 +667,9 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const handleLifecycleChange = useCallback(() => {
     setLifecycleVersion((v) => v + 1);
     void resources.projects.refresh();
-    void issueListRef.current.refresh();
+    // An archive or restore can settle after navigation, including while
+    // search is the only consumer or its previous catalog read is in flight.
+    cache.invalidate("issues");
     if (overviewWantedRef.current) void resources.overview.refresh();
     if (personalWanted.current) void resources.myWork.refresh();
   }, [overviewWantedRef]);

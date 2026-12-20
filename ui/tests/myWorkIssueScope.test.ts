@@ -1,0 +1,94 @@
+import type * as ReactModule from "react";
+import type * as ClientModule from "react-dom/client";
+import type * as LocaleModule from "../src/lib/locale";
+import type * as AppModule from "../src/App";
+import type * as LocationModule from "../src/lib/useLocation";
+import type * as ResourcesModule from "../src/lib/resources";
+import { assertCondition, assertEqual, installHostedDom } from "./hostedDom.fixture";
+import { streamFixture } from "./streamFixture";
+
+declare function require<T>(name: string): T;
+
+const win = installHostedDom("http://localhost/my-work", { stubMarkdown: true });
+const React = require<typeof ReactModule>("react");
+const { createRoot } = require<typeof ClientModule>("react-dom/client");
+const { LocaleProvider } = require<typeof LocaleModule>("../src/lib/locale");
+const App = require<typeof AppModule>("../src/App").default;
+const { navigate } = require<typeof LocationModule>("../src/lib/useLocation");
+const { cache } = require<typeof ResourcesModule>("../src/lib/resources");
+
+const card = {
+  id: "CAD-1", project: "cadence", title: "Catalog task", status: "doing", priority: "P2",
+  created: "2026-10-11", rev: "fixture", status_source: "file", blocked: false, container: false,
+  blocked_by: [], relates: [], refs: [], paths: [], tags: [], checks: { done: 0, total: 0 },
+  counts: { comments: 0, artifacts: 0, refs: 0 }, work: { type: "task", type_source: "implicit", weight: 1 },
+};
+const catalog: string[] = [];
+let personalTitle = "My task";
+let stream: ReadableStreamDefaultController<Uint8Array>;
+const json = (value: unknown) => Response.json(value);
+globalThis.fetch = async (input, init) => {
+  const url = new URL(String(input), "http://localhost");
+  switch (url.pathname) {
+    case "/api/meta": return json({ hosted: false, anonymous_reads: true, signed_in: false, read_only: true });
+    case "/api/stream": return new Response(new ReadableStream<Uint8Array>({
+      start(controller) { stream = controller; },
+    }), { headers: { "Content-Type": "text/event-stream" } });
+    case "/api/my-work": return json({
+      owner: "operator", issues: [{ ...card, id: "CAD-2", title: personalTitle }], total: 1, next_cursor: null,
+      counts: { active: 1, done: 0, dropped: 0, all: 1 }, status_counts: { doing: 1 }, projects: ["cadence"],
+    });
+    case "/api/issues": catalog.push(url.search); return json({ issues: [card] });
+    case "/api/projects": return json({ projects: [{ key: "cadence", prefix: "CAD", components: [], repos: [] }] });
+    case "/api/agents": return json({ agents: [], by_issue: {}, daemon: "reachable" });
+    case "/api/health": return json({ daemon: "reachable" });
+    case "/api/update/banner": return json(null);
+    default: return url.pathname.endsWith("/stream") ? streamFixture(url.pathname, undefined, init?.signal) : json({});
+  }
+};
+
+async function run() {
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const click = async (selector: string) => {
+    const button = document.querySelector<HTMLElement>(selector);
+    assertCondition(button, `missing ${selector}`);
+    await React.act(async () => button.click());
+  };
+  const expectQueue = () => assertEqual(document.querySelector(".my-work-title")?.textContent, personalTitle, "personal queue");
+  try {
+    await React.act(async () => root.render(React.createElement(LocaleProvider, null, React.createElement(App))));
+    expectQueue();
+    personalTitle = "Refreshed task";
+    await click('[aria-label="Refresh board"]');
+    expectQueue();
+    assertEqual(catalog.length, 0, "boot and refresh need only the personal queue");
+
+    await click(".header-search-icon");
+    assertEqual(catalog.length, 1, "search loads the catalog on demand");
+    assertEqual(catalog[0], "", "search is workspace-wide");
+    await React.act(async () => cache.invalidate("issues"));
+    assertEqual(catalog.length, 2, "project changes refresh the catalog while search is open");
+    await click(".header-search-scrim");
+    await React.act(async () => cache.invalidate("issues"));
+    assertEqual(catalog.length, 2, "closing search releases the last catalog subscription");
+    personalTitle = "Live task";
+    await React.act(async () => {
+      stream.enqueue(new TextEncoder().encode('event: hello\ndata: {"entities":true}\n\nevent: issue\ndata: {"op":"delete","id":"CAD-1"}\n\n'));
+    });
+    expectQueue();
+    await click('[aria-label="Refresh board"]');
+    assertEqual(catalog.length, 2, "a closed search does not require a catalog read");
+
+    await React.act(async () => navigate("/projects/cadence/issues"));
+    assertEqual(catalog.at(-1), "?project=cadence", "project navigation fetches its own list");
+    await React.act(async () => navigate("/my-work"));
+    await React.act(async () => navigate("/projects"));
+    assertEqual(catalog.length, 4, "only the project and workspace destinations needed another list");
+    assertEqual(catalog[3], "", "the workspace list resumes on leaving My Work");
+  } finally {
+    await React.act(async () => root.unmount());
+    await win.happyDOM.close();
+  }
+}
+
+void run().catch((error) => { console.error(error); throw error; });
