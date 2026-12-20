@@ -123,6 +123,7 @@ mod tests {
             blocked: false,
             children: vec![],
             blocks: vec![],
+            duplicates: vec![],
             chain: vec![],
             blocked_reason: None,
             checks_done: 0,
