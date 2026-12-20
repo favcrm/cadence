@@ -615,16 +615,18 @@ async function run() {
     catalog.length = 0;
     const firstOpen = Deferred.withResolvers<Response>();
     delayedStream = firstOpen.promise;
-    const directReady = createEventSignal();
-    const stopDirect = resources.issues.watch(() => {
-      if (!resources.issues.batchPending) directReady.emit();
-    });
     await go("/my-work");
     await React.act(async () => root.render(React.createElement(LocaleProvider, null, React.createElement(App))));
     await click(".header-search-icon");
     await typeQuery(lookup.query);
-    await directReady.wait(React.act, "lookup available without a live feed");
-    stopDirect();
+    if (resources.issues.batchPending) {
+      const directReady = createEventSignal();
+      const stopDirect = resources.issues.watch(() => {
+        if (!resources.issues.batchPending) directReady.emit();
+      });
+      await directReady.wait(React.act, "lookup available without a live feed");
+      stopDirect();
+    }
     assertCondition(result().includes("Verify ticket"), "direct hit before subscription");
     deleted = true;
     delayedStream = null;
