@@ -120,6 +120,11 @@ export class Resource<T> {
   /** Current snapshot. The object is replaced on every change. */
   get = (): ResourceState<T> => this.state;
 
+  /** Imperative actions must not act on an invalidated or superseded answer. */
+  settledData(): T | null {
+    return !this.invalid && !this.state.inFlight && this.state.status === "ok" ? this.state.data : null;
+  }
+
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => {

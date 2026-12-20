@@ -17,17 +17,20 @@ function expandIssueChanges(pending: Set<string>) {
   }
   if (!changed.size) return;
   const affected = (ref: LinkRef) => changed.has(ref.id);
+  const linked = (data: IssueDetail | null) => data?.links && Object.values(data.links).some((refs) =>
+    Array.isArray(refs) ? refs.some(affected) : refs && affected(refs),
+  );
   cache.forEachResource<IssueDetail>("issue", (resource, id) => {
     if (!id || changed.has(id) || !resource.observed()) return;
     const { data, inFlight } = resource.get();
-    // A first GET can predate this frame. Until the edges are known,
-    // invalidate coalesces changes into one trailing detail read.
-    if (!data && inFlight) {
+    if (linked(data)) {
       pending.add(`issue:${id}`);
-    } else if (data?.links && Object.values(data.links).some((refs) =>
-      Array.isArray(refs) ? refs.some(affected) : refs && affected(refs),
-    )) {
-      pending.add(`issue:${id}`);
+    } else if (inFlight) {
+      // An outstanding GET can introduce new links even on a warm refresh.
+      // Join that read; unrelated frames must not keep a slow board polling.
+      void resource.refresh().then(() => {
+        if (resource.observed() && linked(resource.settledData())) void resource.invalidate();
+      });
     }
   });
 }
@@ -66,6 +69,9 @@ export function useBoardLiveUpdates(
               (data.op === "upsert" && (card?.id !== data.id || typeof card.project !== "string"))) {
             reconcile(); return;
           }
+          // Fence a pending ID-only navigation immediately, before the batch
+          // invalidates observed details. Do not instantiate an unused store.
+          cache.peek(`issue:${data.id}`)?.markInvalid();
           applyIssueCollectionChange(data.op === "delete"
             ? { type: "delete", id: data.id }
             : { type: "upsert", card: card! });

@@ -28,13 +28,11 @@ const blockers = JSON.parse(require<{ readFileSync(path: string, encoding: strin
   .readFileSync("tests/fixtures/issue-blockers.contract.json", "utf8"));
 let linked = blockers;
 const movedTarget = createEventSignal();
-const coldStarted = createEventSignal();
 const batchFlushed = createEventSignal();
-const coldRefreshed = createEventSignal();
-const cold = (Promise as unknown as {
-  withResolvers<T>(): { promise: Promise<T>; resolve: (value: T) => void };
-}).withResolvers<Response>();
-let coldReads = 0;
+const reconciled = createEventSignal();
+let finishDetail: ((value: Response) => void) | undefined;
+let finishLegacy: ((value: Response) => void) | undefined;
+let detailReads = 0;
 let targetReads = 0;
 let refuseTarget = false;
 const ticket = (id: string, project: string, blocked_by: unknown[] = []) => ({
@@ -80,11 +78,8 @@ globalThis.fetch = async (input, init) => {
       return json({ issues: project && project !== card.project ? [] : [card] });
     }
     case "/api/issues/CAD-23":
-      if (++coldReads === 1) {
-        coldStarted.emit();
-        return cold.promise;
-      }
-      coldRefreshed.emit();
+      if (++detailReads % 2 === 1) return new Promise<Response>((resolve) => { finishDetail = resolve; });
+      reconciled.emit();
       return json(ticket("CAD-23", "cadence", []));
     case "/api/issues/LIVE-1":
       batchFlushed.emit();
@@ -95,6 +90,7 @@ globalThis.fetch = async (input, init) => {
     case "/api/issues/ALPHA-7": return json(ticket("ALPHA-7", "alpha"));
     case "/api/issues/OPS-3":
       targetReads++;
+      if (targetReads === 2) return new Promise<Response>((resolve) => { finishLegacy = resolve; });
       return refuseTarget ? Response.json({}, { status: 404 }) : json(ticket("OPS-3", "operations"));
     case "/api/issues/BETA-1":
     case "/api/issues/CAD-9":
@@ -275,30 +271,44 @@ async function run() {
     assertEqual(win.location.pathname, "/projects/cadence/issues/CAD-22", "unavailable target cannot redirect");
     refuseTarget = false;
     await React.act(async () => legacy.click());
+    assertCondition(finishLegacy, "legacy lookup is pending");
+    const deletion = (id: string) => `event: issue\ndata: ${JSON.stringify({ op: "delete", id })}\n\n`;
+    const flushDeletion = async (id: string) => {
+      // Observe a second affected ticket as a deterministic batch barrier.
+      const release = resources.issue("LIVE-1").subscribe(() => {});
+      try {
+        await React.act(async () => {
+          stream.enqueue(new TextEncoder().encode(deletion(id) + deletion("LIVE-1")));
+        });
+        await batchFlushed.wait(React.act, "target deletion flushed before the response");
+      } finally {
+        release();
+      }
+    };
+    await flushDeletion("OPS-3");
+    await React.act(async () => finishLegacy!(json(ticket("OPS-3", "old"))));
+    assertEqual(win.location.pathname, "/projects/cadence/issues/CAD-22", "deleted target's late lookup cannot redirect");
+    const retry = Array.from(document.querySelectorAll("button")).find((el) => el.textContent === "OPS-3");
+    assertCondition(retry, "legacy link remains retryable");
+    await React.act(async () => retry.click());
     assertEqual(win.location.pathname, destination, "retry opens the target's authoritative project");
     assertEqual(catalog.length, 0, "detail, live, refresh and legacy navigation never load a list");
     linked = blockers;
 
-    // Observe the target as a second pane to know when the real batch has
-    // flushed, without sleeping or invalidating the source in the test.
-    await go("/projects/cadence/issues/CAD-23");
-    await coldStarted.wait(React.act, "cold detail GET");
-    const release = resources.issue("LIVE-1").subscribe(() => {});
-    try {
+    for (const phase of ["cold", "warm"]) {
+      const before = detailReads;
+      if (phase === "cold") await go("/projects/cadence/issues/CAD-23");
+      else await click('[aria-label="Refresh board"]');
+      assertEqual(detailReads, before + 1, `${phase} detail request started`);
+      await flushDeletion("GONE-1");
       await React.act(async () => {
-        stream.enqueue(new TextEncoder().encode('event: issue\ndata: {"op":"delete","id":"LIVE-1"}\n\n'));
+        const stale = [{ id: "GONE-1", project: "old", missing: false }];
+        finishDetail!(json(ticket("CAD-23", "cadence", stale)));
       });
-      await batchFlushed.wait(React.act, "target deletion flushed before the cold response");
-      await React.act(async () => {
-        const stale = [{ id: "LIVE-1", project: "old", missing: false }];
-        cold.resolve(json(ticket("CAD-23", "cadence", stale)));
-      });
-      await coldRefreshed.wait(React.act, "source reconciles after stale detail");
-      assertEqual(coldReads, 2, "one trailing read closes the cold-load gap");
-      assertCondition(!document.querySelector('a[href="/projects/old/issues/LIVE-1"]'), "deleted target cannot persist");
+      await reconciled.wait(React.act, `${phase} source reconciles after stale detail`);
+      assertEqual(detailReads, before + 2, `one trailing read closes the ${phase} gap`);
+      assertCondition(!document.querySelector('a[href="/projects/old/issues/GONE-1"]'), "deleted target cannot persist");
       assertEqual(catalog.length, 0, "reconciliation needs no list");
-    } finally {
-      release();
     }
 
     await React.act(async () => root.render(null));

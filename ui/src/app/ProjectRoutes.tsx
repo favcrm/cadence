@@ -153,8 +153,8 @@ export function ProjectRoutes({
     const target = resources.issue(id);
     await target.refresh();
     if (request !== opening.current || generation !== privateSessionGeneration() || !privateReadsAllowed()) return;
-    const { data, status } = target.get();
-    if (status !== "ok" || data?.id !== id || !data.project) {
+    const data = target.settledData();
+    if (data?.id !== id || !data.project) {
       say("err", `${id}: ${t("Issue unavailable")}`);
       return;
     }
