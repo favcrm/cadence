@@ -115,8 +115,9 @@ export function useWorkspaceSync({
     void resources.projects.refresh();
     // Refresh visible lists, including independently mounted consumers. Unlike
     // invalidation, explicit refresh joins a request that's already in flight.
-    cache.forEachResource("issues", (list) => {
+    cache.forEachResource("issues", (list, project) => {
       if (list.observed()) void list.refresh();
+      else if (project === null) list.markInvalid();
     });
     void resources.agents.refresh();
     // A remounted boot effect can follow the route's settled Overview read.

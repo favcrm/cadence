@@ -1214,6 +1214,25 @@ impl Model {
         }
     }
 
+    /// Search needs derived views but not per-card revisions or agent strips.
+    pub(super) fn search_views(
+        &self,
+        pm: &Pm,
+        member: Option<(&BTreeSet<String>, &board::JobOutcomes, u64)>,
+    ) -> Arc<Vec<board::View>> {
+        let snap;
+        let (readable, jobs, fingerprint) = match member {
+            Some((projects, jobs, fp)) => (Some(projects), jobs, fp),
+            None => {
+                snap = self.daemon_snap();
+                (None, &snap.outcomes, snap.jobs_fp.unwrap_or(0))
+            }
+        };
+        self.fresh_tracker(&pm.dir)
+            .views(pm, None, Some((jobs, fingerprint)), readable)
+            .1
+    }
+
     /// The derived tracker (optionally one project's, derived over that
     /// project alone — as `load_all(project)` did) with job state and
     /// the agent strip.

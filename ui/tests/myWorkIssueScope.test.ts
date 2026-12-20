@@ -4,6 +4,7 @@ import type * as LocaleModule from "../src/lib/locale";
 import type * as AppModule from "../src/App";
 import type * as LocationModule from "../src/lib/useLocation";
 import type * as ResourcesModule from "../src/lib/resources";
+import type * as SessionModule from "../src/lib/privateSession";
 import { assertCondition, assertEqual, createEventSignal, installHostedDom } from "./hostedDom.fixture";
 import { streamFixture } from "./streamFixture";
 
@@ -15,7 +16,8 @@ const { createRoot } = require<typeof ClientModule>("react-dom/client");
 const { LocaleProvider } = require<typeof LocaleModule>("../src/lib/locale");
 const App = require<typeof AppModule>("../src/App").default;
 const { navigate } = require<typeof LocationModule>("../src/lib/useLocation");
-const { applyIssueReceipt, cache, resources } = require<typeof ResourcesModule>("../src/lib/resources");
+const { applyIssueReceipt, applyIssueCollectionChange, cache, resources } = require<typeof ResourcesModule>("../src/lib/resources");
+const { pausePrivateReads, allowPrivateReads } = require<typeof SessionModule>("../src/lib/privateSession");
 
 const card = {
   id: "CAD-1", project: "cadence", title: "Catalog task", status: "doing", priority: "P2",
@@ -50,6 +52,12 @@ const Deferred = Promise as unknown as {
   withResolvers<T>(): { promise: Promise<T>; resolve: (value: T) => void };
 };
 const beta = Deferred.withResolvers<Response>();
+const lookup = JSON.parse(require<{ readFileSync(path: string, encoding: string): string }>("node:fs")
+  .readFileSync("tests/fixtures/issue-search.contract.json", "utf8"));
+const searches: string[] = [];
+const late = Deferred.withResolvers<Response>();
+const paused = Deferred.withResolvers<Response>();
+let deleted = false;
 let holdBeta = true;
 let hosted = false;
 let healthReads = 0;
@@ -73,6 +81,17 @@ globalThis.fetch = async (input, init) => {
       owner: "operator", issues: [{ ...card, id: "CAD-2", title: personalTitle }], total: 1, next_cursor: null,
       counts: { active: 1, done: 0, dropped: 0, all: 1 }, status_counts: { doing: 1 }, projects: ["cadence"],
     });
+    case "/api/issue-search": {
+      const q = url.searchParams.get("q")!;
+      searches.push(q);
+      if (q === "OLD-1") return late.promise;
+      if (q === "PAUSE-1") return paused.promise;
+      if (q === "BAD-1") return json({ issues: [card] });
+      if (q === "DENY-1") return Response.json({}, { status: 403 });
+      if (q === "CAD-1") return Response.json({}, { status: 404 });
+      if (q === lookup.query && !deleted) return json(lookup.response);
+      return json({ issues: [], more: false, ambiguous: false });
+    }
     case "/api/issues": {
       catalog.push(url.search);
       const project = url.searchParams.get("project");
@@ -163,6 +182,13 @@ async function run() {
     assertCondition(button, `missing ${selector}`);
     await React.act(async () => button.click());
   };
+  const typeQuery = (query: string) => React.act(async () => {
+    const input = document.querySelector<HTMLInputElement>("#header-search-dialog input");
+    assertCondition(input, "search dialog open");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, query);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const result = () => document.querySelector("#header-search-results")?.textContent ?? "";
   const expectQueue = () => assertEqual(document.querySelector(".my-work-title")?.textContent, personalTitle, "personal queue");
   try {
     await React.act(async () => root.render(React.createElement(LocaleProvider, null, React.createElement(App))));
@@ -173,27 +199,62 @@ async function run() {
     assertEqual(catalog.length, 0, "boot and refresh need only the personal queue");
 
     await click(".header-search-icon");
-    assertEqual(catalog.length, 1, "search loads the catalog on demand");
-    assertEqual(catalog[0], "", "search is workspace-wide");
+    await typeQuery("  ");
     await React.act(async () => cache.invalidate("issues"));
-    assertEqual(catalog.length, 2, "project changes refresh the catalog while search is open");
+    assertEqual(searches.length + catalog.length, 0, "blank search never reads issues");
+    await typeQuery("OLD-1");
+    await typeQuery(lookup.query);
+    assertCondition(result().includes("CAD-42 Verify ticket"), "bounded result appears without a catalog");
+    await React.act(async () => late.resolve(json({ issues: [card], more: false, ambiguous: false })));
+    assertCondition(!result().includes(card.title), "late replies cannot replace current matches");
+    await React.act(async () => cache.invalidate("issues"));
+    assertEqual(searches.join(","), "OLD-1,cad42,cad42", "invalidation refreshes only the current query");
+    deleted = true;
+    await React.act(async () => applyIssueCollectionChange({ type: "delete", id: "CAD-42" }));
+    assertCondition(result().includes("No issues match"), "live deletion removes the hit without a list read");
+    deleted = false;
+    for (const query of ["DENY-1", "BAD-1", "x".repeat(257)]) {
+      await typeQuery(query);
+      assertCondition(result().includes("Issues could not load."), "refused and malformed searches fail closed");
+    }
+    assertEqual(catalog.length, 0, "search errors do not fetch a broader list");
+    await typeQuery("PAUSE-1");
+    await React.act(async () => pausePrivateReads());
+    await React.act(async () => paused.resolve(json(lookup.response)));
+    assertCondition(!result().includes("Verify ticket"), "revoked reads cannot restore private results");
+    await React.act(async () => allowPrivateReads());
+    await typeQuery("CAD-1");
+    assertCondition(result().includes(card.title), "a board missing search can still use its workspace catalog");
+    assertEqual(catalog[0], "", "legacy fallback is workspace-wide");
+    await typeQuery("");
     await click(".header-search-scrim");
     await React.act(async () => cache.invalidate("issues"));
-    assertEqual(catalog.length, 2, "closing search releases the last catalog subscription");
+    assertEqual(catalog.length, 1, "closing search releases the legacy subscription");
     personalTitle = "Live task";
     await React.act(async () => {
       stream.enqueue(new TextEncoder().encode('event: hello\ndata: {"entities":true}\n\nevent: issue\ndata: {"op":"delete","id":"CAD-1"}\n\n'));
     });
     expectQueue();
     await click('[aria-label="Refresh board"]');
-    assertEqual(catalog.length, 2, "a closed search does not require a catalog read");
+    assertEqual(catalog.length, 1, "a closed search does not require a catalog read");
 
     await React.act(async () => navigate("/projects/cadence/issues"));
     assertEqual(catalog.at(-1), "?project=cadence", "project navigation fetches its own list");
+    await click(".header-search-icon");
+    await typeQuery(lookup.query);
+    assertCondition(result().includes("Verify ticket"), "the project list is not a workspace catalog");
+    await click(".header-search-scrim");
     await React.act(async () => navigate("/my-work"));
     await React.act(async () => navigate("/projects"));
-    assertEqual(catalog.length, 4, "only the project and workspace destinations needed another list");
-    assertEqual(catalog[3], "", "the workspace list resumes on leaving My Work");
+    assertEqual(catalog.length, 3, "only the project and workspace destinations needed another list");
+    assertEqual(catalog.at(-1), "", "the workspace list resumes on leaving My Work");
+    const before = searches.length + catalog.length;
+    await click(".header-search-icon");
+    await typeQuery("CAD — 1");
+    assertCondition(result().includes(card.title), "a normalized ID matches the mounted workspace catalog");
+    assertEqual(searches.length + catalog.length, before, "warm search needs neither endpoint");
+    await typeQuery("");
+    await click(".header-search-scrim");
 
     const go = (path: string) => React.act(async () => navigate(path));
     catalog.length = 0;
@@ -210,11 +271,15 @@ async function run() {
     assertCondition(document.querySelector("[data-chat-scroll]"), "Home mounted without the catalog");
     await click(".header-search-icon");
     await click('[aria-label="Refresh board"]');
-    assertEqual(catalog.length, 2, "Home refresh follows the open search");
-    assertEqual(catalog[1], "", "search refresh is workspace-wide");
+    assertEqual(catalog.length, 0, "Home refresh does not activate a blank search");
+    await typeQuery(lookup.query);
+    const beforeRefresh = searches.length;
+    await click('[aria-label="Refresh board"]');
+    assertEqual(searches.length, beforeRefresh + 1, "Home refresh follows the active query");
     await click(".header-search-scrim");
     await click('[aria-label="Refresh board"]');
-    assertEqual(catalog.length, 2, "Home stops refreshing after search closes");
+    assertEqual(searches.length, beforeRefresh + 1, "Home stops refreshing after search closes");
+    assertEqual(catalog.length, 0, "Home never needed the catalog");
 
     await go("/projects/cadence");
     assertEqual(catalog.at(-1), "?project=cadence", "a project summary reads only its own work");

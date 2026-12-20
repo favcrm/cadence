@@ -29,6 +29,44 @@ fn raw_get(rig: &Rig, cookie: &str, path: &str) -> (u16, String) {
     )
 }
 
+#[test]
+fn cad3412_search_filters_private_matches_before_ranking_and_truncation() {
+    let rig = start(&[]);
+    let _keys = initialize_queue_keyring(&rig);
+    seed(&rig);
+    // Enough private matches to fill a page, plus one visible match.
+    for number in 2..=10 {
+        let id = format!("SEC-{number}");
+        let dir = rig.pm.join("secret").join(&id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("issue.md"),
+            format!(
+                "---\nid: {id}\ntitle: visible\nstatus: backlog\npriority: P2\ncreated: '2026-01-01T00:00:00Z'\n---\n"
+            ),
+        )
+        .unwrap();
+    }
+    let member = login(&rig, MEMBER, "member");
+    let owner = login(&rig, OWNER, "owner");
+    let path = "/api/issue-search?q=visible";
+    let private = get(&rig, &owner, path);
+    assert_eq!(private["issues"].as_array().unwrap().len(), 8);
+    assert_eq!(private["more"], true);
+    let visible = get(&rig, &member, path);
+    assert_eq!(visible["issues"].as_array().unwrap().len(), 1);
+    assert_eq!(visible["issues"][0]["id"], "VIS-1");
+    assert_eq!(visible["more"], false);
+    assert_eq!(
+        get(&rig, &member, "/api/issue-search?q=SEC1"),
+        json!({"issues": [], "more": false, "ambiguous": false})
+    );
+    for query in ["", "?q=%20", "?q=VIS&q=SEC", "?q=VIS&project=secret"] {
+        let path = format!("/api/issue-search{query}");
+        assert_eq!(raw_get(&rig, &member, &path).0, 400, "{path}");
+    }
+}
+
 fn send_json(rig: &Rig, method: &str, cookie: &str, path: &str, body: Value) -> (u16, String) {
     let url = format!("http://127.0.0.1:{}{path}", rig.board_port);
     let mut response = match method {
@@ -215,6 +253,8 @@ fn project_archive_hides_reads_refuses_mutations_and_restores_cleanly() {
     assert_eq!(status, 200);
     assert!(!active_issues.contains("VIS-1"), "{active_issues}");
     assert!(!active_issues.contains("VIS-2"), "{active_issues}");
+    let search = get(&rig, &owner, "/api/issue-search?q=VIS-1");
+    assert_eq!(search["issues"], json!([]), "{search}");
 
     let (status, overview_body) = raw_get(&rig, &owner, "/api/overview");
     assert_eq!(status, 200);

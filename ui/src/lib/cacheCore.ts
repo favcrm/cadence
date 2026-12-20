@@ -99,6 +99,7 @@ export class Resource<T> {
   /** Server answered 501 Not Implemented: do not retry via invalidate/revalidate. */
   private notImplemented = false;
   private readonly listeners = new Set<() => void>();
+  private watchers?: Set<() => void>;
   private readonly fetcher: () => Promise<T>;
   private readonly isEmpty: (data: T) => boolean;
   private readonly freshMs: number;
@@ -130,6 +131,13 @@ export class Resource<T> {
     return () => {
       if (this.listeners.delete(listener) && this.discardWhenUnused && !this.observed()) this.reset();
     };
+  };
+
+  /** Follow changes without causing fetches or keeping an unused payload alive. */
+  watch = (listener: () => void): (() => void) => {
+    const watchers = this.watchers ??= new Set();
+    watchers.add(listener);
+    return () => { watchers.delete(listener); };
   };
 
   /** Whether any component is subscribed. */
@@ -213,6 +221,7 @@ export class Resource<T> {
       return;
     }
     this.invalid = true;
+    if (this.watchers?.size) this.set({});
   };
 
   /**
@@ -302,6 +311,7 @@ export class Resource<T> {
   private set(patch: Partial<ResourceState<T>>): void {
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
+    if (this.watchers) for (const listener of this.watchers) listener();
   }
 }
 

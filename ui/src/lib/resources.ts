@@ -627,6 +627,7 @@ export function applyIssueCollectionChange(change: IssueCollectionChange): void 
     const { data } = resource.get();
     if (data === null) {
       if (!removes && resource.observed()) void resource.invalidate();
+      else if (project === null && !resource.observed()) resource.markInvalid();
       return;
     }
     const index = data.findIndex((card) => card.id === id);
