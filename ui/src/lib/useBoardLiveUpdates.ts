@@ -6,7 +6,25 @@ import { LiveUpdates, patchRows } from "./liveUpdates";
 import { noteMasterChanged } from "./masterChanged";
 import { applyIssueCollectionChange, cache, resources, type MyWorkList } from "./resources";
 import { buildChanged, serverBuild, subscribeSse, UI_BUILD } from "./sse";
-import type { Agent, AgentsPayload, IssueCard } from "./types";
+import type { Agent, AgentsPayload, IssueCard, IssueDetail, LinkRef } from "./types";
+
+// A linked target can move or change title without changing the source card.
+// Expand a burst once, only for open details and only from the original events.
+function expandIssueChanges(pending: Set<string>) {
+  const changed = new Set<string>();
+  for (const key of pending) {
+    if (key.startsWith("issue:")) changed.add(key.slice(6));
+  }
+  if (!changed.size) return;
+  const affected = (ref: LinkRef) => changed.has(ref.id);
+  cache.forEachResource<IssueDetail>("issue", (resource, id) => {
+    if (!id || changed.has(id) || !resource.observed()) return;
+    const links = resource.get().data?.links;
+    if (links && Object.values(links).some((refs) =>
+      Array.isArray(refs) ? refs.some(affected) : refs && affected(refs),
+    )) pending.add(`issue:${id}`);
+  });
+}
 
 export function useBoardLiveUpdates(
   reconcile: () => void,
@@ -21,6 +39,7 @@ export function useBoardLiveUpdates(
   useEffect(() => {
     const updates = new LiveUpdates({
       resync: reconcile,
+      expandIssueChanges,
       onDegraded: setPartialUpdates,
       invalidate: (key) => {
         // Main refetches the lane store when a frame names issue, agents,

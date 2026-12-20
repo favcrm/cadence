@@ -4,7 +4,7 @@ import type * as LocaleModule from "../src/lib/locale";
 import type * as AppModule from "../src/App";
 import type * as LocationModule from "../src/lib/useLocation";
 import type * as ResourcesModule from "../src/lib/resources";
-import { assertCondition, assertEqual, installHostedDom } from "./hostedDom.fixture";
+import { assertCondition, assertEqual, createEventSignal, installHostedDom } from "./hostedDom.fixture";
 import { streamFixture } from "./streamFixture";
 
 declare function require<T>(name: string): T;
@@ -27,6 +27,7 @@ const catalog: string[] = [];
 const blockers = JSON.parse(require<{ readFileSync(path: string, encoding: string): string }>("node:fs")
   .readFileSync("tests/fixtures/issue-blockers.contract.json", "utf8"));
 let linked = blockers;
+const movedTarget = createEventSignal();
 let targetReads = 0;
 let refuseTarget = false;
 const ticket = (id: string, project: string, blocked_by = []) => ({
@@ -71,7 +72,9 @@ globalThis.fetch = async (input, init) => {
       }
       return json({ issues: project && project !== card.project ? [] : [card] });
     }
-    case "/api/issues/CAD-22": return json(ticket("CAD-22", "cadence", linked));
+    case "/api/issues/CAD-22":
+      if (linked[0].project === "reassigned") movedTarget.emit();
+      return json(ticket("CAD-22", "cadence", linked));
     case "/api/issues/ALPHA-7": return json(ticket("ALPHA-7", "alpha"));
     case "/api/issues/OPS-3":
       targetReads++;
@@ -238,7 +241,12 @@ async function run() {
     assertCondition(document.body.textContent?.includes("GHOST-9"), "missing blocker is identified");
     assertCondition(!Array.from(document.querySelectorAll("a,button")).some((el) => el.textContent === "GHOST-9"), "missing blocker is inert");
     linked = [{ ...blockers[0], project: "reassigned" }];
-    await React.act(async () => cache.invalidate("issue"));
+    await React.act(async () => {
+      const moved = { ...card, id: "OPS-3", project: "reassigned" };
+      const event = JSON.stringify({ op: "upsert", id: moved.id, issue: moved });
+      stream.enqueue(new TextEncoder().encode(`event: hello\ndata: {"entities":true}\n\nevent: issue\ndata: ${event}\n\n`));
+    });
+    await movedTarget.wait(React.act, "a target-only live frame refreshes the source");
     assertCondition(document.querySelector('a[href="/projects/reassigned/issues/OPS-3"]'), "live detail replaces the link");
     linked = [{ ...blockers[0], project: undefined }];
     await click('[aria-label="Refresh board"]');

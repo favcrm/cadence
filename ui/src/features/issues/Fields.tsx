@@ -92,6 +92,9 @@ export function Fields({
     .map((issue) => ({ value: issue.id, label: `${issue.id} · ${issue.title}` })),
     [epicState?.data, detail.project, detail.id, detail.parent]);
   const parentRef = detail.links?.parent;
+  const currentParent = detail.parent && epicState?.data?.find(
+    (issue) => issue.id === detail.parent && issue.project === detail.project,
+  );
   const parentLabel = parentRef && !parentRef.missing && parentRef.id === detail.parent && parentRef.title
     ? `${detail.parent} · ${parentRef.title}`
     : detail.parent;
@@ -327,7 +330,10 @@ export function Fields({
           options={[
             { value: "", label: t("None") },
             // Keep the active option stable when the asynchronous choices arrive.
-            ...(detail.parent ? [{ value: detail.parent, label: parentLabel ?? detail.parent }] : []),
+            ...(detail.parent ? [{
+              value: detail.parent,
+              label: currentParent ? `${detail.parent} · ${currentParent.title}` : parentLabel ?? detail.parent,
+            }] : []),
             ...epicChoices,
           ]}
           onChange={setEpic}

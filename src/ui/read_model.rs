@@ -1205,6 +1205,16 @@ impl Model {
         self.board_with(pm, project, &snap, None, None)
     }
 
+    /// CLI and write replies also hydrate neighboring tickets. Apply project
+    /// access before deriving inverse links or building the detail index.
+    pub(super) fn reply_board(&self, pm: &Pm, policy_actor: &str) -> BoardRead {
+        if policy_actor == "operator" {
+            return self.board(pm, None);
+        }
+        let readable = super::project_policy::readable(pm, policy_actor);
+        self.board_with(pm, None, &self.daemon_snap(), Some(&readable), None)
+    }
+
     /// Restrict raw issues before deriving relationships, roll-ups and card counts.
     pub(super) fn board_readable(
         &self,

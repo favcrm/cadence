@@ -152,6 +152,7 @@ pub(crate) fn write_reply(
     id: &str,
     out: Value,
     created: bool,
+    policy_actor: &str,
 ) -> HttpResp {
     if out.get("conflict").is_some() {
         let mut body = out.clone();
@@ -169,7 +170,7 @@ pub(crate) fn write_reply(
         };
         body["error"] = json!(msg);
         // The fresh card lets the caller resync on the spot.
-        if let Ok((card, _)) = issue_payloads(pm, state_dir, id) {
+        if let Ok((card, _)) = issue_payloads(pm, state_dir, id, policy_actor) {
             body["card"] = card;
         }
         let bytes = serde_json::to_vec_pretty(&body).unwrap_or_default();
@@ -177,7 +178,7 @@ pub(crate) fn write_reply(
         resp.add_header(Header::from_bytes("Content-Type", "application/json").unwrap());
         return resp;
     }
-    match issue_payloads(pm, state_dir, id) {
+    match issue_payloads(pm, state_dir, id, policy_actor) {
         Ok((card, detail)) => {
             let warnings = out.get("warnings").cloned().unwrap_or(json!([]));
             let mut body = json!({"issue": detail, "card": card, "warnings": warnings});
