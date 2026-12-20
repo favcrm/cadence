@@ -64,7 +64,13 @@ async function main() {
       });
     if (path === "/api/document-types")
       return json({ capability: DOCUMENT_CAPABILITY, baseline: { stages: [], requireApproval: true, approver: null, archiveAfterDays: 30, recipientNote: "" }, types: [] });
-    if (path.startsWith("/api/documents?")) return json({ documents: [] });
+    if (path.startsWith("/api/documents?")) return json({ documents: url.searchParams.get("archived") === "1" ? [{
+      file: { id: "memo", version: 1, kind: "md", title: "Draft memo", label: "Memo", customer: "", bytes: 80,
+        digest: "fixture", created: "2026-11-10T08:00:00Z", issue: "ACME-2", project: "acme", shared: false },
+      document: { type: "memo", stage: "archived", submittedVersion: null, approvedVersion: null, selfApproved: false,
+        deliveredVersion: null, deliveredAt: null, archivedAt: Date.UTC(2026, 10, 12, 8), rev: 1 },
+    }] : [] });
+    if (path === "/api/issues/ACME-2") return json({ error: "Offline" }, 503);
     if (path === "/api/team/members") return json({ members: [] });
     if (path === "/api/issues" || path.startsWith("/api/issues?")) return json({ issues: [] });
     if (path === "/api/projects") return json({ projects: [] });
@@ -130,6 +136,15 @@ async function main() {
   await settle(() => assert(host.textContent?.includes("No documents to show"), "the screen mounts on /documents"), "hosted screen");
   assert(requests.includes("/api/documents?archived=0"), "the screen lists active documents");
   equal(probes(), 1, "opening the screen does not probe again");
+  await go("/documents?archived=1");
+  const chip = () => host.querySelector<HTMLButtonElement>('[data-document-issue="ACME-2"]');
+  await settle(() => assert(chip(), "document has a linked ticket"), "archived document");
+  await React.act(async () => { chip()!.click(); });
+  await settle(() => {
+    assert(document.body.textContent?.includes("Could not load this item"), "linked detail failed");
+    assert(document.querySelector('a[href="/projects/acme/issues/ACME-2"]'), "the workspace document supplies the ticket project");
+  }, "workspace document recovery");
+  assert(!requests.some((path) => /^\/api\/issues(?:\?|$)/.test(path)), "workspace documents never need the catalog");
   await go("/projects/acme");
   await settle(() => assert(projectTab(), "an available probe shows the Documents project section tab"), "hosted project tab");
   await go("/projects/acme/documents");

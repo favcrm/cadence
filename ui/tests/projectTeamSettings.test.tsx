@@ -190,6 +190,9 @@ async function main() {
       "http://localhost",
     );
     const method = init?.method ?? "GET";
+    if (url.pathname === "/api/issues" && url.search === "?project=alpha" && method === "GET") {
+      return json({ issues: [] });
+    }
     if (url.pathname === "/api/projects" && method === "GET") {
       return json({ projects: [projectMeta] });
     }

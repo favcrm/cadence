@@ -11,7 +11,7 @@ import type { ProjectSettingsTab } from "../../lib/router";
 import type { Project, ProjectLifecycle } from "../../lib/types";
 import { privateSessionGeneration } from "../../lib/privateSession";
 import { resources } from "../../lib/resources";
-import { useQuery } from "../../lib/useResource";
+import { useMaybeResource, useQuery } from "../../lib/useResource";
 import { useLocale } from "../../lib/locale";
 import {
   readTeamMembers,
@@ -99,7 +99,6 @@ export default function ProjectSettings({
   tab,
   onSelectTab,
   onToast,
-  openIssuesCount,
   onLifecycleChange,
 }: {
   project: string;
@@ -115,7 +114,6 @@ export default function ProjectSettings({
   tab?: ProjectSettingsTab;
   onSelectTab?: (tab: ProjectSettingsTab) => void;
   onToast: (text: string) => void;
-  openIssuesCount?: number;
   onLifecycleChange?: (lifecycle: ProjectLifecycle) => void;
 }) {
   const { t, formatNumber } = useLocale();
@@ -161,6 +159,18 @@ export default function ProjectSettings({
   const version = view.kind === "recorded" ? view.revision : -1;
   const effectiveTab: ProjectSettingsTab =
     hosted !== true && activeTab === "review" ? "general" : activeTab;
+  // Only an active project's archive warning needs a count. An unavailable
+  // lifecycle, the Restore form, and other tabs must not keep a list alive.
+  const needsCount = effectiveTab === "general" && lifecycle.kind === "ready" &&
+    lifecycle.data.project === project && !lifecycle.data.archived && !archived;
+  const archiveWork = useMemo(() => needsCount ? resources.projectIssues(project) : null, [needsCount, project]);
+  const work = useMaybeResource(archiveWork);
+  useEffect(() => { void archiveWork?.revalidate(); }, [archiveWork]);
+  const retryWork = () => void archiveWork?.refresh();
+  const openIssuesCount = useMemo(() => work?.data?.reduce((count, card) =>
+    card.project === project && !card.container && card.status !== "done" && card.status !== "dropped"
+      ? count + 1 : count, 0), [work?.data, project]);
+  const workUnavailable = openIssuesCount === undefined || work?.status === "stale";
   const agentGrantsSupported =
     hosted === true &&
     (view.kind === "recorded"
@@ -1371,9 +1381,18 @@ export default function ProjectSettings({
                       "Archive this project to hide it from active views and freeze writes while keeping existing issues readable.",
                     )}
                   </p>
-                  {(openIssuesCount ?? 0) > 0 && (
+                  {work && (
+                    <ResourceGate state={work} loading="Reading project work…" failed="Project work could not be loaded" onRetry={retryWork} />
+                  )}
+                  {work?.status === "stale" && (
+                    <div role="status">
+                      <StaleChip state={work} />
+                      <button type="button" className="lnk ml-2" onClick={retryWork}>{t("retry")}</button>
+                    </div>
+                  )}
+                  {openIssuesCount !== undefined && openIssuesCount > 0 && (
                     <p className="mt-3 text-label text-warn" role="status">
-                      {formatNumber(openIssuesCount ?? 0)} {t("open issues remain in this project. Idle open issues will stay read-only while archived.")}
+                      {formatNumber(openIssuesCount)} {t("open issues remain in this project. Idle open issues will stay read-only while archived.")}
                     </p>
                   )}
                   {lifecycle.data.blockers.length > 0 && (
@@ -1405,7 +1424,7 @@ export default function ProjectSettings({
                       <button
                         type="button"
                         className="btn"
-                        disabled={lifecycleBusy || lifecycle.data.blockers.length > 0}
+                        disabled={lifecycleBusy || workUnavailable || lifecycle.data.blockers.length > 0}
                         onClick={() => {
                           setConfirmOpen(true);
                           setConfirmInput("");
@@ -1438,6 +1457,7 @@ export default function ProjectSettings({
                           className="btn btn-primary"
                           disabled={
                             lifecycleBusy ||
+                            workUnavailable ||
                             confirmInput.trim() !== project ||
                             lifecycle.data.blockers.length > 0
                           }

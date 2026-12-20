@@ -162,6 +162,30 @@ export default function App() {
   );
 }
 
+// Contextual consumers (search, Home cards, canvas and the archive warning)
+// subscribe independently. Workspace refresh follows actual subscribers.
+function routeIssueScope(route: Route, threadsOn: boolean, milestonesOn: boolean): "none" | "project" | "workspace" {
+  if (route.screen === "issue" || route.screen === "agents") return "workspace";
+  if (route.screen === "threads") return threadsOn ? "workspace" : "none";
+  if (route.screen !== "projects" || route.archived) return "none";
+  switch (route.section) {
+    case "milestones":
+      return milestonesOn ? "project" : "none";
+    case "overview":
+    case "issues":
+      return route.slug === null ? "workspace" : "project";
+    case "plan":
+    case "epics": // Resolve children across the workspace.
+      return "workspace";
+    default:
+      return "none";
+  }
+}
+
+const pendingArchive: ResourceState<IssueCard[]> = {
+  status: "loading", data: null, error: null, inFlight: true, asOf: null,
+};
+
 /** All private routes, subscriptions and effects live below read admission. */
 function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   meta: Meta;
@@ -208,18 +232,10 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const [query, setQuery] = useState("");
   // Per-resource state (lib/cache.ts): loading, failed and empty stay
   // distinct, and a failed refresh keeps the last good payload as stale.
-  const boardProject = route.screen === "projects" && route.section === "issues" ? route.slug : null;
-  const issueList = useMemo(() => boardProject === null ? resources.issues : resources.projectIssues(boardProject), [boardProject]);
-  // My Work owns a paged queue. Only consumers like open header search
-  // should observe the full catalog here, including during live invalidation.
-  const routeIssues = screen === "myWork" ? null : issueList;
-  const issueListRef = useRef(routeIssues);
-  useEffect(() => {
-    if (issueListRef.current === routeIssues) return;
-    issueListRef.current = routeIssues;
-    void routeIssues?.revalidate();
-  }, [routeIssues]);
-  const issuesState = useMaybeResource(routeIssues) ?? issueList.get();
+  const milestonesOn = boardSupports(meta, "milestones");
+  const workConversationsOn = boardSupports(meta, "work_conversations");
+  const humanThreadsOn = boardSupports(meta, "human_threads");
+  const issueScope = routeIssueScope(route, workConversationsOn || humanThreadsOn, milestonesOn);
   const projectsState = useResource(resources.projects);
   const agentsState = useResource(resources.agents);
   const rawOverviewState = useResource(resources.overview);
@@ -238,7 +254,6 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const decisionsOn = ownerDecisionsOn(meta);
   const decisions = useDecisions(decisionsOn);
   const templatePendingCount = useHostedTemplatePendingCount();
-  const issues = issuesState.data ?? [];
   const projects = projectsState.data ?? [];
   const agents = agentsState.data;
   const [updateBanner, setUpdateBanner] = useState<UpdateBanner | null>(null);
@@ -260,11 +275,8 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const effectiveOrigin: WorkItemOrigin = workOrigin ??
     (screen === "home" ? "home" : screen === "myWork" ? "myWork" : screen === "threads" ? "threads" : "issue");
   const myWorkOn = boardSupports(meta, "my_work");
-  const milestonesOn = boardSupports(meta, "milestones");
   const milestonesReady = meta !== null && milestonesOn;
   const workflowsOn = boardSupports(meta, "workflows");
-  const workConversationsOn = boardSupports(meta, "work_conversations");
-  const humanThreadsOn = boardSupports(meta, "human_threads");
   const credentialRequestsOn = boardSupports(meta, "credential_requests");
   const automaticUpdatesOn = boardSupports(meta, "app_automatic_updates");
   // Visibility only. The AOS-776 tenant independently authorizes each POST.
@@ -349,13 +361,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     loading: boolean;
     error: string | null;
   }>({ supported: true, projects: null, loading: false, error: null });
-  const [archivedIssuesState, setArchivedIssuesState] = useState<ResourceState<IssueCard[]>>({
-    status: "loading",
-    data: null,
-    error: null,
-    inFlight: false,
-    asOf: null,
-  });
+  const [archive, setArchive] = useState<{ project: string; state: ResourceState<IssueCard[]> } | null>(null);
 
   const onProjectsIndex = route.screen === "projects" && route.slug === null && route.section === "overview";
   const viewedProjectSlug =
@@ -405,40 +411,51 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     viewedProjectMissingFromActive &&
     (archivedProjectsState.projects?.some((p) => p.key === viewedProjectSlug) ?? false);
 
+  const boardProject = issueScope === "project" && route.screen === "projects" ? route.slug : null;
+  const issueList = useMemo(() => boardProject === null ? resources.issues : resources.projectIssues(boardProject), [boardProject]);
+  const routeIssues = issueScope === "none" || (viewedProjectArchived && route.screen === "projects") ? null : issueList;
+  // Initial reads belong to workspace boot, which prioritizes deep-linked details.
+  const previousList = useRef(routeIssues);
   useEffect(() => {
-    if (!viewedProjectArchived || !viewedProjectSlug) return;
+    if (previousList.current === routeIssues) return;
+    previousList.current = routeIssues;
+    void routeIssues?.revalidate();
+  }, [routeIssues]);
+  const issuesState = useMaybeResource(routeIssues) ?? issueList.get();
+  const issues = issuesState.data ?? [];
+
+  const archiveProject = viewedProjectArchived && issueScope !== "none" ? viewedProjectSlug : null;
+  const archivedIssuesState = archive?.project === archiveProject ? archive.state : pendingArchive;
+  useEffect(() => {
+    if (!archiveProject) return;
     let active = true;
-    setArchivedIssuesState((prev) => ({
-      ...prev,
-      status: prev.data ? prev.status : "loading",
-      inFlight: true,
-      error: null,
+    setArchive((prev) => ({
+      project: archiveProject,
+      state: prev?.project === archiveProject && prev.state.data
+        ? { ...prev.state, inFlight: true }
+        : pendingArchive,
     }));
-    api
-      .archivedProjectIssues(viewedProjectSlug)
-      .then((res) => {
-        if (!active) return;
-        setArchivedIssuesState({
-          status: res.issues.length === 0 ? "empty" : "ok",
-          data: res.issues,
-          error: null,
-          inFlight: false,
-          asOf: Date.now(),
-        });
-      })
-      .catch((e: unknown) => {
-        if (!active) return;
-        setArchivedIssuesState((prev) => ({
-          ...prev,
-          status: prev.data ? prev.status : "failed",
-          inFlight: false,
-          error: e instanceof Error ? e.message : "Could not load archived issues",
-        }));
+    api.archivedProjectIssues(archiveProject).then(({ issues }) => {
+      if (!active) return;
+      setArchive({
+        project: archiveProject,
+        state: { status: issues.length ? "ok" : "empty", data: issues, error: null, inFlight: false, asOf: Date.now() },
       });
-    return () => {
-      active = false;
-    };
-  }, [viewedProjectArchived, viewedProjectSlug, lifecycleVersion]);
+    }).catch((e: unknown) => {
+      if (!active) return;
+      setArchive((prev) => {
+        const state = prev?.project === archiveProject ? prev.state : pendingArchive;
+        return {
+          project: archiveProject,
+          state: {
+            ...state, status: state.data ? "stale" : "failed", inFlight: false,
+            error: e instanceof Error ? e.message : "Could not load archived issues",
+          },
+        };
+      });
+    });
+    return () => { active = false; };
+  }, [archiveProject, lifecycleVersion]);
 
   const viewedProjectPolicyResource = useMemo(
     () => (hostedBoard && viewedProjectSlug ? resources.projectPolicy(viewedProjectSlug) : null),
@@ -622,7 +639,6 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     metaHosted: meta?.hosted === true,
     recheck,
     subscribeVerifiedTick,
-    issueListRef,
     personalWantedRef: personalWanted,
     invalidatePersonal,
     onNativeStaleBuild: hostedBoard ? undefined : setNativeStaleBuild,
@@ -732,6 +748,17 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     invalidatePersonal,
     say,
   });
+  // Keep the explicit opener's project through a slow or failed detail read.
+  // A pasted ?issue= has no such provenance, even on a project page.
+  const [rowSelection, setRowSelection] = useState<{ id: string; project: string } | null>(null);
+  const openRowIssue = useCallback((id: string, project?: string | null) => {
+    setRowSelection(project ? { id, project } : null);
+    openIssue(id);
+  }, [openIssue]);
+  useEffect(() => {
+    if (rowSelection && rowSelection.id !== openId) setRowSelection(null);
+  }, [openId, rowSelection]);
+
   // CAD-561: the draining banner. Cheap (the daemon's own view), polled
   // board-wide so an update is visible on every page, not only Settings.
   // Reads never overlap: the next one is scheduled after the last settles.
@@ -1181,7 +1208,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           stagedActions={decisions.rows}
           hrefFor={hrefFor}
           goRoute={goRoute}
-          openIssue={openIssue}
+          openIssue={openRowIssue}
           moveIssue={moveIssue}
           applyWrite={applyWrite}
           writeError={writeError}
@@ -1237,7 +1264,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           hrefFor={hrefFor}
           filterHref={filterHref}
           goRoute={goRoute}
-          openIssue={openIssue}
+          openIssue={openRowIssue}
           writeError={writeError}
           reload={reload}
           refresh={refresh}
@@ -1295,9 +1322,12 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           } : undefined}
           {...(() => {
             const fromDetail = detailState?.data?.id === openId ? detailState.data.project : null;
-            const fromCard = personalState?.data?.issues.find((row) => row.id === openId)?.project
-              ?? issues.find((i) => i.id === openId)?.project ?? null;
-            const key = fromDetail ?? fromCard ?? (project !== "all" ? project : null);
+            const fromDecision = decision && homeNeedIssueId(decision.need) === openId ? decision.need.project : null;
+            const fromRow = rowSelection?.id === openId ? rowSelection.project : null;
+            const key = fromDetail ?? fromDecision ?? fromRow
+              ?? personalState?.data?.issues.find((row) => row.id === openId)?.project
+              ?? archivedIssuesState.data?.find((card) => card.id === openId)?.project
+              ?? issues.find((card) => card.id === openId)?.project;
             return {
               href: key ? issuePath(key, openId) : null,
               projectRepos: key ? projects.find((p) => p.key === key)?.repos ?? null : null,

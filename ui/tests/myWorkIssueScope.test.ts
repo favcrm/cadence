@@ -25,12 +25,26 @@ const card = {
 };
 const catalog: string[] = [];
 let personalTitle = "My task";
+const archived = ["alpha", "beta"].map((key) => ({ key, prefix: key.toUpperCase(), components: [], repos: [], archived: true }));
+const beta = (Promise as unknown as {
+  withResolvers<T>(): { promise: Promise<T>; resolve: (value: T) => void };
+}).withResolvers<Response>();
+let holdBeta = true;
+let hosted = false;
+let healthReads = 0;
 let stream: ReadableStreamDefaultController<Uint8Array>;
 const json = (value: unknown) => Response.json(value);
 globalThis.fetch = async (input, init) => {
   const url = new URL(String(input), "http://localhost");
   switch (url.pathname) {
-    case "/api/meta": return json({ hosted: false, anonymous_reads: true, signed_in: false, read_only: true });
+    case "/api/meta": return json(hosted ? {
+      hosted: true, signed_in: true, read_only: true, operator: true,
+      session: {
+        id: "scope", origin: "public", created: 1700000000, last_used: 1700000000,
+        idle_expires_at: 4102444800, expires_at: 4102444800, user_agent: "test",
+        user: { sub: "scope", handle: "scope", name: "Scope", email: "scope@example.test", role: "operator" },
+      },
+    } : { hosted: false, anonymous_reads: true, signed_in: false, read_only: true });
     case "/api/stream": return new Response(new ReadableStream<Uint8Array>({
       start(controller) { stream = controller; },
     }), { headers: { "Content-Type": "text/event-stream" } });
@@ -38,10 +52,58 @@ globalThis.fetch = async (input, init) => {
       owner: "operator", issues: [{ ...card, id: "CAD-2", title: personalTitle }], total: 1, next_cursor: null,
       counts: { active: 1, done: 0, dropped: 0, all: 1 }, status_counts: { doing: 1 }, projects: ["cadence"],
     });
-    case "/api/issues": catalog.push(url.search); return json({ issues: [card] });
-    case "/api/projects": return json({ projects: [{ key: "cadence", prefix: "CAD", components: [], repos: [] }] });
+    case "/api/issues": {
+      catalog.push(url.search);
+      const project = url.searchParams.get("project");
+      if (url.searchParams.has("archived")) {
+        if (project === "beta" && holdBeta) return beta.promise;
+        return json({ issues: [{ ...card, project, id: `${project?.toUpperCase()}-1`, title: `${project} task` }] });
+      }
+      return json({ issues: project && project !== card.project ? [] : [card] });
+    }
+    case "/api/issues/BETA-1":
+    case "/api/issues/CAD-9":
+    case "/api/issues/OTHER-1": return Response.json({ error: "offline" }, { status: 503 });
+    case "/api/projects/cadence/timeline": return json({
+      project: "cadence", recording_since: null, next_before: null,
+      events: [{ id: "event", kind: "created", ticket: "CAD-9", title: "Timeline work", at: "2026-10-11T00:00:00Z" }],
+    });
+    case "/api/projects/beta/lifecycle": return json({ project: "beta", archived: true, blockers: [], revision: 1 });
+    case "/api/threads/master": return json({ thread: null, entries: [], more_before: false });
+    case "/api/overview": return json({ needs_me: [], projects: [], drift: {}, github: { state: "ok" }, daemon: { reachable: true } });
+    case "/api/apps": return json({ apps: [] });
+    case "/api/apps/cadence/news": return json({
+      project: "cadence", name: "news", title: "News", approved: true, approval: "approved",
+      team: {}, connections: [], workflows: [],
+    });
+    case "/api/apps/cadence/news/runs": return json({ runs: [{
+      epic: "CAD-8", title: "News run", status: "doing", workflow: "news/write",
+      plan: { state: "approved", tickets: [{ id: "CAD-7", title: "Draft", status: "doing" }],
+        progress: { done_weight: 0, total_weight: 1, ratio: 0, counts: {} } },
+    }] });
+    case "/api/issues/CAD-8": return Response.json({ error: "offline" }, { status: 503 });
+    case "/api/app-installations": return json([]);
+    case "/api/app-requests": return json({ requests: [] });
+    case "/api/app-home": return json({ installations: [] });
+    case "/api/app-favorites": return json({ owner: "operator", favorites: [], is_default: false });
+    case "/api/app-catalog": return json({ catalog: [] });
+    case "/api/settings/agents": return json({
+      read_only: true, revision: "1", catalogs: {}, observations: { harnesses: {}, models: {}, profiles: {} },
+      config: { harnesses: [], providers: [], models: [], profiles: [], pins: [], scope: {}, roleDefaults: {} },
+    });
+    case "/api/projects/cadence/review-workflow": return json({
+      project: "cadence", state: "not_stored", revision: null, repos: [], delivery: null,
+      assigned_reviews: null, review_workflow: null, profiles: [], my_role: "workspace_owner", can_manage: true,
+    });
+    case "/api/projects/cadence/lifecycle": return json({
+      project: "cadence", archive_capability: "cad2255.project-archive.v1", archived: false, blockers: [], revision: 1,
+    });
+    case "/api/wiki/ls": return json({ path: "", kind: "dir", entries: [] });
+    case "/api/milestones": return json({ milestones: [] });
+    case "/api/projects": return json({ projects: url.searchParams.has("archived")
+      ? archived : [{ key: "cadence", prefix: "CAD", components: [], repos: [] }] });
     case "/api/agents": return json({ agents: [], by_issue: {}, daemon: "reachable" });
-    case "/api/health": return json({ daemon: "reachable" });
+    case "/api/health": healthReads++; return json({ daemon: "reachable" });
     case "/api/update/banner": return json(null);
     default: return url.pathname.endsWith("/stream") ? streamFixture(url.pathname, undefined, init?.signal) : json({});
   }
@@ -85,6 +147,96 @@ async function run() {
     await React.act(async () => navigate("/projects"));
     assertEqual(catalog.length, 4, "only the project and workspace destinations needed another list");
     assertEqual(catalog[3], "", "the workspace list resumes on leaving My Work");
+
+    const go = (path: string) => React.act(async () => navigate(path));
+    catalog.length = 0;
+    for (const path of ["/", "/settings", "/wiki", "/apps", "/projects/cadence/timeline",
+      "/projects/cadence/settings?tab=team", "/projects?archived=1"]) {
+      await go(path);
+      await click('[aria-label="Refresh board"]');
+      await React.act(async () => cache.invalidate("issues"));
+      assertEqual(catalog.length, 0, `${path} releases the list even on refresh and invalidation`);
+      assertCondition(!document.body.textContent?.includes("Something went wrong"), `${path} rendered without a route error`);
+    }
+
+    await go("/");
+    assertCondition(document.querySelector("[data-chat-scroll]"), "Home mounted without the catalog");
+    await click(".header-search-icon");
+    await click('[aria-label="Refresh board"]');
+    assertEqual(catalog.length, 2, "Home refresh follows the open search");
+    assertEqual(catalog[1], "", "search refresh is workspace-wide");
+    await click(".header-search-scrim");
+    await click('[aria-label="Refresh board"]');
+    assertEqual(catalog.length, 2, "Home stops refreshing after search closes");
+
+    await go("/projects/cadence");
+    assertEqual(catalog.at(-1), "?project=cadence", "a project summary reads only its own work");
+    assertCondition(document.querySelector(".project-focus-title")?.textContent === card.title, "project summary shows the ticket");
+    await go("/projects/cadence?issue=OTHER-1");
+    assertCondition(document.body.textContent?.includes("Could not load this item"), "cross-project detail failed");
+    assertCondition(!document.querySelector('a[href="/projects/cadence/issues/OTHER-1"]'), "unrelated project cannot supply the issue link");
+    await go("/projects/cadence/settings?tab=team");
+    catalog.length = 0;
+    await go("/projects/cadence/settings?tab=review");
+    assertEqual(catalog.join(","), "?project=cadence", "native Review falls back to General and resumes project reads");
+    await go("/projects/cadence/settings");
+    catalog.length = 0;
+    await click('[aria-label="Refresh board"]');
+    assertEqual(catalog.join(","), "?project=cadence", "refresh loads only the project's archive counts");
+    assertCondition(document.body.textContent?.includes("1 open issues remain"), "the archive warning counts active tickets");
+    await go("/projects");
+    assertEqual(catalog.at(-1), "", "the workspace summary restores all projects");
+
+    catalog.length = 0;
+    await go("/apps/cadence/news");
+    await click('[data-run="CAD-8"] button');
+    assertCondition(document.querySelector('a[href="/projects/cadence/issues/CAD-8"]'), "failed app run detail uses its installation project");
+    assertEqual(catalog.length, 0, "app run navigation needs no issue list");
+
+    await go("/projects/alpha");
+    const focus = () => document.querySelector(".project-focus-title")?.textContent;
+    assertEqual(focus(), "alpha task", "archived project A loaded");
+    catalog.length = 0;
+    await go("/projects/beta/timeline");
+    assertEqual(catalog.length, 0, "archived timeline defers the list");
+    await go("/projects/beta");
+    assertCondition(catalog.includes("?project=beta&archived=1") && !focus(), "delayed B cannot show the prior archive");
+    await React.act(async () => beta.resolve(Response.json({ error: "offline" }, { status: 503 })));
+    assertCondition(document.body.textContent?.includes("Project work could not be loaded"), "B shows its own failure");
+    holdBeta = false;
+    await click('[role="alert"] button');
+    assertEqual(focus(), "beta task", "retry loads B's work");
+    await click(".project-focus-title");
+    assertCondition(document.querySelector('a[href="/projects/beta/issues/BETA-1"]'), "failed archived detail uses the selected card");
+    catalog.length = 0;
+    await go("/projects/beta/settings");
+    await click('[aria-label="Refresh board"]');
+    await React.act(async () => cache.invalidate("issues"));
+    assertEqual(catalog.length, 0, "restore-only settings need no list");
+
+    await React.act(async () => root.render(null));
+    hosted = true;
+    await go("/projects/cadence/timeline");
+    await React.act(async () => root.render(React.createElement(LocaleProvider, null, React.createElement(App))));
+    await click(".tl-what button");
+    assertCondition(document.querySelector('a[href="/projects/cadence/issues/CAD-9"]'), "failed timeline detail uses its opener");
+    await React.act(async () => {
+      stream.enqueue(new TextEncoder().encode('event: hello\ndata: {"entities":true,"degraded":["issues"]}\n\n'));
+    });
+    for (const [path, label] of [
+      ["/projects/cadence/settings?tab=review", "Review & Delivery"],
+      ["/projects/cadence/milestones", "Milestones are not available here"],
+      ["/threads", "Channels are not available here"],
+    ]) {
+      await go(path);
+      // A degraded stream requires focus recovery even on signed-in boards.
+      const before = healthReads;
+      await React.act(async () => { window.dispatchEvent(new Event("focus")); });
+      assertCondition(healthReads > before, `${path} recovered the workspace on focus`);
+      await React.act(async () => cache.invalidate("issues"));
+      assertEqual(catalog.length, 0, `${path} on a hosted board without milestones or channels needs no list`);
+      assertCondition(document.body.textContent?.includes(label), `${path} renders ${label}`);
+    }
   } finally {
     await React.act(async () => root.unmount());
     await win.happyDOM.close();

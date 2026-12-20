@@ -110,6 +110,13 @@ async function main() {
     blockers: [] as string[],
   };
   let lifecycleStatus = 200;
+  const { resources } = require("../src/lib/resources") as typeof import("../src/lib/resources");
+  const work = resources.projectIssues("alpha");
+  const first = (Promise as unknown as {
+    withResolvers<T>(): { promise: Promise<T>; resolve: (value: T) => void };
+  }).withResolvers<Response>();
+  let workReads = 0;
+  let offline = false;
   let lastArchiveBody: { confirmation: string; expected_revision: number } | null = null;
   let lastRestoreBody: { confirmation: string; expected_revision: number } | null = null;
 
@@ -124,6 +131,12 @@ async function main() {
       typeof input === "string" ? input : String((input as Request).url),
       "http://localhost",
     );
+    if (url.pathname === "/api/issues" && url.search === "?project=alpha") {
+      if (++workReads === 1) return first.promise;
+      if (offline) return json({ error: "offline" }, 503);
+      return json({ issues: ["doing", "review", "todo", "done", "dropped"].map((status, i) =>
+        ({ id: `A-${i}`, project: "alpha", status })) });
+    }
     if (url.pathname === "/api/projects/alpha/policy") {
       return json({
         project: "alpha",
@@ -178,7 +191,6 @@ async function main() {
   const root = createRoot(container);
   const toasts: string[] = [];
   const changes: boolean[] = [];
-
   await act(async () => {
     root.render(
       React.createElement(
@@ -188,13 +200,23 @@ async function main() {
           project: "alpha",
           block: null,
           hosted: false,
-          openIssuesCount: 3,
           onLifecycleChange: (next) => changes.push(next.archived),
           onToast: (text: string) => toasts.push(text),
         }),
       ),
     );
   });
+
+  const archiveButton = () => Array.from(container.querySelectorAll("button")).find((b) =>
+    b.textContent?.includes("Archive project"),
+  );
+  await settle(() => assert(archiveButton()?.disabled && workReads === 1, "pending counts cannot silently allow archive"));
+  await act(async () => first.resolve(json({ error: "offline" }, 503)));
+  assert(archiveButton()?.disabled, "missing counts cannot silently allow archive");
+  const retry = container.querySelector<HTMLButtonElement>('[role="alert"] button');
+  assert(retry, "failed work offers retry");
+  await act(async () => retry.click());
+  assert(workReads === 2, "retry requests fresh work");
 
   await settle(() => {
     assert(
@@ -207,9 +229,7 @@ async function main() {
     );
   });
 
-  const startBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-    b.textContent?.includes("Archive project"),
-  );
+  const startBtn = archiveButton();
   assert(startBtn, "expected Archive project button");
   await act(async () => {
     startBtn.click();
@@ -238,6 +258,12 @@ async function main() {
     confirmInput.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
   });
   assert(confirmBtn()?.disabled === false, "Confirm archive must enable on exact match");
+  offline = true;
+  await act(async () => work.refresh());
+  assert(confirmBtn()?.disabled, "failed refresh blocks an already open confirmation");
+  offline = false;
+  await act(async () => work.refresh());
+  assert(confirmBtn()?.disabled === false, "successful retry restores confirmation");
   await act(async () => {
     confirmBtn()!.click();
   });
@@ -294,6 +320,9 @@ async function main() {
     assert(lastRestoreBody?.expected_revision === 1, "expected revision 1 on restore");
     assert(changes.join(",") === "true,false", `expected lifecycle callback transitions, got ${changes}`);
   });
+
+  assert(work.observed(), "restore resumes the active-project warning");
+  const afterRestore = workReads;
 
   // 403 (non-operator) & 501 omit lifecycle card cleanly; archived={true} still locks policy.
   lifecycleStatus = 403;
@@ -372,6 +401,8 @@ async function main() {
   await settle(() => {
     assert(!container.textContent?.includes("Project lifecycle"), "501 must omit lifecycle card");
   });
+
+  assert(!work.observed() && workReads === afterRestore, "unavailable lifecycle never requests work");
 
   // ProjectsOverview renders Active and Archived tabs separately.
   const emptyIssues: ResourceState<IssueCard[]> = {

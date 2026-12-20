@@ -135,7 +135,7 @@ export default function DocumentsScreen({
   /** The Active tab's stage filter (`?stage=`). */
   stage?: DocumentStageFilter;
   hrefFor: (route: Route) => string;
-  onOpenIssue?: (id: string) => void;
+  onOpenIssue?: (id: string, project: string | null) => void;
 }) {
   const t = useTranslate();
   const { formatDate } = useLocale();
@@ -511,7 +511,7 @@ export default function DocumentsScreen({
                     className="chip documents-issue-chip num"
                     data-document-issue={issueId}
                     aria-label={t("Open work item {id}").replace("{id}", () => issueId)}
-                    onClick={() => onOpenIssue(issueId)}
+                    onClick={() => onOpenIssue(issueId, issueProject)}
                   >
                     {issueId}
                   </button>

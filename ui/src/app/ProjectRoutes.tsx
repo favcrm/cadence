@@ -79,7 +79,7 @@ export interface ProjectRoutesProps {
   stagedActions: readonly StagedWrite[];
   hrefFor: (route: Route) => string;
   goRoute: (route: Route) => void;
-  openIssue: (id: string) => void;
+  openIssue: (id: string, project?: string | null) => void;
   moveIssue: (issue: IssueCard, status: string) => void;
   applyWrite: (resp: WriteResp, verb: string) => void;
   writeError: (e: unknown, verb: string) => void;
@@ -136,6 +136,10 @@ export function ProjectRoutes({
   say,
 }: ProjectRoutesProps) {
   const { t } = useLocale();
+  const retryIssues = () => {
+    if (viewedProjectArchived) onRetryArchived();
+    else void issueList.refresh();
+  };
   return (
     <>
       {route.screen === "projects" && route.section === "overview" && (
@@ -144,10 +148,7 @@ export function ProjectRoutes({
           projects={projects}
           issues={viewedProjectArchived ? archivedIssuesState : issuesState}
           onOpenIssue={openIssue}
-          onRetry={() => {
-            if (!viewedProjectArchived) void resources.issues.refresh();
-            else onRetryArchived();
-          }}
+          onRetry={retryIssues}
           milestonesEnabled={milestonesOn}
           workflowsEnabled={workflowsOn}
           archivedTab={route.slug === null && route.archived === true}
@@ -171,7 +172,7 @@ export function ProjectRoutes({
           key={route.slug}
           project={route.slug}
           hosted={hosted}
-          onOpenIssue={openIssue}
+          onOpenIssue={(id) => openIssue(id, route.slug)}
           browseHref={hrefFor({ screen: "projects", slug: route.slug, section: "issues" })}
         />
       )}
@@ -224,15 +225,6 @@ export function ProjectRoutes({
               ...(nextTab !== "general" ? { settingsTab: nextTab } : {}),
             })
           }
-          openIssuesCount={
-            issues.filter(
-              (card) =>
-                card.project === route.slug &&
-                card.status !== "done" &&
-                card.status !== "dropped" &&
-                !card.container,
-            ).length
-          }
           onLifecycleChange={handleLifecycleChange}
           onToast={(text) => say("ok", text)}
         />
@@ -276,10 +268,7 @@ export function ProjectRoutes({
         <Board
           issues={viewedProjectArchived ? archivedIssuesState : issuesState}
           workspaceIssueCatalog={boardProject !== null && !viewedProjectArchived ? resources.issues : undefined}
-          onRetry={() => {
-            if (!viewedProjectArchived) void issueList.refresh();
-            else onRetryArchived();
-          }}
+          onRetry={retryIssues}
           projects={projects}
           agents={agents}
           health={health}
@@ -308,10 +297,7 @@ export function ProjectRoutes({
           viewer={{ ...viewer, readOnly: projectReadOnly }}
           milestonesEnabled={milestonesOn}
           onOpenIssue={openIssue}
-          onRetry={() => {
-            if (!viewedProjectArchived) void resources.issues.refresh();
-            else onRetryArchived();
-          }}
+          onRetry={retryIssues}
         />
       )}
       {route.screen === "projects" && route.slug && route.section === "epics" && (
@@ -320,10 +306,7 @@ export function ProjectRoutes({
           issues={viewedProjectArchived ? archivedIssuesState : issuesState}
           viewer={{ ...viewer, readOnly: projectReadOnly }}
           onOpenIssue={openIssue}
-          onRetry={() => {
-            if (!viewedProjectArchived) void resources.issues.refresh();
-            else onRetryArchived();
-          }}
+          onRetry={retryIssues}
         />
       )}
       {route.screen === "projects" && route.slug && route.section === "milestones" && (
@@ -355,7 +338,7 @@ export function ProjectRoutes({
             initialSubtab="workflows"
             workflowsProps={{
               viewer: { ...viewer, readOnly: projectReadOnly },
-              onOpenIssue: openIssue,
+              onOpenIssue: (id) => openIssue(id, route.slug),
               onHome: () => goRoute({ screen: "home" }),
             }}
           />
@@ -380,7 +363,7 @@ export function ProjectRoutes({
           initialSubtab="knowledge"
           workflowsProps={{
             viewer: { ...viewer, readOnly: projectReadOnly },
-            onOpenIssue: openIssue,
+            onOpenIssue: (id) => openIssue(id, route.slug),
             onHome: () => goRoute({ screen: "home" }),
           }}
         />
