@@ -28,6 +28,11 @@ use serde_json::{json, Value};
 
 use crate::error::{Error, Result};
 
+pub mod read;
+pub use read::{
+    facts_json, identity, link, next_decision, read, Access, ReadInput, ReadinessFacts,
+};
+
 /// The capability a package declares in `needs.requires.contracts` to be
 /// discovered as a campaign-work source. Discovery is by this contract,
 /// never by an app name.
