@@ -1,39 +1,28 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ApiError, api } from "../../lib/api";
-import { onPrivateSessionReset, withPrivateOperation } from "../../lib/privateSession";
+import { onPrivateSessionReset } from "../../lib/privateSession";
 import { resources } from "../../lib/resources";
 import { useResource } from "../../lib/useResource";
 import { navigate, useHref } from "../../lib/useLocation";
-import { fmtTime } from "../../lib/fmt";
 import { useWriteBlock } from "../auth/WriteGate";
 import { useTranslate } from "../../lib/locale";
-import { displayUiNotice, type UiNotice } from "../../lib/uiNotice";
 import Button from "../../ui/Button";
-import Select from "../../ui/Select";
 import DrawerShell from "../app-shell/shared/DrawerShell";
 import NewHumanConversation from "./NewHumanConversation";
 import Link from "../../ui/Link";
 import PageState from "../../ui/PageState";
-import { IssueRefLink, OpenWorkItem } from "./IssueRefLink";
+import { OpenWorkItem } from "./IssueRefLink";
 import { type RosterRead } from "./WorkContext";
 import { canvasFollow, sameOutputRead, type OutputRead } from "./threadsContext";
 import { canvasSnapshot, feedCanvas, resetCanvas } from "../canvas/canvasStore";
 import { IconPanelRight, IconRefresh, IconSearch, IconThreads } from "../../ui/icons";
 import type { Agent } from "../../lib/types";
-import Composer from "../app-shell/chat/Composer";
-import { attachItems, removeAttach, setComposerContent } from "../app-shell/chat/composerStore";
-import { asEntry, isCloudEntry, newMessageId, pageCloudWithheld, type ThreadEntry } from "../home/thread";
-import AgentAvatar, { lookFor } from "../agents/AgentAvatar";
-import { activeTasks } from "../agents/AgentBlocks";
-import { lifecycleBadge, lifecycleOf } from "../agents/agentView";
-import { ThreadComposerFrame } from "./ThreadChatParts";
+import { isCloudEntry, pageCloudWithheld, type ThreadEntry } from "../home/thread";
 import {
   earlierBoundary,
   listWorkConversations,
-  postToTopic,
   readTopic,
   readWorkConversation,
-  requestFromTopic,
   type ConversationListFilter,
   type ConversationRow,
   type ReadPageOptions,
@@ -44,10 +33,7 @@ import {
   threadsRevisionNow,
 } from "./threadsClient";
 import {
-  boundedQuote,
-  contextualReplyText,
   conversationTitle,
-  dmExpectation,
   kindFilterMatches,
   operatorDmAlias,
   operatorDmParticipant,
@@ -58,8 +44,22 @@ import {
   type ThreadsUrlState,
 } from "./threadsView";
 import { ContextPanel, NewGroup, SheetDialog } from "./ThreadsDialogs";
-import { EntryRow, KIND_LABEL, MessageRow, PostRow, initialOf, issueProjectMap, liveMembers, rowDescriptor, type IssueProjects } from "./ThreadsTimelineRows";
+import { EntryRow, KIND_LABEL, MessageRow, PostRow, issueProjectMap, rowDescriptor, type IssueProjects } from "./ThreadsTimelineRows";
 export { EntryRow, MessageRow } from "./ThreadsTimelineRows";
+import {
+  DmContext,
+  OperatorComposer,
+  PAGE,
+  ReplyBar,
+  clearScopedDraft,
+  mergeBySeq,
+  oldestOf,
+  replyScope,
+  threadEntries,
+  type Pulled,
+  type ReplyIntent,
+} from "./ThreadsComposers";
+import { DraftDm, GroupComposer, NewThread } from "./ThreadsDrafts";
 import {
   ChannelTimelineSkeleton,
   ChannelsBackButton,
@@ -89,67 +89,6 @@ import "./threads.css";
  * to one selected member.
  */
 
-/** Envelope ids per composer scope, surviving a remount: a draft DM that
- *  lands as a real row swaps components under the same `threads:<alias>`
- *  key, and a repeat submit of the same envelope must reuse its client id
- *  (the daemon's idempotency), not mint a new message. Bounded so a long
- *  session can't grow it without limit. */
-const envelopeIds = new Map<string, { key: string; id: string }>();
-onPrivateSessionReset(() => envelopeIds.clear());
-function envelopeId(scope: string, contentKey: string): string {
-  const held = envelopeIds.get(scope);
-  if (held && held.key === contentKey) return held.id;
-  const id = newMessageId();
-  envelopeIds.delete(scope);
-  envelopeIds.set(scope, { key: contentKey, id });
-  if (envelopeIds.size > 64) {
-    const oldest = envelopeIds.keys().next().value;
-    if (oldest !== undefined) envelopeIds.delete(oldest);
-  }
-  return id;
-}
-
-
-/** CAD-1591 contextual "Reply as you" context: the recorded sender of one
- *  pair-transcript message the operator is answering as themselves. The
- *  captured uid is the recipient constraint (`expected_recipient_uid`) sent
- *  on every attempt, so a replaced participant is refused, never silently
- *  re-addressed. Held in page state — never the URL, so a reload or a
- *  copied link cannot fabricate a reply context. */
-interface ReplyIntent {
-  /** The recipient's DM route: the recorded sender's alias. */
-  alias: string;
-  /** The recorded sender's durable uid — the recipient constraint. */
-  senderUid: string;
-  /** The recorded sender's display label for the strip. */
-  sender: string;
-  /** The original message's id, quoted in the strip and the sent text. */
-  messageId: string;
-  created: number;
-  /** The original body (the strip and the sent text bound it). */
-  body: string;
-  /** Back to the pair conversation under the list filters it was read
-   *  with — the strip's backlink. */
-  backHref: string;
-  conversationTitle: string;
-  /** Set when this intent's send was accepted; the context stays until an
-   *  explicit cancel so post-submit edits keep their reply context. */
-  sent?: boolean;
-}
-
-/** The composer scope of a contextual reply: the recorded sender uid and
- *  the original message id, so an in-flight or parked reply bundle can
- *  never land on the plain DM draft or another message's reply. */
-function replyScope(intent: Pick<ReplyIntent, "senderUid" | "messageId">): string {
-  return `threads-reply:${intent.senderUid}:${intent.messageId}`;
-}
-
-/** Drop one composer's draft bundle: text/refs and every queued row. Used
- *  only for a scoped reply the operator explicitly cancels. */
-function clearScopedDraft(scope: string): void {
-  setComposerContent(scope, "", []);
-  for (const item of attachItems(scope)) removeAttach(scope, item.key);
-}
 export default function ThreadsPage({
   operator,
   onOpenWorkItem,
@@ -1200,484 +1139,5 @@ function Timeline({
         />
       )}
     </div>
-  );
-}
-
-/** Parse a thread page's entries, dropping any the Home model rejects. */
-function threadEntries(raw: unknown[]): ThreadEntry[] {
-  return raw.map(asEntry).filter((e): e is ThreadEntry => e !== null);
-}
-
-/** Rows per read. */
-const PAGE = 50;
-
-/** One read: the rows of this conversation's kind, and its cursors. */
-type Pulled = {
-  entries?: ThreadEntry[];
-  posts?: TopicPost[];
-  messages?: ThreadMessage[];
-  withheld?: string | null;
-  /** The DM read's issue order, separate from entry sequence/cursors. */
-  read?: number;
-  cursor: number;
-  /** Raw rows remain below the backward boundary. */
-  more_before: boolean;
-  /** The LOWEST seq this page scanned: the backward continuation, present
-   *  even when the page kept nothing (the daemon's `scanned_before`). */
-  scanned_before: number | null;
-  /** The daemon scanned a full page: raw rows may remain past `cursor`.
-   *  This is the continuation decision now that a projection can filter a
-   *  whole page away — a page can be full without keeping a single row, and
-   *  empty without being the end. Absent on an older daemon. */
-  more_after?: boolean;
-  /** A forward read may have rows past `cursor`. Fallback only, for a
-   *  daemon that does not report `more_after`. */
-  full: boolean;
-};
-
-/** The oldest row of a page (pages are ascending). A FALLBACK only: the
- *  `before` continuation is `scanned_before` (see `earlierBoundary`), which
- *  a page that kept no rows still carries. */
-function oldestOf(p: Pulled): number | null {
-  return p.entries?.[0]?.seq ?? p.posts?.[0]?.seq ?? p.messages?.[0]?.seq ?? null;
-}
-
-/** Merge rows by seq: dedupe, keep seq order, never drop a loaded row. */
-function mergeBySeq<T extends { seq: number }>(cur: T[] | null, incoming: T[]): T[] {
-  const bySeq = new Map<number, T>();
-  for (const r of [...(cur ?? []), ...incoming]) bySeq.set(r.seq, r);
-  return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
-}
-
-function OperatorComposer({
-  alias,
-  agent,
-  writeBlock,
-  onSent,
-  reply,
-  onReplyCancel,
-  onReplySent,
-}: {
-  alias: string;
-  /** The recipient's roster row when it is live, else undefined. */
-  agent?: Agent;
-  writeBlock: string | null;
-  onSent: () => void;
-  /** The contextual reply this DM view is carrying, else null. */
-  reply?: ReplyIntent | null;
-  onReplyCancel?: () => void;
-  onReplySent?: (intent: ReplyIntent) => void;
-}) {
-  // One client id per logical envelope: an exact retry after a failed
-  // attempt reuses it (one DM, not two); any change to the submitted
-  // body, refs or attachments mints a new id. The id lives in a module
-  // map, so a draft→row remount of this composer keeps the same id.
-  const t = useTranslate();
-  const [notice, setNotice] = useState<UiNotice | null>(null);
-  // A contextual reply owns its own composer scope (sender uid + original
-  // message id): the plain DM draft is untouched, and a parked or
-  // in-flight reply can never migrate into another conversation.
-  const scope = reply ? replyScope(reply) : `threads:${alias}`;
-  return (
-    <ThreadComposerFrame
-      showModes={false}
-      allowAsk={false}
-      helper={t(dmExpectation(agent))}
-      notice={notice ? displayUiNotice(notice, t) : null}
-    >
-      {reply && onReplyCancel && <ReplyStrip reply={reply} onCancel={onReplyCancel} />}
-      <Composer
-        density="full"
-        block={writeBlock}
-        storeKey={scope}
-        onSend={async ({ body, refs, attachments }) => {
-          // A contextual reply sends the typed text plus the bounded quote
-          // as ordinary message text — context, never a routing field.
-          const text = reply
-            ? contextualReplyText(body.trim(), { id: reply.messageId, body: reply.body })
-            : body;
-          const key = JSON.stringify({
-            alias,
-            body: text,
-            refs,
-            attachments: (attachments ?? []).map((a) => ({ id: a.id })),
-            reply: reply?.messageId ?? null,
-          });
-          const id = envelopeId(scope, key);
-          try {
-            await withPrivateOperation(async (op) => {
-              // The captured sender uid pins the recipient on every attempt
-              // — plain sends carry no constraint.
-              await api.threadSend(alias, text, id, refs, undefined, undefined, attachments, op, undefined, reply?.senderUid);
-              op.assertCurrent();
-              envelopeIds.delete(scope);
-              onSent();
-              // Only a contextual send completes a reply, and only the
-              // exact intent this composer submitted — an older in-flight
-              // send can never clear a newer reply to another message.
-              if (reply) onReplySent?.(reply);
-            });
-            setNotice(null);
-          } catch (e) {
-            // A lost response cannot establish whether the server accepted it.
-            setNotice({
-              key: e instanceof ApiError && e.status >= 400 && e.status < 500
-                ? "Send refused. Your draft is kept. "
-                : "Delivery uncertain — check history before retrying. Your draft is kept. ",
-              detail: e instanceof Error ? e.message : String(e),
-            });
-            throw e;
-          }
-        }}
-        onNotice={setNotice}
-        refocusAfterSend
-        attach
-        ariaLabel={reply
-          ? t("Reply to {alias} as you").replace("{alias}", () => alias)
-          : t("Message to {alias}").replace("{alias}", () => alias)}
-        placeholder={reply
-          ? t("Reply as you to {alias}…").replace("{alias}", () => alias)
-          : t("Message {alias}…").replace("{alias}", () => alias)}
-        className="card p-2.5 relative"
-      />
-    </ThreadComposerFrame>
-  );
-}
-
-/** CAD-1591: the contextual reply banner above a DM composer. It names the
- *  operator-authored reply explicitly ("Replying as you"), shows the
- *  original message's id, time and a bounded excerpt, and links back to
- *  the pair conversation it came from. The quote travels inside the sent
- *  body as ordinary text — it is context, never a routing field. Cancel
- *  drops the scoped reply draft and the context. */
-function ReplyStrip({ reply, onCancel }: { reply: ReplyIntent; onCancel: () => void }) {
-  const t = useTranslate();
-  return (
-    <div className="threads-replyctx">
-      <div className="threads-replyctx-head">
-        <strong>
-          {t("Replying as you to {alias}").replace("{alias}", () => reply.alias)}
-        </strong>
-        <Button variant="ghost" size="sm" onClick={onCancel}>
-          {t("Cancel reply")}
-        </Button>
-      </div>
-      <blockquote className="threads-replyctx-quote">
-        {boundedQuote(reply.body)}
-      </blockquote>
-      <div className="threads-replyctx-meta">
-        <span className="threads-ref">
-          {t("{sender} · message {id} · {at}")
-            .replace("{sender}", () => reply.sender)
-            .replace("{id}", () => reply.messageId)
-            .replace("{at}", () => fmtTime(reply.created))}
-        </span>
-        <Link href={reply.backHref} className="threads-ref">{reply.conversationTitle}</Link>
-      </div>
-      <p className="threads-note">
-        {reply.sent
-          ? t("Reply queued — the context stays until you cancel this reply.")
-          : t("Your message and this quote go to {alias} — nothing is sent as an agent.")
-              .replace("{alias}", () => reply.alias)}
-      </p>
-    </div>
-  );
-}
-
-
-/** The DM's recipient context strip: the live roster's avatar, lifecycle
- *  badge and first active task as the recorded work context. An agent
- *  absent from a loaded roster — removed or otherwise unregistered —
- *  says so; while the roster is still loading nothing is claimed. */
-function DmContext({
-  alias,
-  agents,
-  issueProjects,
-}: {
-  alias: string;
-  /** The live roster; null while it loads. */
-  agents: Agent[] | null;
-  issueProjects: IssueProjects;
-}) {
-  const t = useTranslate();
-  const agent = agents?.find((a) => a.alias === alias);
-  const badge = agent ? lifecycleBadge(agent, t) : null;
-  const task = agent ? activeTasks(agent)[0] : undefined;
-  const issueProject = task?.issue ? issueProjects.get(task.issue) : undefined;
-  return (
-    <div className="threads-recipient">
-      {agent ? (
-        <AgentAvatar
-          slug={lookFor(agent.alias)}
-          active={lifecycleOf(agent) === "active"}
-          still={lifecycleOf(agent) !== "active"}
-          size={26}
-        />
-      ) : (
-        <span aria-hidden className="threads-avatar">{initialOf(alias)}</span>
-      )}
-      <span className="threads-recipient-line">
-        <strong>{t("To {alias}").replace("{alias}", () => alias)}</strong>
-        {badge && (
-          <span className={`stateb tone-${badge.tone}`}>
-            <i aria-hidden="true" />
-            {badge.label}
-          </span>
-        )}
-        {!agent && (
-          <span className="threads-ref">
-            {agents !== null
-              ? t("Not in the live roster — removed or unavailable")
-              : t("Loading roster…")}
-          </span>
-        )}
-      </span>
-      <span className="threads-recipient-work">
-        {task ? (
-          <>
-            {task.issue ? <IssueRefLink id={task.issue} project={issueProject} /> : null}
-            <span className="threads-ref">{task.title ?? task.task}</span>
-          </>
-        ) : agent ? (
-          <span className="threads-ref">{t("No recorded work context")}</span>
-        ) : null}
-      </span>
-    </div>
-  );
-}
-/** Agent-to-agent conversations have no composer. The honest generic
- *  action opens a plain direct message to one chosen participant — no
- *  reply context, no quote. Contextual replies live on each transcript
- *  message ("Reply as you"), pinned to that message's recorded sender. */
-function ReplyBar({
-  row,
-  openDm,
-  writeBlock,
-}: {
-  row: ConversationRow;
-  openDm: (alias: string) => void;
-  writeBlock: string | null;
-}) {
-  const t = useTranslate();
-  const agents = row.participants.filter((p) => p.kind === "agent" && !p.removed && p.alias);
-  return (
-    <div className="threads-reply">
-      <span>{t("Agent conversation · read only.")}</span>
-      {agents.map((p) => (
-        <Button
-          key={p.uid ?? p.alias ?? "agent"}
-          variant="secondary"
-          size="sm"
-          disabled={writeBlock !== null}
-          title={writeBlock ?? undefined}
-          onClick={() => openDm(p.alias as string)}
-        >
-          {t("Message {alias}").replace("{alias}", () => p.alias as string)}
-        </Button>
-      ))}
-    </div>
-  );
-}
-
-/** New thread: choose a live agent and open its You ↔ agent conversation. */
-function NewThread({ agents, current, onOpen, onCancel, writeBlock }: {
-  agents: string[];
-  current: string | null;
-  onOpen: (alias: string) => void;
-  onCancel: () => void;
-  writeBlock: string | null;
-}) {
-  const [alias, setAlias] = useState("");
-  const id = useId();
-  const t = useTranslate();
-  return (
-    <form noValidate className="threads-create-form" aria-label={t("New thread")} onSubmit={(event) => {
-      event.preventDefault();
-      if (writeBlock === null && agents.includes(alias)) onOpen(alias);
-    }}>
-      <div className="threads-create-body">
-        <p className="threads-note">{t("Start a focused thread with a current agent.")}</p>
-        <div className="threads-form-field">
-          <label className="threads-field-label" htmlFor={id}>{t("Agent for new thread")}</label>
-          <Select id={id} full searchable value={alias} onChange={setAlias}
-            options={agents.map((agent) => ({ value: agent, label: agent }))}
-            placeholder={agents.length === 0 ? t("No live agents") : t("Choose an agent")}
-            disabled={writeBlock !== null} />
-        </div>
-        {current && <p className="threads-note">{t("Draft with {alias}").replace("{alias}", () => current)}</p>}
-        {writeBlock && <p className="threads-note" role="status">{writeBlock}</p>}
-      </div>
-      <div className="threads-create-footer"><span className="threads-note">{t("No message is sent until you write one.")}</span>
-        <div><Button variant="secondary" onClick={onCancel}>{t("Cancel")}</Button>
-          <Button variant="primary" type="submit" disabled={writeBlock !== null || !agents.includes(alias)}>{t("Start thread")}</Button></div>
-      </div>
-    </form>
-  );
-}
-
-/** A local draft You ↔ agent conversation. Nothing exists on the server until
- *  the first valid send; the empty thread read creates nothing. The send
- *  creates the thread, and the list then offers its canonical row. */
-function DraftDm({
-  alias,
-  writeBlock,
-  threadsTick,
-  liveStamp,
-  issueProjects,
-  agents,
-  onBack,
-  onSent,
-  reply,
-  onReplyCancel,
-  onReplySent,
-}: {
-  alias: string;
-  writeBlock: string | null;
-  threadsTick: number;
-  liveStamp: unknown;
-  issueProjects: IssueProjects;
-  /** The live roster; null while it loads. */
-  agents: Agent[] | null;
-  onBack?: () => void;
-  onSent: () => void;
-  /** The contextual reply this draft view is carrying, else null. */
-  reply: ReplyIntent | null;
-  onReplyCancel: () => void;
-  onReplySent: (intent: ReplyIntent) => void;
-}) {
-  const [entries, setEntries] = useState<ThreadEntry[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [withheld, setWithheld] = useState<string | null>(null);
-  const t = useTranslate();
-  useEffect(() => {
-    setEntries(null);
-    setWithheld(null);
-    setError(null);
-  }, [alias]);
-  useEffect(() => {
-    let live = true;
-    // No `conversation` selector: the home read of an alias with no thread is empty.
-    api
-      .thread(alias, { tail: true, limit: 50 })
-      .then((p) => {
-        if (!live) return;
-        setError(null);
-        const status = pageCloudWithheld(p);
-        setWithheld(status);
-        setEntries(threadEntries(p.entries).filter((entry) => status === null || !isCloudEntry(entry)));
-      })
-      .catch((e: unknown) => {
-        if (live) setError(e instanceof ApiError ? e.message : String(e));
-      });
-    return () => {
-      live = false;
-    };
-  }, [alias, threadsTick, liveStamp]);
-  return (
-    <div className="threads-timeline">
-      <header className="threads-head">
-        <ChannelsBackButton onBack={onBack} />
-        <div className="threads-kicker">{t(KIND_LABEL.operator)}</div>
-        <h2>{t("You ↔ {alias}").replace("{alias}", () => alias)}</h2>
-      </header>
-      <DmContext alias={alias} agents={agents} issueProjects={issueProjects} />
-      <div className="threads-messages" aria-live="polite">
-        {withheld !== null && (
-          <p className="threads-note" role="status">{t("Cloud content unavailable")}</p>
-        )}
-        {error ? (
-          <p className="threads-note" role="status">This conversation could not load: {error}</p>
-        ) : entries === null ? (
-          <p className="threads-note">Loading…</p>
-        ) : (
-          <>
-            {entries.map((e) => <EntryRow key={e.seq} entry={e} issueProjects={issueProjects} />)}
-            {withheld === null && entries.length === 0 && <p className="threads-note">{t("No messages yet. Sending starts the thread.")}</p>}
-          </>
-        )}
-      </div>
-      <OperatorComposer
-        alias={alias}
-        agent={agents?.find((a) => a.alias === alias)}
-        writeBlock={writeBlock}
-        onSent={onSent}
-        reply={reply}
-        onReplyCancel={onReplyCancel}
-        onReplySent={onReplySent}
-      />
-    </div>
-  );
-}
-
-/** Logical-envelope identity for a group send: the group composer forwards
- *  no refs or attachments, so the key is the mode, the target and the body.
- *  Same key → same client id on retry; a change mints a new id. */
-function groupEnvelopeKey(mode: "post" | "ask", target: string, body: string): string {
-  return JSON.stringify({ mode, target: mode === "ask" ? target : "", body: body.trim() });
-}
-
-/** Group posts notify; Ask agent sends one request to one selected member. */
-function GroupComposer({
-  row,
-  writeBlock,
-  onSent,
-}: {
-  row: ConversationRow;
-  writeBlock: string | null;
-  onSent: () => void;
-}) {
-  const [mode, setMode] = useState<"post" | "ask">("post");
-  const members = liveMembers(row);
-  const [target, setTarget] = useState("");
-  const t = useTranslate();
-  const [notice, setNotice] = useState<UiNotice | null>(null);
-  const noMembers = members.length === 0;
-  const askBlocked = mode === "ask" && (noMembers || !members.some((m) => m.alias === target));
-
-  return (
-    <ThreadComposerFrame
-      modeLabel={t("Group message type")}
-      allowAsk
-      mode={mode}
-      onMode={setMode}
-      targetLabel={t("Member to ask")}
-      target={target}
-      onTarget={setTarget}
-      targetOptions={members.map((m) => ({ id: m.alias as string, label: m.alias as string }))}
-      targetPlaceholder={noMembers ? t("No current members") : t("Choose a member")}
-      helper={mode === "post"
-        ? t("A post notifies members. It does not start agents.")
-        : t("One request, to the member you choose. Nothing else is sent.")}
-      notice={notice ? displayUiNotice(notice, t) : null}
-    >
-      <Composer
-        density="full"
-        block={writeBlock !== null ? writeBlock : askBlocked ? "Choose a current member to ask" : null}
-        storeKey={`threads-group:${row.id}`}
-        onSend={async ({ body }) => {
-          const scope = `threads-group:${row.id}`;
-          const id = envelopeId(scope, groupEnvelopeKey(mode, target, body));
-          try {
-            if (mode === "ask") {
-              await requestFromTopic(row.id, target, body, id);
-            } else {
-              await postToTopic(row.id, body, id);
-            }
-            envelopeIds.delete(scope);
-            setNotice(null);
-            onSent();
-          } catch (e) {
-            // The draft stays for an explicit same-id retry; say why it failed.
-            setNotice(e instanceof Error ? e.message : String(e));
-            throw e;
-          }
-        }}
-        onNotice={setNotice}
-        refocusAfterSend
-        ariaLabel={mode === "post" ? t("Post to group") : t("Ask one member")}
-        placeholder={mode === "post" ? t("Post to the group…") : t("Ask one member…")}
-        className="card p-2.5 relative"
-      />
-    </ThreadComposerFrame>
   );
 }
