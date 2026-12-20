@@ -8,6 +8,9 @@ import { applyIssueCollectionChange, cache, noteRelationChange, resources, type 
 import { buildChanged, serverBuild, subscribeSse, UI_BUILD } from "./sse";
 import type { Agent, AgentsPayload, IssueCard, IssueDetail, LinkRef } from "./types";
 
+// Give boot or scope reconciliation at most one interactive response interval.
+const SEARCH_RECONCILE_MS = 100;
+
 // A linked target can move or change title without changing the source card.
 // Expand a burst once, only for open details and only from the original events.
 function expandIssueChanges(pending: Set<string>) {
@@ -56,7 +59,7 @@ export function useBoardLiveUpdates(
       issues.setBatchPending(false);
     };
     issues.setBatchPending(true);
-    releaseTimer = setTimeout(release, 250);
+    releaseTimer = setTimeout(release, SEARCH_RECONCILE_MS);
 
     // A hosted issues+projects frame already revalidates the catalog. Native
     // aggregates can change membership alone, including empty -> restored.
@@ -107,7 +110,7 @@ export function useBoardLiveUpdates(
         if (scopePending && !listCovered) {
           // A fast metadata-only update retains the warm list. If scope is
           // slow, use the independently authorized endpoint instead.
-          releaseTimer = setTimeout(() => { issues.markInvalid(); release(); }, 250);
+          releaseTimer = setTimeout(() => { issues.markInvalid(); release(); }, SEARCH_RECONCILE_MS);
         } else release();
       },
       invalidate: (key) => {
