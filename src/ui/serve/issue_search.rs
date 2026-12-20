@@ -148,14 +148,14 @@ mod tests {
             view("CAD-2", "cad42"),
             view("CAD-420", "prefix"),
             view("CAD-42", "exact"),
-            view("CA-D42", "other"),
+            view("CAD4-2", "other"),
         ];
-        views.extend((0..10).map(|i| view(&format!("ABC-{i}"), "cad42")));
+        views.extend((1..=10).map(|i| view(&format!("ABC-{i}"), "cad42")));
         let response = search(views.iter(), "cad42");
         let rows = response["issues"].as_array().unwrap();
         assert_eq!(rows.len(), 8);
         assert_eq!(rows[0]["id"], "CAD-42");
-        assert_eq!(rows[1]["id"], "CA-D42");
+        assert_eq!(rows[1]["id"], "CAD4-2");
         assert_eq!(rows[2]["id"], "CAD-420");
         assert_eq!(rows[3]["id"], "CAD-2");
         assert_eq!(response["ambiguous"], true);

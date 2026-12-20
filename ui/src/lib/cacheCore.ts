@@ -122,8 +122,9 @@ export class Resource<T> {
   get = (): ResourceState<T> => this.state;
 
   /** Imperative actions must not act on an invalidated or superseded answer. */
-  settledData(): T | null {
-    return !this.invalid && !this.state.inFlight && this.state.status === "ok" ? this.state.data : null;
+  settledData(includeEmpty = false): T | null {
+    if (this.invalid || this.state.inFlight || this.state.error !== null) return null;
+    return this.state.status === "ok" || (includeEmpty && this.state.status === "empty") ? this.state.data : null;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -139,6 +140,11 @@ export class Resource<T> {
     watchers.add(listener);
     return () => { watchers.delete(listener); };
   };
+
+  /** A dependent read can change even if the current payload doesn't contain the affected row. */
+  notifyWatchers(): void {
+    if (this.watchers?.size) this.set({});
+  }
 
   /** Whether any component is subscribed. */
   observed = (): boolean => this.listeners.size > 0;
@@ -221,7 +227,7 @@ export class Resource<T> {
       return;
     }
     this.invalid = true;
-    if (this.watchers?.size) this.set({});
+    this.notifyWatchers();
   };
 
   /**
@@ -233,6 +239,7 @@ export class Resource<T> {
     if (this.notImplemented) return Promise.resolve();
     if (this.inflight) {
       this.trailing = true;
+      this.notifyWatchers();
       return this.inflight;
     }
     return this.refresh();

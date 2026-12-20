@@ -58,6 +58,8 @@ const searches: string[] = [];
 const late = Deferred.withResolvers<Response>();
 const paused = Deferred.withResolvers<Response>();
 let deleted = false;
+let omitWorkspaceCard = false;
+let workspaceReply: Promise<Response> | null = null;
 let holdBeta = true;
 let hosted = false;
 let healthReads = 0;
@@ -95,12 +97,15 @@ globalThis.fetch = async (input, init) => {
     case "/api/issues": {
       catalog.push(url.search);
       const project = url.searchParams.get("project");
+      if (!project && workspaceReply) return workspaceReply;
+      if (!project && omitWorkspaceCard) return json({ issues: [] });
       if (url.searchParams.has("archived")) {
         if (project === "beta" && holdBeta) return beta.promise;
         return json({ issues: [{ ...card, project, id: `${project?.toUpperCase()}-1`, title: `${project} task` }] });
       }
       return json({ issues: project && project !== card.project ? [] : [card] });
     }
+    case "/api/issues/CAD-1": return Response.json({}, { status: 404 });
     case "/api/issues/CAD-23":
       if (++detailReads % 2 === 1) return new Promise<Response>((resolve) => { finishDetail = resolve; });
       const trailing = Deferred.withResolvers<Response>();
@@ -248,6 +253,47 @@ async function run() {
     await typeQuery("CAD — 1");
     assertCondition(result().includes(card.title), "a normalized ID matches the mounted workspace catalog");
     assertEqual(searches.length + catalog.length, before, "warm search needs neither endpoint");
+
+    const pendingCatalog = Deferred.withResolvers<Response>();
+    workspaceReply = pendingCatalog.promise;
+    await React.act(async () => { void resources.issues.refresh(); });
+    await typeQuery(lookup.query);
+    assertCondition(result().includes("Verify ticket"), "a pending list does not block bounded search");
+    workspaceReply = null;
+    await React.act(async () => pendingCatalog.resolve(json({ issues: [card] })));
+    assertCondition(result().includes("No issues match"), "a settled workspace list supersedes remote rows");
+
+    workspaceReply = Promise.resolve(Response.json({}, { status: 503 }));
+    await React.act(async () => resources.issues.refresh());
+    workspaceReply = null;
+    assertCondition(result().includes("Verify ticket"), "stale list cannot hide a newer remote hit");
+    deleted = true;
+    await React.act(async () => applyIssueCollectionChange({ type: "delete", id: "CAD-42" }));
+    assertCondition(result().includes("No issues match"), "a tombstone outside the stale list retires the remote hit");
+    deleted = false;
+    await React.act(async () => resources.issues.refresh());
+    const firstCard = resources.issues.get().data![0];
+    await React.act(async () => applyIssueCollectionChange({
+      type: "upsert", card: { ...firstCard, id: "AA-1", title: "Unordered addition" },
+    }));
+    assertCondition(result().includes("Verify ticket"), "an appended card cannot establish workspace rank order");
+    await React.act(async () => resources.issues.refresh());
+
+    const projects = resources.projects.get().data!;
+    const readsBeforeMetadata = catalog.length;
+    await React.act(async () => resources.projects.write(() => projects.slice()));
+    assertEqual(catalog.length, readsBeforeMetadata, "unchanged membership avoids a full list read");
+    await typeQuery("CAD — 1");
+    omitWorkspaceCard = true;
+    await React.act(async () => resources.projects.write(() => []));
+    assertCondition(!result().includes(card.title), "a project-only archive retires its search results");
+    omitWorkspaceCard = false;
+    await React.act(async () => resources.projects.write(() => projects));
+    assertCondition(result().includes(card.title), "a project-only restore refreshes membership");
+    omitWorkspaceCard = true;
+    await React.act(async () => resources.issue(card.id).refresh());
+    assertCondition(!result().includes(card.title), "a detail refusal retires the warm search card");
+    omitWorkspaceCard = false;
     await typeQuery("");
     await click(".header-search-scrim");
 

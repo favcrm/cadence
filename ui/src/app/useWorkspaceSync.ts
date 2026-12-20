@@ -102,6 +102,26 @@ export function useWorkspaceSync({
     deferredBootUnsub.current?.();
   }, []);
 
+  // A project-only stream update can archive/restore a whole set of tickets.
+  // Changes to counts or other project metadata must not refetch the catalog.
+  useEffect(() => {
+    let previous = resources.projects.get().data;
+    return resources.projects.watch(() => {
+      const next = resources.projects.get().data;
+      if (next === previous) return;
+      const prior = previous;
+      previous = next;
+      if (!prior || !next) return;
+      const keys = new Set(next.map((project) => project.key));
+      if (prior.length === keys.size && prior.every((project) => keys.has(project.key))) return;
+      cache.forEachResource("issues", (list, project) => {
+        if (project !== null && keys.has(project) === prior.some((row) => row.key === project)) return;
+        list.reset();
+        if (list.observed()) void list.refresh();
+      });
+    });
+  }, []);
+
   const runWorkspaceWave = useCallback((generation: number, force: boolean) => {
     if (!privateReadsAllowed() || generation !== privateSessionGeneration()) return;
     const healthProbe = ++healthRequest.current;

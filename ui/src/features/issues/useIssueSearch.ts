@@ -69,18 +69,17 @@ export function useIssueSearch(catalog: Resource<IssueCard[]>, query: string) {
     !active ? unsubscribe : legacy ? catalog.subscribe : catalog.watch,
     active ? catalog.get : noSnapshot,
   );
-  const local = snapshot && !snapshot.inFlight && (snapshot.status === "ok" || snapshot.status === "empty")
-    ? snapshot.data : null;
+  const local = snapshot && catalog.observed() ? catalog.settledData(true) : null;
   const ranked = useMemo(() => local ? rankIssues(local, query) : null, [local, query]);
   // A new snapshot invalidates remote rows synchronously, even if the query didn't change.
-  const request = useMemo(() => snapshot && !snapshot.inFlight && !local && !legacy ? { query } : null,
+  const request = useMemo(() => snapshot && !local && !legacy ? { query } : null,
     [snapshot, local, legacy, query]);
   const [answer, setAnswer] = useState<{ request: { query: string }; result: Results | null } | null>(null);
 
   useEffect(() => {
     if (!active) setLegacy(false);
-    else if (legacy) void catalog.revalidate();
-  }, [active, legacy, catalog]);
+    else if (legacy && !local && !snapshot?.inFlight && !snapshot?.error) void catalog.revalidate();
+  }, [active, legacy, catalog, local, snapshot]);
 
   useEffect(() => {
     if (!request) {
@@ -111,6 +110,6 @@ export function useIssueSearch(catalog: Resource<IssueCard[]>, query: string) {
 
   const remote = answer?.request === request ? answer.result : undefined;
   const failed = tooLong || remote === null ||
-    (legacy && !snapshot?.inFlight && (snapshot?.status === "failed" || snapshot?.status === "stale"));
+    (legacy && !snapshot?.inFlight && !!snapshot?.error);
   return { result: ranked ?? remote ?? idle, failed, loading: active && !ranked && !remote && !failed };
 }
