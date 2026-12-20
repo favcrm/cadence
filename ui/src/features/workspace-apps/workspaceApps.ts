@@ -2,37 +2,37 @@ import { ApiError } from "../../lib/api";
 import { sessionHeaders, sessionKey } from "../../lib/sessionKey";
 import { onPrivateReadsPaused, onPrivateSessionReset, privateFetch, privateReadsAllowed, privateSessionGeneration, withPrivateOperation } from "../../lib/privateSession";
 import type { Agent } from "../../lib/types";
-import {
-  parseGrantReceipt,
-  parseMemberAccess,
-  parseRevokeReceipt,
-  type MemberAccess,
-  type MemberAccessGrant,
-  type RevokeReceipt,
-} from "../explorer/memberAccess";
-import type { AppDisplayI18n, ListingDisplayLocale } from "./appLocale";
-import type { ScreenNavigation } from "./screen/screenProtocol";
 import { parseCatalogGrant, parseCatalogTools, type CatalogEffect } from "./platformCatalog";
+import {
+  applyHostedLifecycleToHome,
+  applyHostedLifecycleToList,
+  onAppsChanged,
+  part,
+  request,
+  type CatalogCard,
+  type FavoritesPayload,
+  type HomeInstallation,
+} from "./workspaceAppLifecycle";
+import {
+  appExplorer,
+  setHomeReadCoalescer,
+  type UpgradeApplyBody,
+  type UpgradeCheckBody,
+} from "./workspaceAppExplorer";
 import type {
-  AccessDiff,
   AppBinding,
   AppContext,
   AppEffect,
   BindingCreate,
   CapabilityQuote,
-  CatalogueLocator,
   CommittedInstallation,
-  CompatibilityReceipt,
   Connection,
   CreateRun,
   ImageAsset,
   ImageReceipt,
   Installation,
   InstallTeam,
-  Listing,
-  ListingData,
   PlatformToolRequest,
-  SetupStep,
   SourceReceipt,
   StartRun,
   TextArtifact,
@@ -109,13 +109,42 @@ export type {
   PublishDestination,
 };
 
+export {
+  APPS_CHANGED_EVENT,
+  applyHostedLifecycleToHome,
+  applyHostedLifecycleToList,
+  catalogUpdateHref,
+  compareSemverVersions,
+  hostedLifecycleFromEvent,
+  isSafeCatalogId,
+  notifyAppsChanged,
+  pendingCatalogUpdates,
+  publishHostedLifecycle,
+} from "./workspaceAppLifecycle";
+export type {
+  CatalogCard,
+  CatalogUpdateHint,
+  FavoritesPayload,
+  HomeInstallation,
+} from "./workspaceAppLifecycle";
+export { appExplorer } from "./workspaceAppExplorer";
+export type {
+  FilesUploadBody,
+  HostedAppRequestState,
+  InstallCheck,
+  InstallRequest,
+  RemovePreview,
+  UpgradeApplyBody,
+  UpgradeBody,
+  UpgradeCheckBody,
+} from "./workspaceAppExplorer";
+
 /** Keep child-facing manifest aliases out of operator identity fields on RPC. */
 function toolActionBody<T extends { alias: string }>(body: T): Omit<T, "alias"> & { tool_alias: string } {
   const { alias, ...fields } = body;
   if ("tool_alias" in fields) throw new Error("tool_alias is host-owned request data");
   return { ...fields, tool_alias: alias };
 }
-const part = encodeURIComponent;
 const installation = (id: string) => `/api/app-installations/${part(id)}`;
 const run = (id: string) => `/api/app-runs/${part(id)}`;
 const effect = (id: string) => `/api/app-effects/${part(id)}`;
@@ -147,32 +176,6 @@ async function readBounded(response: Response): Promise<ArrayBuffer> {
   let at = 0;
   for (const chunk of chunks) { out.set(chunk, at); at += chunk.byteLength; }
   return out.buffer as ArrayBuffer;
-}
-
-async function request<T>(
-  path: string,
-  signal?: AbortSignal,
-  body?: object,
-  postEmpty = false,
-  methodOverride?: "GET" | "POST" | "PUT",
-): Promise<T> {
-  return withPrivateOperation(async (operation) => {
-    const read = methodOverride ? methodOverride === "GET" : body === undefined && !postEmpty;
-    const response = await privateFetch(path, {
-      method: methodOverride ?? (read ? "GET" : "POST"),
-      credentials: "same-origin", cache: "no-store",
-      headers: read ? sessionHeaders() : {
-        "Content-Type": "application/json", "X-Cadence-Board": "1", ...sessionHeaders(),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    }, operation);
-    operation.assertCurrent();
-    const value = await response.json().catch(() => null);
-    operation.assertCurrent();
-    if (!response.ok) throw appResponseError(response, value);
-    if (value === null) throw new ApiError("The server returned an invalid app receipt", 502);
-    return value as T;
-  }, signal);
 }
 
 export const workspaceApps = {
@@ -483,361 +486,6 @@ export const workspaceApps = {
   outbox: (id: string, signal?: AbortSignal) => request<WorkspaceOutbox>(`/api/outbox?effect_id=${part(id)}`, signal),
 };
 
-// ---------- CAD-1129: the apps Explorer ----------
-
-/** Fired after an install, remove or restore so the sidebar's app list
- * re-reads at once instead of waiting for the next navigation. */
-export const APPS_CHANGED_EVENT = "cadence:apps-changed";
-
-function replaceHostedRow<T extends { install_id: string }>(rows: T[] | null, change: Installation, project: (row: T) => T | null): T[] | null {
-  const index = rows?.findIndex((row) => row.install_id === change.install_id) ?? -1;
-  if (!rows || index < 0) return rows;
-  const next = rows.slice();
-  const row = project(next[index]);
-  if (row === null) next.splice(index, 1);
-  else next[index] = row;
-  return next;
-}
-
-/** Apply only the verified lifecycle fields to a previously observed row. */
-export function applyHostedLifecycleToList(rows: Installation[] | null, change: Installation): Installation[] | null {
-  return replaceHostedRow(rows, change, (row) => {
-    // A concurrent replacement is not a restore of the retained package.
-    // Drop its stale launch metadata until the normal list read verifies it.
-    if (typeof change.digest === "string" && change.digest !== row.digest) return null;
-    return {
-      ...row, state: change.state, executable: change.executable, removed_at: change.removed_at, restore_until: change.restore_until,
-    };
-  });
-}
-
-export function applyHostedLifecycleToHome(rows: HomeInstallation[] | null, change: Installation): HomeInstallation[] | null {
-  return replaceHostedRow(rows, change, (row) => ({
-    ...row,
-    restore_until: change.restore_until,
-    attention: change.state === "removed"
-      ? { state: "removed", message: "Removed", action: "restore", count: 0 }
-      : change.state === "disabled"
-        ? { state: "off", message: "Disabled", action: "restore", count: 0 }
-        : { state: "ok", message: null, action: null, count: 0 },
-  }));
-}
-
-export function hostedLifecycleFromEvent(event: Event): Installation | undefined {
-  return (event as CustomEvent<Installation | undefined>).detail;
-}
-
-export function publishHostedLifecycle(change: Installation): void {
-  if (!privateReadsAllowed()) return;
-  appsChanged(change);
-}
-
-export function notifyAppsChanged(): void {
-  appsChanged();
-}
-
-function appsChanged(change?: Installation): void {
-  dropAppCatalogSnapshot();
-  installationsEpoch += 1;
-  abortFlights(installationListReads);
-  abortFlights(homeReads);
-  abortFlights(appHomeReads);
-  if (change) {
-    const session = sessionKey();
-    if (installationsSnapshot?.session === session) {
-      installationsSnapshot.rows = applyHostedLifecycleToList(installationsSnapshot.rows, change)!;
-    }
-    if (appHomeSnapshot?.session === session && appHomeSnapshot.authority === "operator") {
-      appHomeSnapshot.rows = applyHostedLifecycleToHome(appHomeSnapshot.rows, change)!;
-    }
-  } else dropInstallationsSnapshot();
-  try {
-    window.dispatchEvent(change ? new window.CustomEvent(APPS_CHANGED_EVENT, { detail: change }) : new Event(APPS_CHANGED_EVENT));
-  } catch { /* no window in a test */ }
-}
-
-const CANONICAL_SEMVER = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
-const SAFE_CATALOG_ID = /^[A-Za-z0-9._-]{1,64}$/;
-
-/** Numeric semver compare; `null` when either side is not plain `X.Y.Z`. */
-export function compareSemverVersions(a: string, b: string): number | null {
-  if (!CANONICAL_SEMVER.test(a) || !CANONICAL_SEMVER.test(b)) return null;
-  const left = a.split(".").map(BigInt);
-  const right = b.split(".").map(BigInt);
-  for (let i = 0; i < 3; i += 1) {
-    if (left[i] > 18446744073709551615n || right[i] > 18446744073709551615n) return null;
-  }
-  for (let i = 0; i < 3; i += 1) {
-    if (left[i] !== right[i]) return left[i] < right[i] ? -1 : 1;
-  }
-  return 0;
-}
-
-export type CatalogUpdateHint = {
-  catalogId: string;
-  latestVersion: string;
-  digest: string | null;
-};
-
-export function isSafeCatalogId(id: string | null | undefined): id is string {
-  return typeof id === "string" && SAFE_CATALOG_ID.test(id) && !id.startsWith(".") && !id.includes("..");
-}
-
-export function catalogUpdateHref(catalogId: string, installId: string): string {
-  return `/apps/catalog/${encodeURIComponent(catalogId)}?${new URLSearchParams({ installation: installId })}`;
-}
-
-/**
- * Derive actionable marketplace update hints keyed by `install_id`. Requires a
- * strictly newer SemVer (`compareSemverVersions === 1`) when the installed version
- * is known so every hint opens a real update action in the catalog panel.
- */
-export function pendingCatalogUpdates(
-  cards: readonly CatalogCard[] | null | undefined,
-  installed?: readonly {
-    install_id: string;
-    version?: string | null;
-    state?: string | null;
-    attention?: { state: string };
-  }[] | null,
-): Map<string, CatalogUpdateHint> {
-  const updates = new Map<string, CatalogUpdateHint>();
-  if (!cards?.length) return updates;
-  const byInstall = installed?.length
-    ? new Map(installed.map((row) => [row.install_id, row]))
-    : null;
-  for (const card of cards) {
-    if (
-      card.update_available !== true ||
-      card.retired === true ||
-      card.state === "removed" ||
-      card.state === "off" ||
-      !isSafeCatalogId(card.id) ||
-      typeof card.install_id !== "string" ||
-      !card.install_id ||
-      typeof card.version !== "string" ||
-      compareSemverVersions(card.version, card.version) !== 0
-    ) {
-      continue;
-    }
-    const row = byInstall?.get(card.install_id);
-    if (row) {
-      const attState = row.attention?.state;
-      if (
-        row.state === "removed" ||
-        row.state === "disabled" ||
-        row.state === "off" ||
-        attState === "removed" ||
-        attState === "off"
-      ) {
-        continue;
-      }
-      if (typeof row.version === "string" && row.version.length > 0) {
-        if (compareSemverVersions(card.version, row.version) !== 1) continue;
-      }
-    }
-    updates.set(card.install_id, {
-      catalogId: card.id,
-      latestVersion: card.version,
-      digest: typeof card.digest === "string" ? card.digest : null,
-    });
-  }
-  return updates;
-}
-
-
-/** One catalog card. The built-in catalog is retired (CAD-1422): a
- *  daemon row is a tombstone (`retired`, `retired_reason`) for a
- *  catalog id a historical install or open request still names; the
- *  only live card is the operator's checked Git entry. */
-export interface CatalogCard {
-  id: string; source_kind: "builtin" | "git"; name: string; title: string;
-  version?: string; tagline?: string; digest?: string; trust: "cadence" | "unreviewed";
-  /** CAD-1422: the built-in source is retired — `retired_reason` says why. */
-  retired?: boolean; retired_reason?: string;
-  state?: "available" | "installed" | "off" | "requested" | "removed";
-  install_id?: string; removed?: boolean; restorable?: boolean; requested_by_me?: boolean; request_count?: number;
-  update_available?: boolean; featured?: boolean;
-  /** Git check's resolved repository and commit. */
-  source_url?: string; commit?: string; dir?: string;
-  listing?: Listing;
-  access?: { icon: string; title: string; sentence: string; chip?: unknown; note?: string }[];
-  never?: string;
-  about?: string; can?: string[]; screenshots?: { file: string; caption?: string }[];
-  setup?: SetupStep[]; data?: ListingData; access_notes?: Record<string, string>;
-  i18n?: Record<string, ListingDisplayLocale> | null;
-  changes?: { version: string; notes: string[]; keeps?: string }[];
-}
-
-/** The Apps home's one row per live install (CAD-1129 H3). */
-export interface HomeInstallation {
-  install_id: string; name: string; title: string;
-  /** Legacy project association, when the install has one — two
-   *  same-name installs keep it visible so a reader can tell them
-   *  apart (the old `/apps` list's `Project:` chip). */
-  project?: string;
-  tagline?: string; icon?: string;
-  navigation?: ScreenNavigation | null;
-  screen_launch_tag?: string | null;
-  i18n?: AppDisplayI18n | null;
-  /** The readable manifest record, when the row carries one: the
-   *  installed version, the bundle's own listing copy and the recorded
-   *  catalogue locator (null/absent on a path or Git install). */
-  version?: string; listing?: Listing | null; catalogue?: CatalogueLocator | null;
-  source_kind?: "private" | null;
-  restore_until?: number | null;
-  attention: {
-    state: "ok" | "setup" | "update" | "off" | "attention" | "removed";
-    message: string | null; action: string | null; count: number;
-  };
-}
-
-/** The pinned apps as the board uses them: install ids in pin order, and
- * the same ids by most recently opened. */
-export interface FavoritesPayload {
-  favorites: string[]; workspace_default: string[]; recent: string[];
-}
-
-/** `app_favorites_get` / `app_favorites_put` as the daemon sends them. */
-interface DaemonFavorites {
-  owner?: string; is_default?: boolean;
-  favorites?: { install_id: string; position?: number; opened_at?: number | null }[];
-}
-
-function favoritesFromDaemon(raw: DaemonFavorites): FavoritesPayload {
-  const rows = [...(raw.favorites ?? [])].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-  const recent = rows.filter((r) => typeof r.opened_at === "number")
-    .sort((a, b) => (b.opened_at as number) - (a.opened_at as number)).map((r) => r.install_id);
-  return { favorites: rows.map((r) => r.install_id), workspace_default: [], recent };
-}
-
-export interface InstallRequest {
-  id: string; catalog_id: string; requested_by: string; at: number;
-}
-
-export type HostedAppRequestState = "not_requested" | "pending" | "installed";
-
-async function hostedAppRequest(appId: string, submit = false): Promise<HostedAppRequestState> {
-  const receipt = await request<unknown>(`/api/app-requests/${part(appId)}`, undefined, submit ? {} : undefined);
-  const state = receipt && typeof receipt === "object" && "state" in receipt ? receipt.state : null;
-  if (state === "pending" || state === "installed" || (!submit && state === "not_requested")) return state;
-  throw new ApiError("Invalid app request status", 502);
-}
-
-/** The remove sheet's `remove-preview` payload. */
-export interface RemovePreview {
-  install_id: string; name: string; title: string;
-  personal_data: boolean; generation: string; digest: string;
-  keeps?: { data?: string };
-}
-
-/** The `install-check` receipt: what an install would admit, before it
- * writes anything (CAD-1186/1194). `catalogue`/`access_diff`/
- * `compatibility` ride the same daemon reply the upgrade proposal reports. */
-export interface InstallCheck {
-  schema: number; name: string; version: string; digest: string;
-  files: string[]; committed: false; notes: string[];
-  secret_warnings: { rule: string; line: number; column: number; redacted: string; severity: string }[];
-  catalogue?: CatalogueLocator | null;
-  access_diff?: AccessDiff;
-  compatibility?: CompatibilityReceipt;
-}
-
-/** The upload transport's body: a flat `{path: utf8}` bundle map, or
- * (CAD-1942) a catalogue locator alone — the board fetches and verifies
- * that release itself — plus the selected release's expected digest. */
-export type FilesUploadBody = { expected_digest?: string } & (
-  | { files: Record<string, string>; catalogue?: never; replace_removed_private?: never }
-  | { catalogue: CatalogueLocator; files?: never; replace_removed_private?: boolean }
-);
-
-/** An upgrade body is a `files` map, a legacy `source`, or (CAD-1942) a
- * catalogue locator alone whose release the board fetches — the same
- * closed shape `workspace_upgrade_transport` admits. */
-export type UpgradeBody = {
-  expected_digest: string; expected_generation: string;
-  catalogue?: CatalogueLocator; catalogue_resolution?: "manual";
-} & ({ files: Record<string, string> } | { source: string } | { catalogue: CatalogueLocator });
-
-/** A files-mode upgrade check pins the install's recorded digest and the
- * catalog generation it was read under; a checked apply adds the new
- * bundle digest and a retained request id. */
-export type UpgradeCheckBody = UpgradeBody;
-export type UpgradeApplyBody = UpgradeBody & {
-  expected_new_digest: string;
-  request_id: string;
-  automatic?: true;
-  observed_approval?: "approved";
-};
-
-export const appExplorer = {
-  catalog: (signal?: AbortSignal) => request<{ catalog: CatalogCard[] }>("/api/app-catalog", signal),
-  entry: (id: string, signal?: AbortSignal) => request<CatalogCard>(`/api/app-catalog/${part(id)}`, signal),
-  home: (signal?: AbortSignal, authority?: "operator" | "member" | "viewer") => authority
-    ? coalesceInFlightRead(homeReads, authority, (sharedSignal) => request<{ installations: HomeInstallation[] }>("/api/app-home", sharedSignal), signal)
-    : request<{ installations: HomeInstallation[] }>("/api/app-home", signal),
-  favorites: async (signal?: AbortSignal) => favoritesFromDaemon(await request<DaemonFavorites>("/api/app-favorites", signal)),
-  requests: (signal?: AbortSignal) =>
-    request<{ requests: InstallRequest[]; request_counts?: Record<string, number> }>("/api/app-requests", signal),
-  hostedRequestStatus: (appId: string) => hostedAppRequest(appId),
-  requestHostedInstall: (appId: string) => hostedAppRequest(appId, true),
-  /** CAD-1194: the read-only install proposal. `source` is a path or a
-   * Git URL (`builtin:<catalog id>` is the retired source form and is
-   * refused); the returned `digest` is the pin every install below must
-   * carry. */
-  installCheck: (source: string) => request<InstallCheck>("/api/app-installations/check", undefined, { source }),
-  /** Install a checked source (a Git URL) — the workspace install route,
-   * pinned to the checked digest so changed bytes are refused. */
-  installSource: (source: string, expectedDigest: string) =>
-    request<Installation>("/api/app-installations", undefined, { source, expected_digest: expectedDigest }),
-  /** The guarded install check: the board stages the posted bundle, or the
-   * catalogue release it fetches itself, and the daemon reports what it
-   * would admit without writing anything. The reply's `digest` must equal
-   * the release's. */
-  uploadCheck: (body: FilesUploadBody, signal?: AbortSignal) =>
-    request<InstallCheck>("/api/app-installations/upload/check", signal, body),
-  /** The guarded install: the same bundle or catalogue locator, pinned to
-   * the checked `expected_digest`. The reply is the committed installation
-   * record. */
-  upload: (body: FilesUploadBody, signal?: AbortSignal) =>
-    request<CommittedInstallation>("/api/app-installations/upload", signal, body),
-  gitCheck: (url: string) => request<CatalogCard>("/api/app-catalog/git-check", undefined, { url }),
-  putFavorites: async (installIds: string[]) => favoritesFromDaemon(await request<DaemonFavorites>("/api/app-favorites", undefined, { install_ids: installIds })),
-  putFavoritesDefault: async (installIds: string[]) => favoritesFromDaemon(await request<DaemonFavorites>("/api/app-favorites/default", undefined, { install_ids: installIds })),
-  opened: (installId: string) => request<unknown>("/api/app-favorites/opened", undefined, { install_id: installId }),
-  requestInstall: (catalogId: string) => request<InstallRequest>("/api/app-catalog/request", undefined, { catalog_id: catalogId }),
-  dismissRequest: (id: string) => request<unknown>("/api/app-requests/dismiss", undefined, { id }),
-  updateCheck: (installId: string) => request<{ has_update: boolean; digest: string; access_change?: { state: string; added?: string[]; removed?: string[] } }>(`/api/app-installations/${part(installId)}/update-check`, undefined, {}),
-  automaticUpdates: (installId: string, signal?: AbortSignal) =>
-    request<{ install_id: string; automatic: boolean }>(`/api/app-installations/${part(installId)}/automatic-updates`, signal),
-  setAutomaticUpdates: (installId: string, automatic: boolean) =>
-    request<{ install_id: string; automatic: boolean }>(`/api/app-installations/${part(installId)}/automatic-updates`, undefined, { automatic }),
-  removePreview: (installId: string) => request<RemovePreview>(`/api/app-installations/${part(installId)}/remove-preview`, undefined, {}),
-  remove: (installId: string, body: { expected_generation: string; expected_digest: string; request_id: string }) => request<unknown>(`/api/app-installations/${part(installId)}/remove`, undefined, body),
-  restore: (installId: string) => request<{ restored: boolean; digest: string }>(`/api/app-installations/${part(installId)}/restore`, undefined, {}),
-  hostedRemove: (installId: string) => request<unknown>(`/api/app-installations/${part(installId)}/remove`, undefined, undefined, true),
-  hostedRestore: (installId: string) => request<unknown>(`/api/app-installations/${part(installId)}/restore`, undefined, undefined, true),
-  /** CAD-2215: exact-conversation member access. The read is validated
-   * before it reaches a screen, so a malformed answer is an error, not an
-   * empty grant list. `members` is the daemon-verified live roster (or
-   * null when this session cannot prove it); `grant_reason` is "" only
-   * when a grant may proceed. */
-  memberAccess: async (installId: string, signal?: AbortSignal): Promise<MemberAccess> =>
-    parseMemberAccess(await request<unknown>(`/api/app-installations/${part(installId)}/member-access`, signal)),
-  /** One exact member and one exact conversation; the pinned digest is the
-   * one the operator reviewed. */
-  grantMemberAccess: async (
-    installId: string,
-    body: { member_sub: string; conversation_id: string; expected_digest: string },
-  ): Promise<MemberAccessGrant> =>
-    parseGrantReceipt(await request<unknown>(`/api/app-installations/${part(installId)}/member-access`, undefined, body)),
-  /** Revoke exactly that member from exactly that conversation. */
-  revokeMemberAccess: async (
-    installId: string,
-    body: { member_sub: string; conversation_id: string },
-  ): Promise<RevokeReceipt> =>
-    parseRevokeReceipt(await request<unknown>(`/api/app-installations/${part(installId)}/member-access/revoke`, undefined, body)),
-};
 // ---------- CAD-1137: per-session snapshot cache ----------
 
 /**
@@ -1189,6 +837,27 @@ export function writeAppFavoritesSnapshot(data: FavoritesPayload): void {
   if (!privateReadsAllowed()) return;
   appFavoritesSnapshot = { at: Date.now(), session: sessionKey(), data };
 }
+
+onAppsChanged((change) => {
+  dropAppCatalogSnapshot();
+  installationsEpoch += 1;
+  abortFlights(installationListReads);
+  abortFlights(homeReads);
+  abortFlights(appHomeReads);
+  if (change) {
+    const session = sessionKey();
+    if (installationsSnapshot?.session === session) {
+      installationsSnapshot.rows = applyHostedLifecycleToList(installationsSnapshot.rows, change)!;
+    }
+    if (appHomeSnapshot?.session === session && appHomeSnapshot.authority === "operator") {
+      appHomeSnapshot.rows = applyHostedLifecycleToHome(appHomeSnapshot.rows, change)!;
+    }
+  } else dropInstallationsSnapshot();
+});
+
+setHomeReadCoalescer((authority, signal) =>
+  coalesceInFlightRead(homeReads, authority, (sharedSignal) => request<{ installations: HomeInstallation[] }>("/api/app-home", sharedSignal), signal),
+);
 
 onPrivateReadsPaused(() => {
   snapshotEpoch += 1;
