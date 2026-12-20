@@ -3,7 +3,6 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use serde_json::json;
 use tiny_http::{Method, Request, TestRequest};
 
 use crate::issue::{write as issue_write, Pm};
@@ -27,18 +26,28 @@ fn issues(dir: &Path) -> BTreeSet<PathBuf> {
 }
 
 fn file_report(pm: &Path, state: &Path, caller: &Caller, kind: &str, project: &str) -> u16 {
-    let body = json!({
-        "kind": kind,
-        "project": project,
-        "title": format!("CAD3395 {kind} acceptance"),
-        "body": "Synthetic report details",
-        "priority": "P2"
-    })
-    .to_string();
+    let body = match (kind, project) {
+        ("feedback", "public") => {
+            r#"{"kind":"feedback","project":"public","title":"CAD3395 feedback acceptance","body":"Synthetic report details","priority":"P2"}"#
+        }
+        ("bug", "public") => {
+            r#"{"kind":"bug","project":"public","title":"CAD3395 bug acceptance","body":"Synthetic report details","priority":"P2"}"#
+        }
+        ("question", "public") => {
+            r#"{"kind":"question","project":"public","title":"CAD3395 question acceptance","body":"Synthetic report details","priority":"P2"}"#
+        }
+        ("idea", "secret") => {
+            r#"{"kind":"idea","project":"secret","title":"CAD3395 private idea acceptance","body":"Synthetic report details","priority":"P2"}"#
+        }
+        ("idea", "public") => {
+            r#"{"kind":"idea","project":"public","title":"CAD3395 public idea acceptance","body":"Synthetic report details","priority":"P2"}"#
+        }
+        _ => panic!("unexpected report fixture"),
+    };
     let mut request: Request = TestRequest::new()
         .with_method(Method::Post)
         .with_path("/api/reports")
-        .with_body(body.as_str())
+        .with_body(body)
         .into();
     post_report(&mut request, state, pm, caller).status_code().0
 }
