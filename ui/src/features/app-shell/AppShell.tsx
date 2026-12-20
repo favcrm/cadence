@@ -6,15 +6,12 @@ import { ApiError } from "../../lib/api";
 import Button from "../../ui/Button";
 import Link from "../../ui/Link";
 import { IconClose, IconMore, IconThreads } from "../../ui/icons";
-import { ErrorNotice, Loading, Notice } from "./shared/States";
 import type { Viewer } from "../projects/work";
 import { dropWorkspaceAppSnapshot, readAppScopeFresh, workspaceApps, type AppContext, type Installation } from "../workspace-apps/workspaceApps";
-import AppLoadingSurface from "../workspace-apps/AppLoadingSurface";
 import { chatScreenFor } from "./chatScreen";
 import { screenTag } from "../workspace-apps/screen/screenProjection";
 import { readScreenLaunch, ScreenLaunchError, type PreparedScreenMount } from "../workspace-apps/screen/screenMount";
 import { mayPrepareScreenLaunch, type ScreenLaunchHint, type TakeRouteScreenLaunch } from "../workspace-apps/screen/ScreenLaunchRoute";
-import ScreenUnavailable from "../workspace-apps/screen/ScreenUnavailable";
 import { isSocialContent } from "../workspace-apps/socialContentSupport";
 import { readReturnDrawer, withoutConnectParams, withoutReturnDrawer } from "../workspace-apps/socialConnect";
 import { hostedConnectCommandUrl } from "../workspace-apps/screen/screenServices";
@@ -25,106 +22,44 @@ import Conversation from "./chat/Conversation";
 import { beginLibraryImagePin, composerScope, settleLibraryImagePin } from "./chat/composerStore";
 import { localizeAppChat } from "./chat/contract";
 import { useAppChatProjection } from "./chat/descriptorClient";
-import type { ChatBinding, ChatScope, MediaComposerTarget } from "./chat/types";
+import type { ChatBinding, MediaComposerTarget } from "./chat/types";
 import { assertRecordId, type HostScope } from "./hostActions";
 import { isDev } from "../../env";
-import AppViewContractPreview, { contractPreviewHref, contractPreviewKey } from "./app-views/AppViewContractPreview";
+import { contractPreviewHref, contractPreviewKey } from "./app-views/AppViewContractPreview";
 import { resolveChatCollapsed, useChatCollapsed, selectConversation, setDraftSubject, campaignSubject, whatsappSubject, conversationList, createConversation, type ConversationLinkRequest } from "./conversationClient";
 import { installedAppHref } from "../apps/appViewModel";
 import { useLocale } from "../../lib/locale";
-import { InstalledScreenOutlet } from "../workspace-apps/screen/ScreenHost";
-import { CustomerChatLauncher, CustomerHeaderActionsTarget, McpConnectInterceptor } from "../workspace-apps/screen/ScreenOutlet";
 import { McpConnectModal, type McpConnectModalRequest } from "../workspace-apps/screen/McpConnectModal";
 import type { ActionResult } from "../workspace-apps/screen/screenProtocol";
-import ScreenFailurePane from "../workspace-apps/screen/ScreenFailurePane";
 import type { ScreenFailure } from "../workspace-apps/screen/screenFailure";
 import type { ScreenDrawerSize, ScreenNavigation } from "../workspace-apps/screen/screenProtocol";
 import RunLauncher from "./RunLauncher";
 import { parseNavigation, type MediaChatAttach } from "../workspace-apps/screen/screenLifecycle";
-import { displayI18nFromListing, localizedAppTitle, localizedSectionLabel, parseAppDisplayI18n, type AppDisplayI18n } from "../workspace-apps/appLocale";
+import { displayI18nFromListing, localizedAppTitle, localizedSectionLabel, parseAppDisplayI18n } from "../workspace-apps/appLocale";
 import { setQueryParams } from "../workspace-apps/screen/routeParams";
 import { parseRoutePatch, type RoutePatch } from "../workspace-apps/screen/screenRoute";
 import type { HostCommand } from "../workspace-apps/screen/screenServices";
 import { purgeDisplayCache } from "../workspace-apps/screen/screenDisplayCache";
-import WhatsAppSettingsPanel from "../workspace-apps/WhatsAppSettingsPanel";
 import {
   isMarkedWhatsAppSettingsUnsupported,
   parseWhatsAppModeParam,
 } from "../workspace-apps/whatsappSettings";
+import AppShellChrome from "./AppShellChrome";
+import {
+  chatBinding,
+  contextLabel,
+  parseConversationLink,
+  wantsGeneralContext,
+  type ActiveInstallation,
+  type AppShellHeaderTargets,
+  type AppShellScreenChildren,
+  type OutletView,
+} from "./appShellModel";
 import "./app-shell.css";
 
-type ParsedConversationLink = Omit<ConversationLinkRequest, "visit"> & { key: string };
-type OutletView = "list" | "new";
-
-function rawQueryValues(rawQuery: string, parameter: string): (string | null)[] {
-  const values: (string | null)[] = [];
-  for (const part of rawQuery.split("&")) {
-    const separator = part.indexOf("=");
-    const rawName = separator < 0 ? part : part.slice(0, separator);
-    let name: string;
-    try {
-      name = decodeURIComponent(rawName.replace(/\+/g, " "));
-    } catch {
-      continue;
-    }
-    if (name !== parameter) continue;
-    const rawValue = separator < 0 ? "" : part.slice(separator + 1);
-    try {
-      values.push(decodeURIComponent(rawValue.replace(/\+/g, " ")));
-    } catch {
-      values.push(null);
-    }
-  }
-  return values;
-}
-
-/** Read host selectors only. Membership and current scope are checked
- *  separately against the installation's list and verified shell binding. */
-function parseConversationLink(href: string): ParsedConversationLink | null {
-  const queryStart = href.indexOf("?");
-  if (queryStart < 0) return null;
-  const rawQuery = href.slice(queryStart + 1).split("#", 1)[0];
-  const params = new URLSearchParams(rawQuery);
-  const values = params.getAll("conversation");
-  if (values.length === 0) return null;
-  const rawValues = rawQueryValues(rawQuery, "conversation");
-  const contextValues = params.getAll("ctx");
-  const rawContexts = rawQueryValues(rawQuery, "ctx");
-  let contextTarget: string | null = null;
-  let contextError: string | null = null;
-  if (contextValues.length > 1 || rawContexts.length > 1) {
-    contextError = "This conversation link names more than one context — nothing was opened.";
-  } else if (contextValues.length === 1 && (rawContexts.length !== 1 || rawContexts[0] === null)) {
-    contextError = "This conversation link has a malformed context — nothing was opened.";
-  } else if (contextValues.length === 1 && contextValues[0] === "") {
-    contextError = "This conversation link does not name an active context — nothing was opened.";
-  } else if (contextValues.length === 1) {
-    contextTarget = contextValues[0];
-  }
-  const invalid = (error: string): ParsedConversationLink => ({
-    key: JSON.stringify(["invalid", values, rawValues, contextTarget, contextError, error]),
-    target: null,
-    error,
-    contextTarget,
-    contextError,
-  });
-  if (values.length > 1 || rawValues.length > 1) {
-    return invalid("This link names more than one conversation — nothing was opened.");
-  }
-  if (values.length !== 1 || rawValues.length !== 1 || rawValues[0] === null) {
-    return invalid("This link has a malformed conversation id — nothing was opened.");
-  }
-  if (values[0] === "") {
-    return invalid("This link does not name a conversation — nothing was opened.");
-  }
-  return {
-    key: JSON.stringify(["target", values[0], contextTarget, contextError]),
-    target: values[0],
-    error: null,
-    contextTarget,
-    contextError,
-  };
-}
+export type { ActiveInstallation, AppShellHeaderTargets, ChatBinding, ChatScope } from "./appShellModel";
+export { chatBinding };
+export { entryApp, latestScopedChatMessage } from "./appShellModel";
 
 /**
  * The trusted shared App shell (CAD-802): host-owned board surface for
@@ -143,22 +78,6 @@ function parseConversationLink(href: string): ParsedConversationLink | null {
  * selector internally, so the shell shows none there and never a
  * second, divergent one. No App-provided JavaScript runs here.
  */
-/** Verified installation identity for the board-level App menu.
- *  Reported only from the shell's HTTP receipt — never the bare
- *  route — so a forged installId cannot conjure menu entries. */
-export interface ActiveInstallation {
-  installId: string;
-  kind: string;
-  title: string;
-  navigation?: ScreenNavigation | null;
-  i18n?: AppDisplayI18n | null;
-}
-
-export interface AppShellHeaderTargets {
-  breadcrumbs: HTMLElement | null;
-  actions: HTMLElement | null;
-}
-
 export default function AppShell({
   installId,
   initialTitle,
@@ -179,32 +98,7 @@ export default function AppShell({
   header?: AppShellHeaderTargets;
   /** Installed screen receives only the trusted native chat handoff and
    *  the shell's one verified app scope (CAD-1560). */
-  children?: (onMediaAttach: MediaChatAttach, contextId: string, screen: {
-    /** CAD-1615 / CAD-1777 — the board-wide drawer the app screen may ask
-     *  for. Absent for a read-only or screen-reader view, so its frames
-     *  cannot drive it. `independent` marks a negotiated
-     *  `screen-surfaces.v1` request, which the shell mounts as its own
-     *  fixed child overlay instead of promoting the primary. */
-    onScreenDrawer?: (mode: "outlet" | "drawer", surface?: string, independent?: boolean, size?: "narrow" | "wide") => void;
-    onRoute?: (patch: RoutePatch, navigation: ScreenNavigation) => void;
-    presentation: "outlet" | "drawer";
-    /** The fixed overlay target the primary portals its child
-     *  drawer frame into; null while the overlay is closed. */
-    drawerTarget: HTMLElement | null;
-    /** A connect that left the board asked for this drawer surface to be
-     *  re-opened on return; null when the return named none. */
-    restoreDrawer: { surface: string; size?: ScreenDrawerSize } | null;
-    /** The outlet opened it (or the screen cannot mount): drop the hint. */
-    onRestoreDrawerConsumed: () => void;
-    /** The screen went away: the drawer closes with it. */
-    onScreenClosed: () => void;
-    /** Verified `(installation, contexts)` already fetched by AppShell so WorkspaceApp does not re-fetch or block on it. */
-    initialScope?: { installation: Installation; contexts: AppContext[] };
-    /** Notify AppShell of the mounted screen lifecycle so one unified loading surface spans the entire transition. */
-    onScreenState?: (state: "loading" | "ready" | "fallback") => void;
-    /** Suppress the child screen's duplicate overlay while AppShell renders the single unified loading surface. */
-    suppressLoadingOverlay?: boolean;
-  }) => React.ReactNode;
+  children?: AppShellScreenChildren;
   /** Board menu wiring: receives the verified installation (or null
    *  while loading, failed, or switched away). The parent matches
    *  installId to its route and compares values before storing. */
@@ -1581,157 +1475,82 @@ export default function AppShell({
       )}
 
       <div className="app-shell-grid" data-chat-collapsed={chatCollapsed || undefined}>
-        <section id="app-shell-workspace" ref={outletRef} className="app-shell-outlet" data-app-name={installation?.name || undefined} data-screen-drawer={drawerOpen ? "true" : undefined} inert={independentOpen} aria-label={`${title} ${t("workspace")}`} role={drawerOpen ? "dialog" : undefined} aria-modal={drawerOpen ? true : undefined} tabIndex={drawerOpen ? -1 : undefined}>
-          {showUnifiedLoading && (
-            <AppLoadingSurface
-              key="shell-loading"
-              className="wa-shell-loading-overlay"
-              label={t("Loading this app…")}
-              title={verified ? title : initialTitle}
-              variant="page"
-            />
-          )}
-          {currentFailure?.screen ? (
-            <ScreenFailurePane failure={currentFailure.screen} appName={title} onRetry={refreshScope} />
-          ) : loadError && (
-            <p className="card px-4 py-5 text-secondary text-fail border-fail/40" role="alert">
-              {t(loadError)}{" "}
-              <Button size="sm" onClick={() => location.reload()}>
-                {t("Retry")}
-              </Button>
-            </p>
-          )}
-          {!loading && !installation && !loadError && viewer.operator === null && (
-            <main className="card px-4 py-5" aria-label={t("App")} role="status">
-              <h2 className="text-cardtitle font-medium text-ink-100">
-                {title}
-              </h2>
-              {viewer.access === "unavailable" ? (
-                // CAD-1193: a completed check that could not answer is
-                // unavailable, not still checking and not a sign-out —
-                // the retry re-runs the real metadata probe, never a
-                // reload and never a login.
-                <p className="text-secondary text-ink-400 mt-1">
-                  {t("Access could not be confirmed — the board's access check did not answer. Write controls stay off and no records load until it does.")}{" "}
-                  {viewer.onRetryAccess && (
-                    <Button size="sm" onClick={viewer.onRetryAccess}>
-                      {t("Retry access check")}
-                    </Button>
-                  )}
-                </p>
-              ) : (
-                <p className="text-secondary text-ink-400 mt-1">
-                  {t("Checking whether this session may inspect this installation… If access was denied, the board will say so here.")}
-                </p>
-              )}
-            </main>
-          )}
-          {!loading && !installation && !loadError && viewer.operator === false && (
-            <main className="card px-4 py-5" aria-label={t("App")}>
-              <h2 className="text-cardtitle font-medium text-ink-100">
-                {title}
-              </h2>
-              <p className="text-secondary text-ink-400 mt-1">
-                {t("Sign in as the operator to inspect this installation.")}
-              </p>
-              <p className="mt-2">
-                <Link href="/apps" className="lnk text-label">
-                  ← {t("All apps")}
-                </Link>
-              </p>
-            </main>
-          )}
-          {receiptReady && installation && (
-            needsSetup ? (
-              generalSetupError !== null ? (
-                <ErrorNotice
-                  onRetry={canRetryGeneralSetup ? () => {
-                    setGeneralSetup({ key: setupScopeKey, error: null });
-                    setGeneralSetupAttempt((attempt) => attempt + 1);
-                  } : undefined}
-                >
-                  {generalSetupError}
-                </ErrorNotice>
-              ) : canRetryGeneralSetup ? (
-                <Loading>{t("Setting up this app's General context…")}</Loading>
-              ) : (
-                <Notice state="read-only">
-                  {t("This app needs setup before it can open. Setup is unavailable in this read-only view; ask an administrator to review the installation.")}
-                </Notice>
-              )
-            ) : <>
-              {linkNotice && (
-                <p className="self-start rounded border border-warn/40 px-3 py-1.5 text-label text-warn" role="alert" data-link-notice>
-                  {linkNotice}
-                </p>
-              )}
-              {previewKey !== null ? (
-                <AppViewContractPreview
-                  exampleKey={previewKey}
-                  installationKind={installation.name}
-                />
-              ) : isWabaConnection &&
-                !wabaHostFallback &&
-                contextAdoptionReady &&
-                ((viewer.operator === true && !viewer.readOnly) || viewer.screenReader === true) ? (
-                <WhatsAppSettingsPanel
-                  key={`waba-settings:${installId}`}
-                  installId={installId}
-                  initialMode={wabaInitialMode}
-                  inboxHref={section === "connection" || query.get("waba") === "connection" ? appParentHref : null}
-                  onUnsupported={() => setWabaFallbackInstallId(installId)}
-                  onSettingsChanged={() => {
-                    setWabaScreenRevision((n) => n + 1);
-                    requestWhatsAppUnreadRefresh(installId);
-                  }}
-                  onOpenSetupChat={
-                    viewer.operator === true && !viewer.readOnly
-                      ? (prompt?: string) => {
-                          collapseChat(false);
-                          const trimmed = prompt?.trim();
-                          if (trimmed) {
-                            promptSeqRef.current += 1;
-                            setAppChatPrompt({ id: promptSeqRef.current, installId, text: trimmed });
-                          }
-                        }
-                      : undefined
+        <AppShellChrome
+          installId={installId}
+          title={title}
+          initialTitle={initialTitle}
+          installation={installation}
+          contexts={contexts}
+          scope={scope}
+          viewer={viewer}
+          outletRef={outletRef}
+          drawerOpen={drawerOpen}
+          independentOpen={independentOpen}
+          loading={loading}
+          verified={verified}
+          receiptReady={receiptReady}
+          contextAdoptionReady={contextAdoptionReady}
+          showUnifiedLoading={showUnifiedLoading}
+          currentFailure={currentFailure}
+          loadError={loadError}
+          needsSetup={needsSetup}
+          generalSetupError={generalSetupError}
+          canRetryGeneralSetup={canRetryGeneralSetup}
+          linkNotice={linkNotice}
+          previewKey={previewKey}
+          isWabaConnection={isWabaConnection}
+          wabaHostFallback={wabaHostFallback}
+          wabaInitialMode={wabaInitialMode}
+          wabaInboxHref={section === "connection" || query.get("waba") === "connection" ? appParentHref : null}
+          wabaScreenRevision={wabaScreenRevision}
+          mcpScreenRevision={mcpScreenRevision}
+          isSocial={isSocial}
+          screenChildren={children}
+          canDriveScreen={canDriveScreen}
+          screenDrawer={screenDrawer}
+          drawerTarget={drawerTarget}
+          screenViewer={screenViewer}
+          returnDrawer={returnDrawer}
+          initialScope={initialScope}
+          preparedMount={preparedMount.current?.key === receiptKey ? preparedMount.current.mount : undefined}
+          customerChat={customerChat}
+          customerActionsTarget={customerActionsTarget}
+          onRefreshScope={refreshScope}
+          onAutoRefreshScope={autoRefreshScope}
+          onRetryGeneralSetup={() => {
+            setGeneralSetup({ key: setupScopeKey, error: null });
+            setGeneralSetupAttempt((attempt) => attempt + 1);
+          }}
+          onWabaUnsupported={() => setWabaFallbackInstallId(installId)}
+          onWabaSettingsChanged={() => {
+            setWabaScreenRevision((n) => n + 1);
+            requestWhatsAppUnreadRefresh(installId);
+          }}
+          onOpenSetupChat={
+            viewer.operator === true && !viewer.readOnly
+              ? (prompt?: string) => {
+                  collapseChat(false);
+                  const trimmed = prompt?.trim();
+                  if (trimmed) {
+                    promptSeqRef.current += 1;
+                    setAppChatPrompt({ id: promptSeqRef.current, installId, text: trimmed });
                   }
-                />
-              ) : isSocial && children && contextAdoptionReady ? (
-                // Social keeps its legacy native workspace (and its
-                // `?screen=native` back door). Other apps mount the
-                // screen their package declares.
-                children(attachMediaReference, scope.contextId, { onScreenDrawer: canDriveScreen ? onScreenDrawer : undefined, onRoute: canDriveScreen ? screenRoute : undefined, presentation: canDriveScreen && screenDrawer !== null ? "drawer" : "outlet", drawerTarget: independentOpen ? drawerTarget : null, restoreDrawer: canDriveScreen && screenViewer ? returnDrawer : null, onRestoreDrawerConsumed: consumeReturnDrawer, onScreenClosed: closeScreenDrawer, initialScope, onScreenState: setScreenState, suppressLoadingOverlay: true })
-              ) : (
-                <McpConnectInterceptor.Provider value={viewer.operator === true && !viewer.readOnly ? interceptMcpConnect : null}>
-                <CustomerChatLauncher.Provider value={customerChat}><CustomerHeaderActionsTarget.Provider value={customerActionsTarget}><InstalledScreenOutlet
-                  key={installation.name === "waba" ? `waba-screen:${wabaScreenRevision}:${mcpScreenRevision}` : `mcp-screen:${mcpScreenRevision}`}
-                  installation={installation} contexts={contexts} contextId={scope.contextId}
-                  onScreenDrawer={canDriveScreen ? onScreenDrawer : undefined} presentation={canDriveScreen && screenDrawer !== null ? "drawer" : "outlet"}
-                  drawerTarget={independentOpen ? drawerTarget : null}
-                  admitted={receiptReady && contextAdoptionReady && (viewer.operator === true && !viewer.readOnly || viewer.screenReader === true)}
-                  preparedMount={preparedMount.current?.key === receiptKey ? preparedMount.current.mount : undefined}
-                  allowCrmLinkage={installation.name === "waba" && canDriveScreen}
-                  allowVideoEditor={installation.name === "video-studio" && canDriveScreen}
-                  onRefreshScope={autoRefreshScope}
-                  suppressLoadingOverlay={true}
-                  onStateChange={setScreenState}
-                  renderFailure={(failure, retry) => (
-                    <ScreenFailurePane
-                      failure={failure}
-                      appName={title}
-                      onRetry={failure.kind === "invalid_receipt" ? refreshScope : retry}
-                    />
-                  )}
-                  onRoute={screenRoute} onCommand={screenCommand} onNavigation={(navigation) => { setScreenNavigation(navigation); if (navigation === null) closeScreenDrawer(); }} onMediaAttach={attachMediaReference}
-                  fallback={contextAdoptionReady
-                    ? <ScreenUnavailable installation={installation} contexts={contexts} contextId={scope.contextId}
-                        admitted={viewer.operator === true && !viewer.readOnly} operator={viewer.operator === true} />
-                    : null} /></CustomerHeaderActionsTarget.Provider></CustomerChatLauncher.Provider></McpConnectInterceptor.Provider>
-              )}
-            </>
-          )}
-        </section>
+                }
+              : undefined
+          }
+          onAttachMedia={attachMediaReference}
+          onScreenDrawer={onScreenDrawer}
+          onScreenRoute={screenRoute}
+          onRestoreDrawerConsumed={consumeReturnDrawer}
+          onScreenClosed={closeScreenDrawer}
+          onScreenState={setScreenState}
+          onInterceptMcpConnect={interceptMcpConnect}
+          onScreenCommand={screenCommand}
+          onNavigation={(navigation) => {
+            setScreenNavigation(navigation);
+            if (navigation === null) closeScreenDrawer();
+          }}
+        />
         <div id="app-shell-chat" className="app-shell-chat" aria-label={t("Assistant chat")} inert={drawerOpen || independentOpen}>
           <Conversation
             mode={{
@@ -1817,79 +1636,4 @@ export default function AppShell({
       )}
     </div>
   );
-}
-
-export type { ChatBinding, ChatScope };
-
-/** The chat send's App scope: empty wants plain chat, a selected but
- *  inactive context blocks early, otherwise the server proves the
- *  binding on send. Pure — unit-tested through the mounted suite. */
-export function chatBinding({ installId, wanted, known, activeIds }: {
-  installId: string;
-  wanted: string;
-  known: boolean;
-  activeIds: string[];
-}): ChatBinding {
-  if (wanted === "") return { scope: null, error: null };
-  if (known && !activeIds.includes(wanted)) {
-    return {
-      scope: null,
-      error: `Context “${wanted}” is not active in this installation — pick a current one before sending.`,
-    };
-  }
-  return { scope: { install_id: installId, context_id: wanted }, error: null };
-}
-
-/** The apps the shell sets up a General context for: an installation that
- *  mounts a screen (portable or Social's native workspace) and has none. */
-function wantsGeneralContext(installation: Installation | null): installation is Installation {
-  return (
-    installation !== null &&
-    installation.removed == null &&
-    (isSocialContent(installation) || screenTag(installation) !== null)
-  );
-}
-
-function contextLabel(contexts: AppContext[], contextId: string): string | null {
-  if (!contextId) return null;
-  return contexts.find((c) => c.id === contextId)?.config.label ?? null;
-}
-
-/** The daemon-stamped App binding on an entry's payload, if verified. */
-export function entryApp(payload: unknown): {
-  install_id: string;
-  context_id: string;
-} | null {
-  const app = (payload as { app?: unknown } | null)?.app;
-  if (!app || typeof app !== "object") return null;
-  const row = app as Record<string, unknown>;
-  if (row.verified !== true || typeof row.install_id !== "string" || typeof row.context_id !== "string") {
-    return null;
-  }
-  return { install_id: row.install_id, context_id: row.context_id };
-}
-
-/**
- * CAD-813: the most recent operator chat message the daemon stamped
- * with exactly `scope`'s verified App binding — the only
- * `message_id` a proposal-request mint may name. Entries read back
- * from the shared master-thread store are the source: a pending send
- * or a foreign-scope message never qualifies. `null` when the
- * operator has not sent a scoped message in this App yet.
- */
-export function latestScopedChatMessage(
-  state: { entries?: { role?: string; message?: string | null; payload?: unknown }[] } | null,
-  scope: HostScope,
-): string | null {
-  if (scope.contextId === "") return null;
-  const entries = state?.entries ?? [];
-  for (let i = entries.length - 1; i >= 0; i--) {
-    const entry = entries[i];
-    if (entry.role !== "operator" || typeof entry.message !== "string") continue;
-    const bound = entryApp(entry.payload);
-    if (bound?.install_id === scope.installId && bound.context_id === scope.contextId) {
-      return entry.message;
-    }
-  }
-  return null;
 }
