@@ -76,6 +76,13 @@ export function useIssueSearch(catalog: Resource<IssueCard[]>, query: string) {
     [snapshot, local, legacy, query]);
   const [answer, setAnswer] = useState<{ request: { query: string }; result: Results | null } | null>(null);
 
+  // An overlapping list may have been captured before this search. Completion
+  // order proves nothing; wait for a later list read before borrowing it again.
+  const overlapping = !legacy && !!snapshot?.inFlight;
+  useEffect(() => {
+    if (overlapping) catalog.markInvalid();
+  }, [catalog, overlapping]);
+
   useEffect(() => {
     if (!active) setLegacy(false);
     else if (legacy && !local && !snapshot?.inFlight && !snapshot?.error) void catalog.revalidate();
@@ -86,6 +93,7 @@ export function useIssueSearch(catalog: Resource<IssueCard[]>, query: string) {
       setAnswer(null);
       return;
     }
+    if (catalog.get() !== snapshot) return;
     const controller = new AbortController();
     const { signal } = controller;
     const run = async () => {
@@ -95,8 +103,11 @@ export function useIssueSearch(catalog: Resource<IssueCard[]>, query: string) {
       } catch (error) {
         if (signal.aborted) return;
         // Only older boards without this route may load the original workspace list.
-        if (error instanceof ApiError && (error.status === 404 || error.status === 501)) setLegacy(true);
-        else setAnswer({ request, result: null });
+        if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
+          setLegacy(true);
+          // Retry once on entry, even if another screen's last list read failed.
+          void catalog.revalidate();
+        } else setAnswer({ request, result: null });
       }
     };
     const immediate = separatedId.test(request.query) || compactId.test(request.query);
@@ -106,7 +117,7 @@ export function useIssueSearch(catalog: Resource<IssueCard[]>, query: string) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [request]);
+  }, [request, catalog, snapshot]);
 
   const remote = answer?.request === request ? answer.result : undefined;
   const failed = tooLong || remote === null ||

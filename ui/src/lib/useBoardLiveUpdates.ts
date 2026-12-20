@@ -122,7 +122,9 @@ export function useBoardLiveUpdates(
         setStreamHealthy(updates.healthy());
       },
       onOpen: updates.opened,
-      onError: () => {
+      onError: (state) => {
+        // A revoked project grant can close the stream without an issue frame.
+        if (state === "reconnecting") resources.issues.markInvalid();
         updates.failed();
         setStreamHealthy(false);
       },

@@ -261,7 +261,11 @@ async function run() {
     assertCondition(result().includes("Verify ticket"), "a pending list does not block bounded search");
     workspaceReply = null;
     await React.act(async () => pendingCatalog.resolve(json({ issues: [card] })));
-    assertCondition(result().includes("No issues match"), "a settled workspace list supersedes remote rows");
+    assertCondition(result().includes("Verify ticket"), "a late list cannot overwrite newer bounded results");
+    await typeQuery("");
+    await React.act(async () => resources.issues.refresh());
+    await typeQuery(lookup.query);
+    assertCondition(result().includes("No issues match"), "the next settled workspace read can be reused");
 
     workspaceReply = Promise.resolve(Response.json({}, { status: 503 }));
     await React.act(async () => resources.issues.refresh());
@@ -271,12 +275,18 @@ async function run() {
     await React.act(async () => applyIssueCollectionChange({ type: "delete", id: "CAD-42" }));
     assertCondition(result().includes("No issues match"), "a tombstone outside the stale list retires the remote hit");
     deleted = false;
-    await React.act(async () => resources.issues.refresh());
+    const beforeRetry = catalog.length;
+    await typeQuery("CAD-1");
+    assertCondition(result().includes(card.title), "legacy fallback retries an earlier failed list");
+    assertEqual(catalog.length, beforeRetry + 1, "one retry on entry to legacy mode");
+    await typeQuery("");
+    await typeQuery(lookup.query);
     const firstCard = resources.issues.get().data![0];
     await React.act(async () => applyIssueCollectionChange({
       type: "upsert", card: { ...firstCard, id: "AA-1", title: "Unordered addition" },
     }));
     assertCondition(result().includes("Verify ticket"), "an appended card cannot establish workspace rank order");
+    await typeQuery("");
     await React.act(async () => resources.issues.refresh());
 
     const projects = resources.projects.get().data!;
@@ -285,6 +295,16 @@ async function run() {
     assertEqual(catalog.length, readsBeforeMetadata, "unchanged membership avoids a full list read");
     await typeQuery("CAD — 1");
     omitWorkspaceCard = true;
+    await React.act(async () => resources.projects.refreshUsing(async () => { throw new Error("projects unavailable"); }));
+    assertCondition(!result().includes(card.title), "failed project reconciliation withdraws cached hits");
+    await typeQuery("");
+    await React.act(async () => {
+      omitWorkspaceCard = false;
+      await resources.issues.refresh();
+      omitWorkspaceCard = true;
+    });
+    await typeQuery("CAD — 1");
+    assertCondition(result().includes(card.title), "list settled before project scope");
     await React.act(async () => resources.projects.write(() => []));
     assertCondition(!result().includes(card.title), "a project-only archive retires its search results");
     omitWorkspaceCard = false;
@@ -530,8 +550,14 @@ async function run() {
       assertEqual(catalog.length, 0, `${path} on a hosted board without milestones or channels needs no list`);
       assertCondition(document.body.textContent?.includes(label), `${path} renders ${label}`);
     }
-    // Pausing private reads also retires the live stream. Exercise revocation last.
     await click(".header-search-icon");
+    await typeQuery(lookup.query);
+    assertCondition(result().includes("Verify ticket"), "remote hit before stream loss");
+    deleted = true;
+    await React.act(async () => stream.close());
+    assertCondition(result().includes("No issues match"), "stream loss rechecks active search before reconnect");
+    deleted = false;
+    // Pausing private reads also retires the live stream. Exercise revocation last.
     await typeQuery("PAUSE-1");
     assertEqual(searches.at(-1), "PAUSE-1", "private search is in flight");
     await React.act(async () => pausePrivateReads());

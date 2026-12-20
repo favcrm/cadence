@@ -107,15 +107,35 @@ export function useWorkspaceSync({
   useEffect(() => {
     let previous = resources.projects.get().data;
     return resources.projects.watch(() => {
-      const next = resources.projects.get().data;
+      const { data: next, error, inFlight } = resources.projects.get();
+      if (inFlight || !privateReadsAllowed()) return;
+      if (error || !next) {
+        previous = null;
+        resources.issues.markInvalid();
+        return;
+      }
       if (next === previous) return;
       const prior = previous;
       previous = next;
-      if (!prior || !next) return;
       const keys = new Set(next.map((project) => project.key));
-      if (prior.length === keys.size && prior.every((project) => keys.has(project.key))) return;
+      if (prior && prior.length === keys.size && prior.every((project) => keys.has(project.key))) return;
+      const oldKeys = prior && new Set(prior.map((project) => project.key));
       cache.forEachResource("issues", (list, project) => {
-        if (project !== null && keys.has(project) === prior.some((row) => row.key === project)) return;
+        if (project !== null) {
+          if (oldKeys ? keys.has(project) === oldKeys.has(project) : keys.has(project)) return;
+        } else if (!prior) {
+          // A late first scope may omit a project already returned by issues.
+          // Don't restart the normal parallel boot reads just to compare them.
+          const { data, inFlight } = resources.issues.get();
+          if (inFlight || !data) {
+            resources.issues.markInvalid();
+            return;
+          }
+          if (data.every((row) => keys.has(row.project))) {
+            resources.issues.notifyWatchers();
+            return;
+          }
+        }
         list.reset();
         if (list.observed()) void list.refresh();
       });
