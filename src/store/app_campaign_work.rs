@@ -5,9 +5,9 @@
 //! `<state_dir>/app-records/<install_id>.sqlite3`, keyed
 //! `(context_id, campaign_id)`. Contexts share the file and never see
 //! each other's rows; installations never share a file. The rules
-//! themselves — value grammar, attribution, and revision application —
-//! live in [`super::campaign_work_contract`], while the read shape lives
-//! in [`crate::issue::app_campaign_work`]; this module only persists one
+//! themselves — value grammar, attribution, revision application, and
+//! read projection — live in [`super::campaign_work_contract`]; this
+//! module only persists one
 //! row and runs the CAS inside one transaction.
 //!
 //! The write is one `BEGIN IMMEDIATE`: the current row, the live content
@@ -22,10 +22,10 @@
 
 use super::app_records::RecordStore;
 use super::campaign_work_contract::{
-    self, ContentFacts, WorkAttribution, WorkPatch, WorkRecord, WorkStatus,
+    self, facts_json, read, Access, ContentFacts, ReadInput, WorkAttribution, WorkPatch,
+    WorkRecord, WorkStatus,
 };
 use super::*;
-use crate::issue::app_campaign_work::{facts_json, read, Access, ReadInput};
 use rusqlite::params;
 use serde_json::Value;
 
