@@ -3,7 +3,7 @@ import { api, type ApiError, type WriteResp } from "../lib/api";
 import type { AgentTab } from "../features/agents/agentTabModel";
 import { openIssueView } from "../features/canvas/canvasStore";
 import { restoreDetailFocus } from "../features/work-items/focus";
-import { applyIssueCollectionChange, cache, optimisticIssueStatus, resources } from "../lib/resources";
+import { applyIssueReceipt, cache, optimisticIssueStatus, resources } from "../lib/resources";
 import type { IssueCard } from "../lib/types";
 import {
   applyDecisionDone,
@@ -40,20 +40,11 @@ export function useWorkItemActions({
 }: UseWorkItemActionsOptions) {
   const workOpener = useRef<Element | null>(null);
 
-  /// A write response is authoritative: merge the fresh card into the
-  /// board and the fresh detail into the drawer — no second fetch.
   const applyWrite = useCallback(
     (resp: WriteResp, verb: string) => {
-      // A response can arrive after a newer GET retired this record. A
-      // successful current read, not an older write response, restores it.
-      if (resources.issue(resp.issue.id).get().discarded) {
-        void resources.issue(resp.issue.id).invalidate();
-        invalidatePersonal();
-        return;
+      if (applyIssueReceipt(resp)) {
+        resources.myWork.mutate((body) => mergePersonalCard(body, resp.card));
       }
-      applyIssueCollectionChange({ type: "upsert", card: resp.card });
-      resources.issue(resp.issue.id).write(() => resp.issue);
-      resources.myWork.mutate((body) => mergePersonalCard(body, resp.card));
       // A status or owner change can move the row to another tab or person.
       invalidatePersonal();
       const warns = (resp.warnings ?? []).filter(Boolean);

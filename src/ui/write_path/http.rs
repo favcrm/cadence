@@ -182,6 +182,9 @@ pub(crate) fn write_reply(
         Ok((card, detail)) => {
             let warnings = out.get("warnings").cloned().unwrap_or(json!([]));
             let mut body = json!({"issue": detail, "card": card, "warnings": warnings});
+            if policy_actor != "operator" {
+                body["tracker_only"] = json!(true);
+            }
             // CAD-447: an answer's delivery to the asker.
             if let Some(route) = out.get("route") {
                 body["route"] = route.clone();

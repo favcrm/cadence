@@ -1,4 +1,4 @@
-import { api, ApiError, type HostedApprovalRequest, type MyWorkMembership, type MyWorkPayload } from "./api";
+import { api, ApiError, type HostedApprovalRequest, type MyWorkMembership, type MyWorkPayload, type WriteResp } from "./api";
 import { errorMessage } from "./apiError";
 import {
   fetchApprovalRequestResult,
@@ -592,6 +592,21 @@ export const resources = {
     partial: connectionsListPartial,
   })),
 };
+
+/** Only a full receipt can replace a scoped GET or feed a personal card. */
+export function applyIssueReceipt(resp: WriteResp): boolean {
+  const detail = resources.issue(resp.issue.id);
+  if (resp.tracker_only || detail.get().discarded) {
+    // Never overwrite a job-derived status or restore a retired record.
+    // Only mounted consumers refetch; a ticket route doesn't wake the catalog.
+    cache.invalidate(`issue:${resp.issue.id}`);
+    cache.invalidate("issues");
+    return false;
+  }
+  applyIssueCollectionChange({ type: "upsert", card: resp.card });
+  detail.write(() => resp.issue);
+  return true;
+}
 
 type IssueCollectionChange =
   | { type: "upsert"; card: IssueCard }

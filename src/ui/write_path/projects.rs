@@ -101,11 +101,14 @@ pub(crate) fn post_report(
     let id = out["id"].as_str().unwrap_or_default().to_string();
     match issue_payloads(&pm, state_dir, &id, &spelling) {
         Ok((card, detail)) => {
-            let body = json!({
+            let mut body = json!({
                 "issue": detail, "card": card,
                 "warnings": out.get("secret_warnings").cloned().unwrap_or(json!([])),
                 "report": out,
             });
+            if spelling != "operator" {
+                body["tracker_only"] = json!(true);
+            }
             let bytes = serde_json::to_vec_pretty(&body).unwrap_or_default();
             let mut resp = Response::from_data(bytes).with_status_code(StatusCode(201));
             resp.add_header(Header::from_bytes("Content-Type", "application/json").unwrap());

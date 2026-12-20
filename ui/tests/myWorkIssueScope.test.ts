@@ -15,7 +15,7 @@ const { createRoot } = require<typeof ClientModule>("react-dom/client");
 const { LocaleProvider } = require<typeof LocaleModule>("../src/lib/locale");
 const App = require<typeof AppModule>("../src/App").default;
 const { navigate } = require<typeof LocationModule>("../src/lib/useLocation");
-const { cache, resources } = require<typeof ResourcesModule>("../src/lib/resources");
+const { applyIssueReceipt, cache, resources } = require<typeof ResourcesModule>("../src/lib/resources");
 
 const card = {
   id: "CAD-1", project: "cadence", title: "Catalog task", status: "doing", priority: "P2",
@@ -376,6 +376,19 @@ async function run() {
     const source = resources.issue("CAD-22");
     const prior = source.get().data;
     assertCondition(prior, "loaded source is available");
+    const verified = { ...prior, status: "doing" as const, status_source: "job" as const };
+    holdSource = true;
+    await React.act(async () => {
+      source.write(() => verified);
+      const receipt = { ...prior, status: "backlog" as const, status_source: "file" as const };
+      applyIssueReceipt({ issue: receipt, card: { ...receipt, counts: card.counts }, tracker_only: true });
+    });
+    await movedTarget.wait(React.act, "member write revalidates scoped job state without a stream event");
+    assertEqual(source.get().data?.status_source, "job", "partial receipt cannot remove a derived status lock");
+    await React.act(async () => finishSource!(json({ ...verified, priority: "P1" })));
+    holdSource = false;
+    assertEqual(source.get().data?.priority, "P1", "fresh scoped detail reflects the edit");
+    assertEqual(catalog.length, 0, "member writes do not wake an unused catalog");
     await moveTarget("reassigned");
     await React.act(async () => source.write(() => ({ ...prior })));
     assertCondition(unresolved() && !document.querySelector(`a[href="${destination}"]`), "late source write cannot restore an old target URL");
