@@ -103,6 +103,8 @@ export class Resource<T> {
   private observation = 0;
   /** Dependent reads need not restart when an older successful fetch finishes. */
   observationVersion = (): number => this.observation;
+  /** Only a subscribed live feed can keep a borrowed snapshot current. */
+  streamConnected = false;
   private batching = false;
   get batchPending(): boolean { return this.batching; }
 

@@ -59,13 +59,17 @@ export function useBoardLiveUpdates(
       issues.setBatchPending(false);
     };
     issues.setBatchPending(true);
-    releaseTimer = setTimeout(release, SEARCH_RECONCILE_MS);
+    const releaseUnconfirmed = () => {
+      issues.markInvalid();
+      release();
+    };
+    releaseTimer = setTimeout(releaseUnconfirmed, SEARCH_RECONCILE_MS);
 
     // A hosted issues+projects frame already revalidates the catalog. Native
     // aggregates can change membership alone, including empty -> restored.
     let previous = projects.get().data;
     let scopePending = false;
-    let listCovered = false;
+    let projectOnly = false;
     let queued = false;
     let uncertain = !!projects.get().error;
     const stopScope = projects.watch(() => {
@@ -73,23 +77,23 @@ export function useBoardLiveUpdates(
       if (inFlight) return;
       const prior = previous;
       previous = error ? null : data;
-      if (!listCovered) {
-        if (error || !data || uncertain || (!prior && scopePending)) {
+      // Even a combined frame uses independent snapshots. A later membership
+      // change invalidates ranking, but must not download the full list again.
+      if (error || !data || uncertain || (!prior && scopePending)) {
+        issues.markInvalid();
+      } else if (prior && prior !== data) {
+        const keys = new Set(data.map((project) => project.key));
+        if (keys.size !== prior.length || prior.some((project) => !keys.has(project.key))) {
           issues.markInvalid();
-        } else if (prior && prior !== data) {
-          const keys = new Set(data.map((project) => project.key));
-          if (keys.size !== prior.length || prior.some((project) => !keys.has(project.key))) {
-            issues.markInvalid();
-          }
-        } else if (!prior && data) {
-          const keys = new Set(data.map((project) => project.key));
-          if (issues.get().data?.some((row) => !keys.has(row.project))) issues.markInvalid();
         }
+      } else if (!prior) {
+        const keys = new Set(data.map((project) => project.key));
+        if (issues.get().data?.some((row) => !keys.has(row.project))) issues.markInvalid();
       }
       uncertain = !!error || !data;
       if (scopePending && !queued) release();
       scopePending = false;
-      listCovered = false;
+      projectOnly = false;
     });
     const updates = new LiveUpdates({
       resync: reconcile,
@@ -104,13 +108,13 @@ export function useBoardLiveUpdates(
         }
         if (keys.has("projects")) {
           scopePending = projects.get().inFlight;
-          listCovered = keys.has("issues") && scopePending;
+          projectOnly = !keys.has("issues");
           if (!keys.has("issues") && !scopePending) issues.markInvalid();
         }
-        if (scopePending && !listCovered) {
+        if (scopePending && projectOnly && !keys.has("issues")) {
           // A fast metadata-only update retains the warm list. If scope is
           // slow, use the independently authorized endpoint instead.
-          releaseTimer = setTimeout(() => { issues.markInvalid(); release(); }, SEARCH_RECONCILE_MS);
+          releaseTimer = setTimeout(releaseUnconfirmed, SEARCH_RECONCILE_MS);
         } else release();
       },
       invalidate: (key) => {
@@ -185,14 +189,15 @@ export function useBoardLiveUpdates(
         setStreamHealthy(updates.healthy());
       },
       onOpen: () => {
+        issues.streamConnected = true;
         updates.opened();
         release();
       },
       onError: (state) => {
         // A revoked project grant can close the stream without an issue frame.
         if (state === "reconnecting") {
-          issues.markInvalid();
-          release();
+          issues.streamConnected = false;
+          releaseUnconfirmed();
         }
         updates.failed();
         setStreamHealthy(false);
@@ -205,6 +210,7 @@ export function useBoardLiveUpdates(
     return () => {
       updates.close();
       stopScope();
+      issues.streamConnected = false;
       release();
       sub.close();
       if (liveUpdates.current === updates) liveUpdates.current = null;

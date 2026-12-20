@@ -243,6 +243,25 @@ async function run() {
     projectReply = null;
     await React.act(async () => scopeRead.resolve(json({ projects: resources.projects.get().data })));
     assertEqual(searches.length, beforeFrame + 1, "combined scope settlement does not repeat search");
+    const oldProjects = resources.projects.get().data!;
+    const removedScope = Deferred.withResolvers<Response>();
+    projectReply = removedScope.promise;
+    const removalFlushed = createEventSignal();
+    const stopRemoval = resources.issues.watch(() => {
+      if (!resources.issues.batchPending) removalFlushed.emit();
+    });
+    await React.act(async () => {
+      stream.enqueue(new TextEncoder().encode('event: issues\ndata: {"resources":["issues","projects"]}\n\n'));
+    });
+    await removalFlushed.wait(React.act, "removal batch flushed");
+    stopRemoval();
+    assertCondition(result().includes("Verify ticket"), "match arrived before the contradictory scope");
+    deleted = true;
+    projectReply = null;
+    await React.act(async () => removedScope.resolve(json({ projects: [] })));
+    assertCondition(result().includes("No issues match"), "a later combined scope contraction retires the hit");
+    deleted = false;
+    await React.act(async () => resources.projects.write(() => oldProjects));
     for (const query of ["DENY-1", "BAD-1", "x".repeat(257)]) {
       await typeQuery(query);
       assertCondition(result().includes("Issues could not load."), "refused and malformed searches fail closed");
@@ -561,6 +580,8 @@ async function run() {
     await React.act(async () => root.render(null));
     resources.projects.reset();
     const coldList = Deferred.withResolvers<Response>();
+    const coldStream = Deferred.withResolvers<Response>();
+    delayedStream = coldStream.promise;
     workspaceReply = coldList.promise;
     await go("/projects");
     await React.act(async () => root.render(React.createElement(LocaleProvider, null, React.createElement(App))));
@@ -570,8 +591,20 @@ async function run() {
     omitWorkspaceCard = true;
     await click(".header-search-icon");
     await typeQuery("CAD — 1");
+    if (resources.issues.batchPending) {
+      const timeout = createEventSignal();
+      const stopTimer = resources.issues.watch(() => {
+        if (!resources.issues.batchPending) timeout.emit();
+      });
+      await timeout.wait(React.act, "catalog boot handshake timed out");
+      stopTimer();
+    }
     assertCondition(result().includes("No issues match"), "pre-subscription list cannot restore a removed ticket");
     await typeQuery("");
+    delayedStream = null;
+    await React.act(async () => coldStream.resolve(new Response(new ReadableStream<Uint8Array>({
+      start(controller) { stream = controller; },
+    }), { headers: { "Content-Type": "text/event-stream" } })));
     omitWorkspaceCard = false;
     await React.act(async () => resources.issues.refresh());
     const reads = searches.length + catalog.length;

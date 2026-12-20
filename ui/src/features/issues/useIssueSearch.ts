@@ -74,7 +74,8 @@ export function useIssueSearch(catalog: Resource<IssueCard[]>, query: string) {
     active && legacy ? catalog.get : noSnapshot,
   );
   const pending = catalog.batchPending;
-  const local = active && !pending && catalog.observed() ? catalog.settledData(true) : null;
+  const local = active && !pending && (legacy || catalog.streamConnected) && catalog.observed()
+    ? catalog.settledData(true) : null;
   const ranked = useMemo(() => local ? rankIssues(local, query) : null, [local, query]);
   const request = useMemo(() => version !== null && !pending && !local ? { query, version } : null,
     [version, pending, local, query]);

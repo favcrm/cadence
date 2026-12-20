@@ -165,6 +165,40 @@ mod tests {
         assert_eq!(candidate("cad — 42").as_deref(), Some("cad-42"));
     }
 
+    // Run with --nocapture for local timings. The contract is bounded output
+    // and an exact hit even at the end of the scan, not a host-specific clock.
+    #[test]
+    fn issue_search_scale() {
+        let mut views = Vec::with_capacity(50_000);
+        for size in [1_000, 10_000, 50_000] {
+            views.extend(
+                (views.len() + 1..=size).map(|i| view(&format!("CAD-{i}"), "Verify ticket")),
+            );
+            let id = format!("CAD-{size}");
+            let exact = id.to_lowercase();
+            for q in [exact.as_str(), "verify"] {
+                let start = std::time::Instant::now();
+                let result = search(views.iter(), q);
+                let bytes = serde_json::to_vec(&result).unwrap().len();
+                let rows = result["issues"].as_array().unwrap();
+                eprintln!(
+                    "issue_search rows={size} q={q} hits={} bytes={bytes} elapsed={:?}",
+                    rows.len(),
+                    start.elapsed()
+                );
+                if q == "verify" {
+                    assert_eq!(rows.len(), LIMIT);
+                    assert_eq!(rows[0]["id"], "CAD-1");
+                    assert_eq!(result["more"], true);
+                } else {
+                    assert_eq!(rows.len(), 1);
+                    assert_eq!(rows[0]["id"], id);
+                    assert_eq!(result["more"], false);
+                }
+            }
+        }
+    }
+
     #[test]
     fn issue_search_query_validation() {
         assert_eq!(query("q=%20CAD%2042%20").as_deref(), Some("cad 42"));
