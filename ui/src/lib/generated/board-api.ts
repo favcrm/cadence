@@ -424,6 +424,7 @@ export interface IssuesResponse {
 export interface LinkRef {
   id: string;
   missing: boolean;
+  project?: string | null;
   status?: string | null;
   status_source?: string | null;
   title?: string | null;

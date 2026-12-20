@@ -303,7 +303,6 @@ async function main() {
               id: "DEMOCOMPANY-1",
               tab: "pr", // hidden on non-dev items; must fall back to overview
               tabHref: (tab) => `/projects/demo-company/issues/DEMOCOMPANY-1?tab=${tab}`,
-              issues: [],
               agents: null,
               readOnly: false,
               writeBlock: null,
@@ -371,7 +370,6 @@ async function main() {
               id: "CAD-2244",
               tab: "overview",
               tabHref: (tab) => `/projects/cadence/issues/CAD-2244?tab=${tab}`,
-              issues: [],
               agents: null,
               readOnly: false,
               writeBlock: null,
@@ -555,7 +553,6 @@ async function main() {
               id: "DEMOCOMPANY-1",
               tab: "overview",
               tabHref: (tab) => `/projects/demo-company/issues/DEMOCOMPANY-1?tab=${tab}`,
-              issues: [],
               agents: null,
               readOnly: false,
               writeBlock: null,

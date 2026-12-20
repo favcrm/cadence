@@ -172,7 +172,6 @@ const render = async () => {
         project: "cadence",
         tab,
         tabHref: (t) => `/issues/${id}?tab=${t}`,
-        issues: [],
         agents: null,
         readOnly: false,
         writeBlock: null,

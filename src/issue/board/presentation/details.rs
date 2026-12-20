@@ -20,6 +20,7 @@ fn link_ref(views_by_id: &HashMap<String, &View>, id: &str) -> LinkRef {
         Some(v) => LinkRef {
             id: id.to_string(),
             title: Some(v.issue.front.title.clone()),
+            project: Some(v.issue.project.clone()),
             status: Some(v.status.clone()),
             status_source: Some(v.status_source.to_string()),
             missing: false,
@@ -27,6 +28,7 @@ fn link_ref(views_by_id: &HashMap<String, &View>, id: &str) -> LinkRef {
         None => LinkRef {
             id: id.to_string(),
             title: None,
+            project: None,
             status: None,
             status_source: None,
             missing: true,

@@ -245,9 +245,11 @@ fn issue_detail_bytes_are_unchanged() {
     rich.artifacts = vec![("out.txt".into(), 12)];
     let mut dup = new("CAD-2", Some("CAD-1"));
     dup.front.status = "done".into();
+    let mut cross_project = new("CAD-9", None);
+    cross_project.project = "other-project".into();
     let views = board::views(
         std::path::Path::new("/no-notes"),
-        vec![epic, rich, dup, new("CAD-9", None)],
+        vec![epic, rich, dup, cross_project],
     );
     let by_id: HashMap<String, &board::View> = views
         .iter()
@@ -277,6 +279,26 @@ fn issue_detail_bytes_are_unchanged() {
             detail
         })
         .collect();
+    let rich_detail = details
+        .iter()
+        .find(|detail| detail["id"] == "CAD-3")
+        .unwrap();
+    assert_eq!(rich_detail["project"], "cadence");
+    assert_eq!(
+        rich_detail["links"]["blocked_by"][0]["project"],
+        "other-project"
+    );
+    assert_eq!(
+        rich_detail["links"]["blocked_by"][1],
+        serde_json::json!({"id": "CAD-77", "missing": true})
+    );
+    let mut visible = by_id.clone();
+    visible.remove("CAD-9");
+    let restricted = board::detail_json(pm_dir, by_id["CAD-3"], &visible);
+    assert_eq!(
+        restricted["links"]["blocked_by"][0],
+        serde_json::json!({"id": "CAD-9", "missing": true})
+    );
     golden("issue_details.json", &Value::Array(details));
 }
 

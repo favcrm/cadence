@@ -9,7 +9,7 @@ export interface IssuePageProps {
   tab: IssueTab;
   approvalId?: string | null;
   tabHref: (tab: IssueTab) => string;
-  issues: IssueCard[];
+  seedCard?: IssueCard | null;
   agents: AgentsPayload | null;
   readOnly: boolean;
   writeBlock: string | null;

@@ -38,6 +38,8 @@ export type SelectProps = {
   keepOpenOnPick?: boolean;
   /** Notifies the parent when the search box query changes (e.g. server-backed search). */
   onSearchChange?: (query: string) => void;
+  /** Observe actual open/close transitions, including keyboard and outside dismissal. */
+  onOpenChange?: (open: boolean) => void;
   loading?: boolean;
   emptyText?: string;
   placeholder?: string;
@@ -69,6 +71,7 @@ export function Select({
   selectedValues,
   keepOpenOnPick = false,
   onSearchChange,
+  onOpenChange,
   loading = false,
   emptyText,
   placeholder,
@@ -105,9 +108,11 @@ export function Select({
 
   const apply = (nextModel: SelectModel) => {
     const queryChanged = nextModel.query !== modelRef.current.query;
+    const openChanged = nextModel.open !== modelRef.current.open;
     modelRef.current = nextModel;
     setModel(nextModel);
     if (queryChanged) onSearchChange?.(nextModel.query);
+    if (openChanged) onOpenChange?.(nextModel.open);
   };
 
   const finish = (pick: string | null, nextModel: SelectModel, restore: boolean) => {
@@ -154,6 +159,10 @@ export function Select({
     restoreTrigger.current = false;
     triggerRef.current?.focus();
   }, [model.open]);
+
+  useEffect(() => {
+    if (disabled && modelRef.current.open) finish(null, closedSelect(), false);
+  }, [disabled]);
 
   useEffect(() => {
     if (!model.open) return;

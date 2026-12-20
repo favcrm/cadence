@@ -6,7 +6,7 @@ import Link from "../../ui/Link";
 import Select from "../../ui/Select";
 import { IconClose } from "../../ui/icons";
 import { useLocale } from "../../lib/locale";
-import { shownLinks } from "./model";
+import { issuePath, shownLinks } from "./model";
 import { type IssuePageProps as Props } from "./issuePageProps";
 
 const LINK_KINDS = [
@@ -19,13 +19,13 @@ const LINK_KINDS = [
 export function Links({
   detail,
   readOnly,
-  hrefFor,
+  onOpen,
   onWrite,
   onError,
 }: {
   detail: IssueDetail;
   readOnly: boolean;
-  hrefFor: (id: string) => string;
+  onOpen: Props["onOpen"];
   onWrite: Props["onWrite"];
   onError: Props["onError"];
 }) {
@@ -81,10 +81,14 @@ export function Links({
               <div className="text-secondary text-ink-200 min-w-0">
                 {row.missing ? (
                   <span className="num text-ink-500">{row.id}</span>
-                ) : (
-                  <Link className="lnk num font-medium" href={hrefFor(row.id)}>
+                ) : row.project ? (
+                  <Link className="lnk num font-medium" href={issuePath(row.project, row.id)}>
                     {row.id}
                   </Link>
+                ) : (
+                  <button type="button" className="lnk num font-medium" onClick={() => onOpen(row.id)}>
+                    {row.id}
+                  </button>
                 )}
                 {row.title ? (
                   <span className="text-ink-300">{` ${row.title}`}</span>

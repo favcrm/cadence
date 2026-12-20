@@ -209,7 +209,6 @@ async function main(): Promise<void> {
       null,
       React.createElement(Fields, {
         detail: baseDetail,
-        epics: [],
         readOnly: false,
         hosted: true,
         people,
@@ -254,7 +253,6 @@ async function main(): Promise<void> {
       null,
       React.createElement(Fields, {
         detail: { ...baseDetail, owner: "@patrick-wun", rev: "rev_2" },
-        epics: [],
         readOnly: false,
         hosted: true,
         people,
@@ -283,7 +281,6 @@ async function main(): Promise<void> {
       null,
       React.createElement(Fields, {
         detail: baseDetail,
-        epics: [],
         readOnly: false,
         hosted: true,
         people: [],
@@ -307,7 +304,6 @@ async function main(): Promise<void> {
       null,
       React.createElement(Fields, {
         detail: baseDetail,
-        epics: [],
         readOnly: false,
         hosted: false,
         people: [],

@@ -3,6 +3,7 @@ import type {
   IssueAssignmentRow,
   IssueDetail,
   IssueHistoryEntry,
+  LinkRef,
   Ref,
   TaskReport,
 } from "../../lib/types";
@@ -59,12 +60,8 @@ export function laneFenceBanner(state: string | null | undefined): boolean {
   return state === "fenced";
 }
 
-export interface ShownLink {
+export interface ShownLink extends LinkRef {
   label: string;
-  id: string;
-  title?: string;
-  status?: string;
-  missing: boolean;
   /** Kind `DELETE /links` accepts. Null for inverse rows (child, blocks, dup, incoming relates). */
   unlinkKind: string | null;
 }
@@ -83,22 +80,15 @@ export function shownLinks(
   const localSet = localRelates ? new Set(localRelates) : null;
   const one = (
     label: string,
-    ref: { id: string; title?: string; status?: string; missing: boolean } | undefined,
+    ref: LinkRef | undefined,
     unlinkKind: string | null,
   ) => {
     if (!ref) return;
-    rows.push({
-      label,
-      id: ref.id,
-      title: ref.title,
-      ...(ref.status ? { status: ref.status } : {}),
-      missing: ref.missing,
-      unlinkKind,
-    });
+    rows.push({ ...ref, label, unlinkKind });
   };
   const many = (
     label: string,
-    refs: { id: string; title?: string; status?: string; missing: boolean }[] | undefined,
+    refs: LinkRef[] | undefined,
     unlinkKind: string | null,
   ) => {
     for (const ref of refs ?? []) one(label, ref, unlinkKind);

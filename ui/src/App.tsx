@@ -165,7 +165,7 @@ export default function App() {
 // Contextual consumers (search, Home cards, canvas and the archive warning)
 // subscribe independently. Workspace refresh follows actual subscribers.
 function routeIssueScope(route: Route, threadsOn: boolean, milestonesOn: boolean): "none" | "project" | "workspace" {
-  if (route.screen === "issue" || route.screen === "agents") return "workspace";
+  if (route.screen === "agents") return "workspace";
   if (route.screen === "threads") return threadsOn ? "workspace" : "none";
   if (route.screen !== "projects" || route.archived) return "none";
   switch (route.section) {
@@ -413,7 +413,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
 
   const boardProject = issueScope === "project" && route.screen === "projects" ? route.slug : null;
   const issueList = useMemo(() => boardProject === null ? resources.issues : resources.projectIssues(boardProject), [boardProject]);
-  const routeIssues = issueScope === "none" || (viewedProjectArchived && route.screen === "projects") ? null : issueList;
+  const routeIssues = issueScope === "none" || viewedProjectArchived ? null : issueList;
   // Initial reads belong to workspace boot, which prioritizes deep-linked details.
   const previousList = useRef(routeIssues);
   useEffect(() => {
@@ -426,6 +426,14 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
 
   const archiveProject = viewedProjectArchived && issueScope !== "none" ? viewedProjectSlug : null;
   const archivedIssuesState = archive?.project === archiveProject ? archive.state : pendingArchive;
+  // A warm board can seed the skeleton, but a deep link never starts a list read.
+  const seedCard = useMemo(() => {
+    if (route.screen !== "issue") return null;
+    const cards = viewedProjectArchived
+      ? (archive?.project === route.project ? archive.state.data : null)
+      : resources.projectIssues(route.project).get().data ?? issuesState.data;
+    return cards?.find((card) => card.id === route.id && card.project === route.project) ?? null;
+  }, [route, viewedProjectArchived, archive, issuesState.data]);
   useEffect(() => {
     if (!archiveProject) return;
     let active = true;
@@ -1065,7 +1073,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
               <IssuePageSkeleton
                 id={route.id}
                 project={route.project}
-                card={(viewedProjectArchived ? (archivedIssuesState.data ?? issues) : issues).find((item) => item.id === route.id) ?? null}
+                card={seedCard}
                 hosted={meta?.hosted === true}
                 tab={route.tab}
               />
@@ -1158,7 +1166,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
               <IssuePageSkeleton
                 id={route.id}
                 project={route.project}
-                card={(viewedProjectArchived ? (archivedIssuesState.data ?? issues) : issues).find((item) => item.id === route.id) ?? null}
+                card={seedCard}
                 hosted={meta?.hosted === true}
                 tab={route.tab}
               />
@@ -1176,7 +1184,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           meta={meta}
           project={project}
           projects={projects}
-          issues={issues}
+          seedCard={seedCard}
           issuesState={issuesState}
           archivedProjectsState={archivedProjectsState}
           archivedIssuesState={archivedIssuesState}

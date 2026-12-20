@@ -24,6 +24,16 @@ const card = {
   counts: { comments: 0, artifacts: 0, refs: 0 }, work: { type: "task", type_source: "implicit", weight: 1 },
 };
 const catalog: string[] = [];
+const blockers = JSON.parse(require<{ readFileSync(path: string, encoding: string): string }>("node:fs")
+  .readFileSync("tests/fixtures/issue-blockers.contract.json", "utf8"));
+let linked = blockers;
+let targetReads = 0;
+let refuseTarget = false;
+const ticket = (id: string, project: string, blocked_by = []) => ({
+  ...card, id, project, title: `Detail ${id}`, body: "Ticket description", path: "issue.md",
+  frontmatter: {}, activity: [], comments: [], artifacts: [], notes_chain: [],
+  links: { blocked_by, blocks: [], children: [], duplicates: [], relates: [] },
+});
 let personalTitle = "My task";
 const archived = ["alpha", "beta"].map((key) => ({ key, prefix: key.toUpperCase(), components: [], repos: [], archived: true }));
 const beta = (Promise as unknown as {
@@ -61,6 +71,11 @@ globalThis.fetch = async (input, init) => {
       }
       return json({ issues: project && project !== card.project ? [] : [card] });
     }
+    case "/api/issues/CAD-22": return json(ticket("CAD-22", "cadence", linked));
+    case "/api/issues/ALPHA-7": return json(ticket("ALPHA-7", "alpha"));
+    case "/api/issues/OPS-3":
+      targetReads++;
+      return refuseTarget ? Response.json({}, { status: 404 }) : json(ticket("OPS-3", "operations"));
     case "/api/issues/BETA-1":
     case "/api/issues/CAD-9":
     case "/api/issues/OTHER-1": return Response.json({ error: "offline" }, { status: 503 });
@@ -213,6 +228,31 @@ async function run() {
     await click('[aria-label="Refresh board"]');
     await React.act(async () => cache.invalidate("issues"));
     assertEqual(catalog.length, 0, "restore-only settings need no list");
+
+    await go("/projects/alpha/issues/ALPHA-7");
+    assertCondition(document.body.textContent?.includes("Detail ALPHA-7"), "archived ticket loads by ID");
+    assertEqual(catalog.length, 0, "archive detail needs no list");
+    await go("/projects/cadence/issues/CAD-22");
+    const destination = "/projects/operations/issues/OPS-3";
+    assertCondition(document.querySelector(`a[href="${destination}"]`), "detail supplies the cross-project href");
+    assertCondition(document.body.textContent?.includes("GHOST-9"), "missing blocker is identified");
+    assertCondition(!Array.from(document.querySelectorAll("a,button")).some((el) => el.textContent === "GHOST-9"), "missing blocker is inert");
+    linked = [{ ...blockers[0], project: "reassigned" }];
+    await React.act(async () => cache.invalidate("issue"));
+    assertCondition(document.querySelector('a[href="/projects/reassigned/issues/OPS-3"]'), "live detail replaces the link");
+    linked = [{ ...blockers[0], project: undefined }];
+    await click('[aria-label="Refresh board"]');
+    assertEqual(targetReads, 0, "legacy links are not prefetched");
+    const legacy = Array.from(document.querySelectorAll("button")).find((el) => el.textContent === "OPS-3");
+    assertCondition(legacy, "unresolved target has a button instead of a guessed href");
+    refuseTarget = true;
+    await React.act(async () => legacy.click());
+    assertEqual(win.location.pathname, "/projects/cadence/issues/CAD-22", "unavailable target cannot redirect");
+    refuseTarget = false;
+    await React.act(async () => legacy.click());
+    assertEqual(win.location.pathname, destination, "retry opens the target's authoritative project");
+    assertEqual(catalog.length, 0, "detail, live, refresh and legacy navigation never load a list");
+    linked = blockers;
 
     await React.act(async () => root.render(null));
     hosted = true;
