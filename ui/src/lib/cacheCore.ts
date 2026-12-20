@@ -103,6 +103,15 @@ export class Resource<T> {
   private observation = 0;
   /** Dependent reads need not restart when an older successful fetch finishes. */
   observationVersion = (): number => this.observation;
+  private batching = false;
+  get batchPending(): boolean { return this.batching; }
+
+  /** Hide dependent results immediately, but wait for the coalesced refresh. */
+  setBatchPending(pending: boolean): void {
+    if (this.batching === pending) return;
+    this.batching = pending;
+    if (this.observed() || this.watchers?.size) this.set({});
+  }
   private readonly fetcher: () => Promise<T>;
   private readonly isEmpty: (data: T) => boolean;
   private readonly freshMs: number;

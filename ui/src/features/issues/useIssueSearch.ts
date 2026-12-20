@@ -73,16 +73,17 @@ export function useIssueSearch(catalog: Resource<IssueCard[]>, query: string) {
     active && legacy ? catalog.subscribe : unsubscribe,
     active && legacy ? catalog.get : noSnapshot,
   );
-  const local = active && catalog.observed() ? catalog.settledData(true) : null;
+  const pending = catalog.batchPending;
+  const local = active && !pending && catalog.observed() ? catalog.settledData(true) : null;
   const ranked = useMemo(() => local ? rankIssues(local, query) : null, [local, query]);
-  const request = useMemo(() => version !== null && !local ? { query, version } : null,
-    [version, local, query]);
+  const request = useMemo(() => version !== null && !pending && !local ? { query, version } : null,
+    [version, pending, local, query]);
   const [answer, setAnswer] = useState<{ request: { query: string }; result: Results | null } | null>(null);
 
   useEffect(() => {
     if (!active) setLegacy(false);
-    else if (legacy && !local && !snapshot?.inFlight && !snapshot?.error) void catalog.revalidate();
-  }, [active, legacy, catalog, local, snapshot]);
+    else if (legacy && !pending && !local && !snapshot?.inFlight && !snapshot?.error) void catalog.revalidate();
+  }, [active, legacy, catalog, local, pending, snapshot]);
 
   useEffect(() => {
     if (!request) {

@@ -46,15 +46,36 @@ export function useBoardLiveUpdates(
 ): RefObject<{ healthy: () => boolean } | null> {
   const liveUpdates = useRef<LiveUpdates | null>(null);
   useEffect(() => {
+    let stopWaiting: (() => void) | undefined;
+    let scopeChanged = false;
+    const finishBatch = () => {
+      if (scopeChanged && resources.projects.get().inFlight) return;
+      scopeChanged = false;
+      stopWaiting?.();
+      stopWaiting = undefined;
+      resources.issues.setBatchPending(false);
+    };
     const updates = new LiveUpdates({
       resync: reconcile,
       expandIssueChanges,
       onDegraded: setPartialUpdates,
-      beforeBatch: (key) => {
-        // Retire stale keyboard targets immediately, not after the list batch.
-        if (key === "issues") resources.issues.markInvalid();
+      onIssueBatch: (pending) => {
+        stopWaiting?.();
+        stopWaiting = undefined;
+        if (pending) {
+          resources.issues.setBatchPending(true);
+          return;
+        }
+        // Project-only frames may be archives. Wait for the membership
+        // comparison, never for a potentially large ticket list.
+        if (scopeChanged) stopWaiting = resources.projects.watch(finishBatch);
+        finishBatch();
       },
       invalidate: (key) => {
+        if (key === "projects") {
+          scopeChanged = true;
+          if (!resources.projects.observed()) resources.issues.markInvalid();
+        }
         // Main refetches the lane store when a frame names issue, agents,
         // or jobs. Entity patches queue that through LiveUpdates; legacy
         // resource names still have to.
@@ -139,6 +160,8 @@ export function useBoardLiveUpdates(
     });
     return () => {
       updates.close();
+      stopWaiting?.();
+      resources.issues.setBatchPending(false);
       sub.close();
       if (liveUpdates.current === updates) liveUpdates.current = null;
       setStreamHealthy(false);

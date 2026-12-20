@@ -222,6 +222,19 @@ async function run() {
     await React.act(async () => applyIssueCollectionChange({ type: "delete", id: "CAD-42" }));
     assertCondition(result().includes("No issues match"), "live deletion removes the hit without a list read");
     deleted = false;
+    const nextLookup = createEventSignal();
+    const beforeFrame = searches.length;
+    const unwatch = resources.issues.watch(() => {
+      if (!resources.issues.batchPending) nextLookup.emit();
+    });
+    await React.act(async () => {
+      stream.enqueue(new TextEncoder().encode('event: issues\ndata: {"resources":["issues"]}\n\n'));
+    });
+    assertEqual(searches.length, beforeFrame, "issue invalidation defers replacement until the batch");
+    await nextLookup.wait(React.act, "hosted issue batch flushed");
+    unwatch();
+    assertEqual(searches.length, beforeFrame + 1, "one replacement lookup for a hosted issue batch");
+    assertCondition(result().includes("Verify ticket"), "the refreshed match remains selectable");
     for (const query of ["DENY-1", "BAD-1", "x".repeat(257)]) {
       await typeQuery(query);
       assertCondition(result().includes("Issues could not load."), "refused and malformed searches fail closed");
@@ -557,12 +570,18 @@ async function run() {
     await typeQuery("CAD — 1");
     assertCondition(result().includes(card.title), "post-subscription list is reusable");
     assertEqual(searches.length + catalog.length, reads, "no extra reads with a covered catalog");
-    omitWorkspaceCard = true;
-    await React.act(async () => {
-      stream.enqueue(new TextEncoder().encode('event: issues\ndata: {"resources":["issues"]}\n\n'));
+    const scopeSettled = createEventSignal();
+    const unwatchScope = resources.issues.watch(() => {
+      if (!resources.issues.batchPending) scopeSettled.emit();
     });
-    assertCondition(!result().includes(card.title), "issue batch removes the old target before the timer fires");
-    omitWorkspaceCard = false;
+    await React.act(async () => {
+      stream.enqueue(new TextEncoder().encode('event: aggregates\ndata: {"resources":["projects"]}\n\n'));
+    });
+    assertCondition(!result().includes(card.title), "project-only signal retires the target before batch flush");
+    await scopeSettled.wait(React.act, "scope comparison settled");
+    unwatchScope();
+    assertCondition(result().includes(card.title), "unchanged scope restores the matching catalog");
+    assertEqual(searches.length + catalog.length, reads, "metadata-only batch never reads tickets");
     await typeQuery("");
     await React.act(async () => resources.issues.markInvalid());
     await typeQuery("CAD-1");

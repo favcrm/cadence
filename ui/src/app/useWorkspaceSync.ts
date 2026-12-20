@@ -145,7 +145,6 @@ export function useWorkspaceSync({
           };
           if (issues.get().inFlight) stopPending = issues.watch(reconcile);
           else reconcile();
-          issues.notifyWatchers();
           return;
         }
         list.reset();
@@ -173,7 +172,7 @@ export function useWorkspaceSync({
     // invalidation, explicit refresh joins a request that's already in flight.
     cache.forEachResource("issues", (list, project) => {
       if (list.observed()) void list.refresh();
-      else if (project === null) list.markInvalid();
+      else if (project === null && force) list.markInvalid();
     });
     void resources.agents.refresh();
     // A remounted boot effect can follow the route's settled Overview read.
