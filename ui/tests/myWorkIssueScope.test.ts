@@ -39,6 +39,23 @@ globalThis.fetch = async (input, init) => {
       counts: { active: 1, done: 0, dropped: 0, all: 1 }, status_counts: { doing: 1 }, projects: ["cadence"],
     });
     case "/api/issues": catalog.push(url.search); return json({ issues: [card] });
+    case "/api/threads/master": return json({ thread: null, entries: [], more_before: false });
+    case "/api/overview": return json({ needs_me: [], projects: [], drift: {}, github: { state: "ok" }, daemon: { reachable: true } });
+    case "/api/apps": return json({ apps: [] });
+    case "/api/app-installations": return json([]);
+    case "/api/app-requests": return json({ requests: [] });
+    case "/api/app-home": return json({ installations: [] });
+    case "/api/app-favorites": return json({ owner: "operator", favorites: [], is_default: false });
+    case "/api/app-catalog": return json({ catalog: [] });
+    case "/api/settings/agents": return json({
+      read_only: true, revision: "1", catalogs: {}, observations: { harnesses: {}, models: {}, profiles: {} },
+      config: { harnesses: [], providers: [], models: [], profiles: [], pins: [], scope: {}, roleDefaults: {} },
+    });
+    case "/api/projects/cadence/lifecycle": return json({
+      project: "cadence", archive_capability: "cad2255.project-archive.v1", archived: false, blockers: [], revision: 1,
+    });
+    case "/api/wiki/ls": return json({ path: "", kind: "dir", entries: [] });
+    case "/api/milestones": return json({ milestones: [] });
     case "/api/projects": return json({ projects: [{ key: "cadence", prefix: "CAD", components: [], repos: [] }] });
     case "/api/agents": return json({ agents: [], by_issue: {}, daemon: "reachable" });
     case "/api/health": return json({ daemon: "reachable" });
@@ -85,6 +102,37 @@ async function run() {
     await React.act(async () => navigate("/projects"));
     assertEqual(catalog.length, 4, "only the project and workspace destinations needed another list");
     assertEqual(catalog[3], "", "the workspace list resumes on leaving My Work");
+
+    const go = (path: string) => React.act(async () => navigate(path));
+    catalog.length = 0;
+    for (const path of ["/", "/settings", "/wiki", "/apps", "/projects/cadence/timeline", "/projects?archived=1"]) {
+      await go(path);
+      await click('[aria-label="Refresh board"]');
+      await React.act(async () => cache.invalidate("issues"));
+      assertEqual(catalog.length, 0, `${path} releases the list even on refresh and invalidation`);
+      assertCondition(!document.body.textContent?.includes("Something went wrong"), `${path} rendered without a route error`);
+    }
+
+    await go("/");
+    assertCondition(document.querySelector("[data-chat-scroll]"), "Home mounted without the catalog");
+    await click(".header-search-icon");
+    await click('[aria-label="Refresh board"]');
+    assertEqual(catalog.length, 2, "Home refresh follows the open search");
+    assertEqual(catalog[1], "", "search refresh is workspace-wide");
+    await click(".header-search-scrim");
+    await click('[aria-label="Refresh board"]');
+    assertEqual(catalog.length, 2, "Home stops refreshing after search closes");
+
+    await go("/projects/cadence");
+    assertEqual(catalog.at(-1), "?project=cadence", "a project summary reads only its own work");
+    assertCondition(document.querySelector(".project-focus-title")?.textContent === card.title, "project summary shows the ticket");
+    await go("/projects/cadence/settings");
+    catalog.length = 0;
+    await click('[aria-label="Refresh board"]');
+    assertEqual(catalog.join(","), "?project=cadence", "refresh loads only the project's archive counts");
+    assertCondition(document.body.textContent?.includes("1 open issues remain"), "the archive warning counts active tickets");
+    await go("/projects");
+    assertEqual(catalog.at(-1), "", "the workspace summary restores all projects");
   } finally {
     await React.act(async () => root.unmount());
     await win.happyDOM.close();

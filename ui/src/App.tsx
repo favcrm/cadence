@@ -162,6 +162,25 @@ export default function App() {
   );
 }
 
+// Only route-owned reads belong here. Search, Home cards and canvas subscribe
+// independently; the workspace refresh also follows those observers.
+function routeIssueScope(route: Route): "none" | "project" | "workspace" {
+  if (route.screen === "issue" || route.screen === "agents" || route.screen === "threads") return "workspace";
+  if (route.screen !== "projects" || route.archived) return "none";
+  switch (route.section) {
+    case "overview":
+    case "issues":
+    case "settings": // Open work count for archive confirmation.
+    case "milestones":
+      return route.slug === null ? "workspace" : "project";
+    case "plan":
+    case "epics": // Resolve children across the workspace.
+      return "workspace";
+    default:
+      return "none";
+  }
+}
+
 /** All private routes, subscriptions and effects live below read admission. */
 function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   meta: Meta;
@@ -208,11 +227,10 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const [query, setQuery] = useState("");
   // Per-resource state (lib/cache.ts): loading, failed and empty stay
   // distinct, and a failed refresh keeps the last good payload as stale.
-  const boardProject = route.screen === "projects" && route.section === "issues" ? route.slug : null;
+  const issueScope = routeIssueScope(route);
+  const boardProject = issueScope === "project" && route.screen === "projects" ? route.slug : null;
   const issueList = useMemo(() => boardProject === null ? resources.issues : resources.projectIssues(boardProject), [boardProject]);
-  // My Work owns a paged queue. Only consumers like open header search
-  // should observe the full catalog here, including during live invalidation.
-  const routeIssues = screen === "myWork" ? null : issueList;
+  const routeIssues = issueScope === "none" ? null : issueList;
   const issueListRef = useRef(routeIssues);
   useEffect(() => {
     if (issueListRef.current === routeIssues) return;
@@ -405,8 +423,9 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     viewedProjectMissingFromActive &&
     (archivedProjectsState.projects?.some((p) => p.key === viewedProjectSlug) ?? false);
 
+  const needsArchivedIssues = viewedProjectArchived && issueScope !== "none";
   useEffect(() => {
-    if (!viewedProjectArchived || !viewedProjectSlug) return;
+    if (!needsArchivedIssues || !viewedProjectSlug) return;
     let active = true;
     setArchivedIssuesState((prev) => ({
       ...prev,
@@ -438,7 +457,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     return () => {
       active = false;
     };
-  }, [viewedProjectArchived, viewedProjectSlug, lifecycleVersion]);
+  }, [needsArchivedIssues, viewedProjectSlug, lifecycleVersion]);
 
   const viewedProjectPolicyResource = useMemo(
     () => (hostedBoard && viewedProjectSlug ? resources.projectPolicy(viewedProjectSlug) : null),
