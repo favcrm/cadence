@@ -4,19 +4,12 @@ import { AssistantFace, useAssistantActor } from "../assistant/AssistantIdentity
 import { displayName } from "../assistant/identity";
 import type { ThreadRef } from "../../lib/types";
 import Md, { healStreamingMarkdown } from "../../ui/Md";
-import { attachMeta } from "../app-shell/chat/attach";
 import "../app-shell/app-shell.css";
-import { askLabel } from "../canvas/askRefs";
 import HireProposalCard from "../agents/HireProposalCard";
 import TicketProposalCard from "../agents/TicketProposalCard";
 import ArtifactCard from "../canvas/ArtifactCard";
 import ImageBlock from "../canvas/ImageBlock";
 import VideoBlock from "../canvas/VideoBlock";
-import { useImageConversation } from "../canvas/imageConversation";
-import { openWorkbook } from "../canvas/canvasStore";
-import { hostedOrigin } from "../auth/hosted";
-import AttachmentMedia, { openAttachmentInTab } from "./AttachmentMedia";
-import PdfPageAction, { PdfPageTarget } from "./PdfPageAction";
 import { ThreadPermission } from "./PermissionCard";
 import AgentSurface from "./AgentSurface";
 import AppInstallCard from "./AppInstallCard";
@@ -33,21 +26,12 @@ import { ViewCard } from "./ViewCard";
 import { WikiCard } from "./WikiCard";
 import { AccessRequestCard } from "./AccessRequestCard";
 import { ShareRequestCard } from "./ShareRequestCard";
-import { ACTION_MARK } from "./formModel";
-import type { MentionBadgeStatus } from "../threads/mentionStatus";
-import { foldable, formReceipt, inlineTokens, lineCount, segments, type Inline } from "./operatorText";
+import { formReceipt } from "./operatorText";
 import { elapsedSecs, formatElapsed } from "./turnText";
-import {
-  stepSummary,
-  toolSteps,
-  type PendingAttachment,
-  type ThreadEntry,
-  type ThreadItem,
-} from "./thread";
+import { toolSteps, type PendingAttachment, type ThreadEntry, type ThreadItem } from "./thread";
 import { carriesSecret } from "../app-shell/chat/directive";
 import { useConversationPreview, useHasConversationPreview } from "../app-shell/chat/conversationPreview";
 import { useSmoothedPreview } from "../app-shell/chat/useSmoothedPreview";
-import { fileKind } from "./fileKind";
 import { AttachmentNamesContext, HomeTurnStagedCards, TurnSkillDraftCards, TurnSources, TurnStagedCards } from "./TurnRichCards";
 import { PrivateRemindersContext, ReminderDelivery, ReminderReceipts } from "./ReminderCard";
 import { turnSources } from "./turnCards";
@@ -65,244 +49,29 @@ import {
   type LiveStepRow,
 } from "./threadTraceModel";
 import { MakeSkillButton, StepsGroup, ToolRows, TraceStatusIcon } from "./ThreadStepsView";
+import { Bubble, CopyControl, OperatorInline, OperatorText } from "./ThreadOperatorMessage";
+import {
+  AttachmentRows,
+  entryAttachments,
+  entryRefs,
+  formAnswerText,
+  isFormAnswer,
+  pendingAttachments,
+  RefChips,
+  SystemNote,
+  ThinkingNote,
+  turnFailure,
+} from "./ThreadEntryParts";
 
 export { time } from "./threadTraceModel";
 export type { Density } from "./threadTraceModel";
-
-/** CAD-1168 (approved mock): "Assistant 09:33" label above the body, no
- *  avatars. Home, the app panes, agent chats and Threads share it; density
- *  only changes the body text size. CAD-2362 (operator decision): the
- *  operator's own bubble carries no "You" row — its side and tint say who
- *  sent it — and its time sits under the bubble, shown on hover or focus
- *  (always on touch). `showName` keeps the row for an outgoing message that
- *  another person sent (a shared thread). `atAlways` keeps a delivery state
- *  ("sending…", "not sent") visible: it is information, not a timestamp. */
-export function Bubble({
-  who,
-  at,
-  children,
-  me,
-  live,
-  showName,
-  atAlways,
-  avatar,
-}: {
-  who: string;
-  at?: string;
-  children: ReactNode;
-  me?: boolean;
-  /** CAD-1462: subtle right-aligned live state on the name row (the
-   *  mock's `.who .live`) — the working indicator for the turn this
-   *  row belongs to. */
-  live?: ReactNode;
-  showName?: boolean;
-  atAlways?: boolean;
-  avatar?: ReactNode;
-}) {
-  if (me && !showName) {
-    return (
-      <div className="min-w-0 ml-6 text-right chat-me" data-chat-message="user">
-        <span className="sr-only">{who}</span>
-        <div className="min-w-0">{children}</div>
-        {at ? (
-          <div className="chat-me-at num" data-always={atAlways ? "" : undefined}>
-            {at}
-          </div>
-        ) : null}
-      </div>
-    );
-  }
-  const inner = (
-    <>
-      <div className={`flex items-baseline gap-2 text-micro text-ink-500 mb-1.5 ${me ? "justify-end" : ""}`}>
-        <span className="text-label font-medium text-ink-200">{who}</span>
-        {at ? <span className="num">{at}</span> : null}
-        {live ? <span className="chat-live num">{live}</span> : null}
-      </div>
-      <div className="min-w-0">{children}</div>
-    </>
-  );
-  if (avatar && !me) {
-    return (
-      <div className="min-w-0 flex items-start gap-2.5" data-chat-message="assistant">
-        <div className="shrink-0 mt-0.5" aria-hidden="true">{avatar}</div>
-        <div className="min-w-0 flex-1">{inner}</div>
-      </div>
-    );
-  }
-  return (
-    <div className={`min-w-0 ${me ? "ml-6 text-right" : ""}`} data-chat-message={me ? "user" : "assistant"}>
-      {inner}
-    </div>
-  );
-}
-
-function MentionStatusGlyph({ status }: { status: MentionBadgeStatus }) {
-  if (status.state === "queued") {
-    return (
-      <span className="op-mention-ind" aria-hidden="true">
-        <span className="op-mention-spinner" />
-      </span>
-    );
-  }
-  if (status.state === "failed") {
-    return (
-      <span className="op-mention-ind" aria-hidden="true">
-        <span className="op-mention-bang">!</span>
-      </span>
-    );
-  }
-  return (
-    <span className="op-mention-ind op-mention-tick" aria-hidden="true">
-      <svg
-        width="11"
-        height="11"
-        viewBox="0 0 12 12"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path d="M2.2 6.4L4.9 9.1L9.8 3.2" />
-      </svg>
-    </span>
-  );
-}
-
-/** One inline token as React text — never markup (CAD-2362). */
-function InlineToken({
-  token,
-  mentionStatus,
-}: {
-  token: Inline;
-  mentionStatus?: ReadonlyMap<string, MentionBadgeStatus>;
-}) {
-  switch (token.kind) {
-    case "code":
-      return <code className="op-code">{token.text}</code>;
-    case "strong":
-      return <strong>{token.text}</strong>;
-    case "em":
-      return <em>{token.text}</em>;
-    case "link":
-      return (
-        <a className="lnk" href={token.href} target="_blank" rel="noopener noreferrer">
-          {token.text}
-        </a>
-      );
-    case "mention": {
-      const status = mentionStatus?.get(token.handle);
-      return (
-        <span
-          className="op-mention"
-          data-mention={token.handle}
-          data-mention-status={status?.state}
-          title={status?.label}
-        >
-          <span>{token.text}</span>
-          {status ? (
-            <>
-              <MentionStatusGlyph status={status} />
-              <span className="sr-only">{` (${status.label})`}</span>
-            </>
-          ) : null}
-        </span>
-      );
-    }
-    default:
-      return <>{token.text}</>;
-  }
-}
-
-/** Operator prose with its inline marks, line breaks as typed. */
-function OperatorInline({
-  text,
-  command,
-  mentionStatus,
-  mentionNames,
-}: {
-  text: string;
-  command?: string;
-  mentionStatus?: ReadonlyMap<string, MentionBadgeStatus>;
-  mentionNames?: readonly string[];
-}) {
-  const tokens = useMemo(
-    () => inlineTokens(command ? text.slice(command.length) : text, mentionNames),
-    [text, command, mentionNames],
-  );
-  return (
-    <span className="whitespace-pre-wrap">
-      {command && <code className="op-code" data-skill-command="">{command}</code>}
-      {tokens.map((tok, i) => (
-        <InlineToken key={i} token={tok} mentionStatus={mentionStatus} />
-      ))}
-    </span>
-  );
-}
-
-/**
- * CAD-2362: the operator's own message on every chat surface — inline
- * Markdown, a pasted payload or fenced block as a code block, and a long
- * message folded after `FOLD_LINES` lines with its line count, Show all and
- * Copy. Copy takes the text as written (a form answer's readable lines).
- */
-export function OperatorText({
-  text,
-  highlightSkillCommand = false,
-  mentionStatus,
-  mentionNames,
-}: {
-  text: string;
-  highlightSkillCommand?: boolean;
-  mentionStatus?: ReadonlyMap<string, MentionBadgeStatus>;
-  mentionNames?: readonly string[];
-}) {
-  const t = useTranslate();
-  const parts = useMemo(() => segments(text), [text]);
-  const fold = useMemo(() => foldable(parts), [parts]);
-  const [open, setOpen] = useState(false);
-  const bodyId = useId();
-  // Match the leading workspace skill tag only; this is syntax, not a receipt.
-  const command = highlightSkillCommand ? /^\/skill:[a-z0-9][a-z0-9-]{0,31}(?=\s|$)/.exec(text)?.[0] : undefined;
-  const body = parts.map((s, i) =>
-    s.kind === "code" ? (
-      <pre key={i} className="op-pre num" data-lang={s.lang ?? undefined}>
-        {s.text}
-      </pre>
-    ) : (
-      <OperatorInline
-        key={i}
-        text={s.text}
-        command={i === 0 ? command : undefined}
-        mentionStatus={mentionStatus}
-        mentionNames={mentionNames}
-      />
-    ),
-  );
-  if (!fold) return <>{body}</>;
-  const lines = lineCount(parts);
-  return (
-    <div className="op-fold" data-open={open ? "" : undefined}>
-      {/* Focus landing on a clipped link opens the message, so it is never invisible. */}
-      <div className="op-fold-body" id={bodyId} onFocus={() => setOpen(true)}>
-        {body}
-      </div>
-      <div className="op-fold-foot">
-        <span className="num">
-          {parts.some((s) => s.kind === "code" && s.lang === "json") ? "JSON · " : ""}
-          {lines} {t("lines")}
-        </span>
-        <span className="op-fold-actions">
-          <button type="button" className="lnk" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((o) => !o)}>
-            {open ? t("Show less") : t("Show all")}
-          </button>
-          <CopyControl text={text} label={t("Copy message")} />
-        </span>
-      </div>
-    </div>
-  );
-}
+export { Bubble, OperatorText } from "./ThreadOperatorMessage";
+export {
+  entryAttachments,
+  entryRefs,
+  pendingAttachments,
+  type EntryAttachment,
+} from "./ThreadEntryParts";
 
 /** One thread item: bubble, commentary, tool steps, permission card or system line. */
 export function ThreadItemView({
@@ -706,134 +475,6 @@ export function ToolDecisionDivider({
   );
 }
 
-/**
- * CAD-1782: the assistant's reasoning, collapsed. The answer follows as its
- * own row, so reasoning is context rather than part of the reply.
- */
-function ThinkingNote({ entry }: { entry: ThreadEntry }) {
-  const t = useTranslate();
-  const [open, setOpen] = useState(false);
-  // Guard 10 applies to what is shown, not only to what is interpreted: a
-  // reasoning block carrying `confirm_token`/`request_id` is withheld whole,
-  // in the app pane and on Home alike.
-  const withheld = carriesSecret(entry.text);
-  const shown = withheld ? t("Reasoning withheld — it contained a request token.") : entry.text;
-  return (
-    <div className="steps thinknote min-w-0" data-kind="thinking" data-open={open || undefined}>
-      <button
-        type="button"
-        className="steps-head"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <span className="steps-caret num shrink-0" aria-hidden>
-          ›
-        </span>
-        <span className="shrink-0">{t("Thinking")}</span>
-        <span className="num truncate min-w-0 text-ink-500">· {stepSummary(shown)}</span>
-      </button>
-      <div className="steps-body">
-        <div className="steps-inner">
-          <div
-            className="text-secondary text-ink-400 italic whitespace-pre-wrap break-words min-w-0"
-            data-thinking-body
-          >
-            {shown}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/**
- * A system entry too long for the divider line (CAD-551 r2): the
- * session's bootstrap briefing or another multi-line note, closed by
- * default, opened into left-aligned GFM — never centred text.
- */
-function SystemNote({
-  entry,
-  briefing,
-  onOpenIssue,
-}: {
-  entry: ThreadEntry;
-  briefing: boolean;
-  onOpenIssue?: (id: string) => void;
-}) {
-  const t = useTranslate();
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="steps sysnote min-w-0" data-kind={briefing ? "briefing" : "system-note"} data-open={open || undefined}>
-      <button
-        type="button"
-        className="steps-head"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <span className="steps-caret num shrink-0" aria-hidden>
-          ›
-        </span>
-        <span className="shrink-0">{briefing ? t("Session briefing") : t("Details")}</span>
-        <span className="num truncate min-w-0 text-ink-500">· {stepSummary(entry.text)}</span>
-      </button>
-      <div className="steps-body">
-        <div className="steps-inner">
-          <div className="issue-reader text-secondary text-ink-300 break-words min-w-0" data-briefing-body>
-            <Md text={entry.text} onOpen={onOpenIssue} />
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** CAD-2285: an operator message citing a form is that form's answer. */
-const isFormAnswer = (refs: ThreadRef[]): boolean => refs.some((r) => r.kind === "surface");
-/** The answer's readable lines; the A2UI action after them is for the master. */
-const formAnswerText = (text: string, refs: ThreadRef[]): string =>
-  isFormAnswer(refs) ? text.split(ACTION_MARK)[0] : text;
-
-/** The subjects an operator bubble cites (CAD-574 `refs`) — one chip
- *  each under the text, except a form answer's `surface` ref, which the
- *  bubble names instead. An `issue` ref is a real link to its page so a
- *  result sent with citations is one tap from the work it names
- *  (CAD-1574); other kinds stay a label. */
-function RefChips({ refs: all, onOpenIssue }: { refs: ThreadRef[]; onOpenIssue?: (id: string) => void }) {
-  const t = useTranslate();
-  const refs = all.filter((r) => r.kind !== "surface");
-  if (refs.length === 0) return null;
-  return (
-    <span className="refsrow" aria-label={t("cited rows")}>
-      {refs.map((r) =>
-        r.kind === "issue" && onOpenIssue ? (
-          <span key={`${r.kind}:${r.id}`} className="refchip num" title={`${r.kind}:${r.id}`}>
-            {r.kind}:
-            <button type="button" className="lnk num" onClick={() => onOpenIssue(r.id)}>
-              {r.id}
-            </button>
-          </span>
-        ) : (
-          <span key={`${r.kind}:${r.id}`} className="refchip num" title={`${r.kind}:${r.id}`}>
-            {askLabel(r)}
-          </span>
-        ),
-      )}
-    </span>
-  );
-}
-
-/** The reason a `turn_result` failed (its `payload.error`), or null when
- *  the turn did not fail. `billing_unavailable` names the owner's action;
- *  other reasons are shown as the daemon gave them. */
-function turnFailure(entry: ThreadEntry, t: (english: string) => string): string | null {
-  const p = entry.payload;
-  const error = typeof p?.error === "string" ? p.error.trim() : "";
-  if (p?.status !== "failed" && !error) return null;
-  if (error.includes("billing_unavailable"))
-    return t("Assistant could not run: billing is not set up for this company. The company owner needs to set up billing.");
-  return error ? `${t("Assistant could not finish this turn")}: ${error}` : t("Assistant could not finish this turn.");
-}
-
 /** CAD-2436: the failure's lead ("Assistant could not finish this turn:")
  *  as the alert's title line and the reason under it. The text content is
  *  unchanged: the split keeps every character, separator included. */
@@ -845,165 +486,6 @@ function FailureText({ text }: { text: string }) {
       <span className="answer-fail-title">{text.slice(0, at + 1)}</span>
       <span className="answer-fail-body">{text.slice(at + 1)}</span>
     </>
-  );
-}
-
-/** CAD-1168: `payload.attachments` as typed rows — a malformed value
- *  reads as none. The stored row carries only daemon-resolved metadata
- *  ({id,name,size,mime,sha256}); the UI never makes a path or URL of it. */
-export interface EntryAttachment {
-  id: string;
-  name: string;
-  size: number;
-  mime: string;
-}
-
-export function entryAttachments(payload: unknown): EntryAttachment[] {
-  const arr = (payload as { attachments?: unknown } | null)?.attachments;
-  if (!Array.isArray(arr)) return [];
-  return arr.filter(
-    (a): a is EntryAttachment =>
-      !!a &&
-      typeof a === "object" &&
-      typeof (a as EntryAttachment).id === "string" &&
-      typeof (a as EntryAttachment).name === "string" &&
-      typeof (a as EntryAttachment).size === "number" &&
-      typeof (a as EntryAttachment).mime === "string",
-  );
-}
-
-/** Optimistic attachment rows carried on a pending send while it awaits its
- *  stored `operator` entry. Entries that carry `{id}` only (for example a retry
- *  seeded from a legacy envelope) omit chips until the stored row arrives. */
-export function pendingAttachments(attachments?: PendingAttachment[]): EntryAttachment[] {
-  if (!Array.isArray(attachments)) return [];
-  return attachments.filter(
-    (a): a is EntryAttachment =>
-      !!a &&
-      typeof a.id === "string" &&
-      typeof a.name === "string" &&
-      typeof a.size === "number" &&
-      typeof a.mime === "string",
-  );
-}
-
-/** CAD-1462: past this many sent files the extras sit behind a +N more
- *  disclosure — the same collapse point the draft strip uses. */
-const SENT_CHIP_LIMIT = 3;
-
-/** The operator bubble's retained files as the mock's `.sentchips` row:
- *  compact read-only chips — extension tag, name, `size · kind` — that
- *  wrap beside the bubble and collapse past three behind a
- *  keyboard-accessible +N more. CAD-2219 adds the file itself above the
- *  row: an image thumbnail (lightbox on click) or an inline video, and a
- *  PDF chip opens the board's own inline read in a new tab. A file that
- *  the board cannot serve keeps the plain chip; no remove or retry
- *  affordance — these already sent. */
-function AttachmentRows({ files, sent = false }: { files: EntryAttachment[]; sent?: boolean }) {
-  const t = useTranslate();
-  const conversation = useImageConversation();
-  const pageTarget = useContext(PdfPageTarget);
-  // The attachment read exists on the hosted board only; a local board keeps
-  // the chips exactly as they were.
-  const hosted = hostedOrigin(typeof window === "undefined" ? null : window.location.hostname);
-  const [expanded, setExpanded] = useState(false);
-  if (files.length === 0) return null;
-  const collapsed = !expanded && files.length > SENT_CHIP_LIMIT;
-  const shown = collapsed ? files.slice(0, SENT_CHIP_LIMIT) : files;
-  return (
-    <>
-      <AttachmentMedia files={files} conversation={conversation} hosted={hosted} />
-      <div className="sentchips" data-entry-attachments>
-        {shown.map((f) => {
-          const title = `${f.name} · ${f.size} B · ${f.mime}`;
-          // CAD-2436: a file tile — a type badge coloured by kind, the full
-          // name, and its size and type on a quiet second line.
-          const body = (
-            <>
-              <span className="sentchip-ext" aria-hidden>
-                {sentExt(f.name)}
-              </span>
-              <span className="sentchip-text">
-                <span className="sentchip-name">{f.name}</span>
-                <span className="sentchip-meta">{attachMeta(f.name, f.size, t)}</span>
-              </span>
-            </>
-          );
-          if (f.mime === "application/pdf" && conversation !== null) {
-            if (sent && pageTarget?.destination.conversation === conversation) {
-              return (
-                <PdfPageAction key={`${f.id}:${pageTarget.key}:${conversation}`} source={{ file: f, conversation }}
-                  target={pageTarget} tileTitle={title}>
-                  {body}
-                </PdfPageAction>
-              );
-            }
-            if (hosted) {
-              return (
-                <button key={f.id} type="button" className="sentchip" data-kind="pdf"
-                  title={`${title} — ${t("(opens in a new tab)")}`}
-                  onClick={() => openAttachmentInTab(f.id, conversation)}>
-                  {body}
-                </button>
-              );
-            }
-          }
-          if (sent && hosted && conversation !== null && f.mime === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") {
-            return (
-              <button key={f.id} type="button" className="sentchip" data-kind="text"
-                title={`${title} — ${t("Preview workbook")}`} onClick={() => openWorkbook(conversation, f)}>
-                {body}
-              </button>
-            );
-          }
-          return (
-            <span key={f.id} className="sentchip" data-kind={fileKind(f.mime)} title={title}>
-              {body}
-            </span>
-          );
-        })}
-        {collapsed && (
-          <button
-            type="button"
-            className="lnk app-chat-more"
-            aria-expanded="false"
-            onClick={() => setExpanded(true)}
-          >
-            +{files.length - shown.length} {t("more")}
-          </button>
-        )}
-        {expanded && files.length > SENT_CHIP_LIMIT && (
-          <button
-            type="button"
-            className="lnk app-chat-more"
-            aria-expanded="true"
-            onClick={() => setExpanded(false)}
-          >
-            {t("Show less")}
-          </button>
-        )}
-      </div>
-    </>
-  );
-}
-
-/** The chip's type tag — the uppercased extension, `FILE` when a name
- *  has none. */
-function sentExt(name: string): string {
-  const parts = name.split(".");
-  const ext = parts.length > 1 ? parts[parts.length - 1].trim() : "";
-  return ext ? ext.toUpperCase().slice(0, 5) : "FILE";
-}
-
-/** `payload.refs` as typed refs — a malformed value reads as none. */
-export function entryRefs(payload: unknown): ThreadRef[] {
-  const arr = (payload as { refs?: unknown } | null)?.refs;
-  if (!Array.isArray(arr)) return [];
-  return arr.filter(
-    (r): r is ThreadRef =>
-      !!r && typeof r === "object" &&
-      typeof (r as ThreadRef).kind === "string" &&
-      typeof (r as ThreadRef).id === "string",
   );
 }
 
@@ -1267,33 +749,6 @@ function TurnClock({ since, showDot = true }: { since: number; showDot?: boolean
       {showDot && <span className="workdot live" />}
       {formatElapsed((now - since) / 1000, t)}
     </span>
-  );
-}
-
-/** The one Copy affordance for an answer, hover/focus-revealed in the turn
- *  head so it never sits on top of the answer text. With a `label` it is a
- *  plain always-visible link (a folded operator message's foot). */
-function CopyControl({ text, label, userCopy = false }: { text: string; label?: string; userCopy?: boolean }) {
-  const t = useTranslate();
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      type="button"
-      className={label ? "lnk" : "lnk turn-copy"}
-      aria-label={label ?? t("Copy answer")}
-      data-user-copy={userCopy || undefined}
-      onClick={() => {
-        void navigator.clipboard
-          ?.writeText(text)
-          .then(() => {
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1600);
-          })
-          .catch(() => undefined);
-      }}
-    >
-      {copied ? t("Copied") : t("Copy")}
-    </button>
   );
 }
 
