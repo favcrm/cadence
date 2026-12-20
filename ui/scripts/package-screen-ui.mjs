@@ -60,11 +60,11 @@ const allowed = new Set([
   "src/features/app-shell/shared/useDrawerClose.ts", "src/features/app-shell/shared/hostErrors.ts",
   ...["Button", "Link", "Select", "icons"].map((name) => `src/ui/${name}.tsx`),
   "src/ui/buttonActivate.ts", "src/ui/selectLogic.ts",
-  "src/lib/apiError.ts", "src/lib/types.ts", "src/lib/types/agents.ts", "src/lib/types/apps.ts", "src/lib/types/connections.ts", "src/lib/types/issues.ts", "src/lib/types/localDaemon.ts", "src/lib/types/monitoring.ts", "src/lib/types/projects.ts", "src/lib/types/routinesAndChannels.ts", "src/lib/types/workspace.ts", "src/lib/generated/board-api.ts", "src/lib/cacheCore.ts", "src/lib/useResource.ts",
+  "src/lib/apiError.ts", "src/lib/types.ts", "src/lib/types/agentRuntime.ts", "src/lib/types/agents.ts", "src/lib/types/apps.ts", "src/lib/types/connections.ts", "src/lib/types/issues.ts", "src/lib/types/localDaemon.ts", "src/lib/types/monitoring.ts", "src/lib/types/projects.ts", "src/lib/types/routinesAndChannels.ts", "src/lib/types/workspace.ts", "src/lib/generated/board-api.ts", "src/lib/cacheCore.ts", "src/lib/useResource.ts",
   "src/lib/localeText.tsx",
 ]);
 // Modules admitted solely as type-only definitions; AST-verified below to carry zero runtime code.
-const typeOnlyAllowed = new Set(["src/lib/generated/board-api.ts", "src/lib/types/agents.ts", "src/lib/types/apps.ts", "src/lib/types/connections.ts", "src/lib/types/issues.ts", "src/lib/types/localDaemon.ts", "src/lib/types/monitoring.ts", "src/lib/types/projects.ts", "src/lib/types/routinesAndChannels.ts", "src/lib/types/workspace.ts"]);
+const typeOnlyAllowed = new Set(["src/lib/generated/board-api.ts", "src/lib/types/agentRuntime.ts", "src/lib/types/agents.ts", "src/lib/types/apps.ts", "src/lib/types/connections.ts", "src/lib/types/issues.ts", "src/lib/types/localDaemon.ts", "src/lib/types/monitoring.ts", "src/lib/types/projects.ts", "src/lib/types/routinesAndChannels.ts", "src/lib/types/workspace.ts"]);
 const external = (id) => /^(react(?:\/.*)?|react-dom(?:\/.*)?|@hugeicons\/react|@hugeicons\/core-free-icons)$/.test(id);
 const options = {
   target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext,
