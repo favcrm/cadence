@@ -137,7 +137,7 @@ import { AppRow, CopyAnswerButton, hideItem, itemText, redactPreview, visibleQue
  * keeps its own scroller and composer.
  */
 export { chatContext };
-export type { ConversationMode, HomeListProps, ItemActivity, AppPaneProps } from "./conversationTypes";
+export type { ConversationMode, AppMode, HomeListProps, ItemActivity, AppPaneProps } from "./conversationTypes";
 
 /** Items rendered at most in a pane before "Load earlier" pages more —
  *  a compact window under Home's 300-item one. */
