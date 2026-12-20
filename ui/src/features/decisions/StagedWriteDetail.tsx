@@ -5,286 +5,24 @@ import { useWriteBlock } from "../auth/WriteGate";
 import { READ_ONLY_COPY } from "../home/AnswerForm";
 import { useTranslate } from "../../lib/localeText";
 import { mcpActivityTitle } from "./mcpActivity";
-import { ageText, approvable, askedBy, auditTime, externalToolReceipt, failureReason, isExternalToolDecision, isLegacyExternalRequest, isUncertain, isolate, knowledgeConflictChange, outcomeOf, reasonText, stagedDomain, stagedDomainLabel, titleOf, visible, type StagedDomain, type StagedWrite } from "./stagedWrite";
+import { ageText, approvable, askedBy, isExternalToolDecision, isLegacyExternalRequest, knowledgeConflictChange, stagedDomain, stagedDomainLabel, titleOf, visible, type ReminderInput } from "./stagedWrite";
 import type { DecideResult, DecisionsState, DecisionsStore, Verb } from "./useDecisions";
-import { partitionGroupQueue, summarizeWriteDelta } from "./stagedBatchSelect";
+import { partitionGroupQueue } from "./stagedBatchSelect";
 import AccessRequestDrawer from "./AccessRequestDrawer";
 import { isBatchActive } from "./actionBatch";
 import ActionBatchDrawer, { BatchDetailPane } from "./ActionBatchDrawer";
 import ShareRequestDrawer from "./ShareRequestDrawer";
 import CheckActionStatus from "./CheckActionStatus";
-import { withPrivateOperation } from "../../lib/privateSession";
-import { sessionHeaders } from "../../lib/sessionKey";
-import { openIncomingDelivery } from "../canvas/canvasStore";
-import { parseIncomingDeliveryRead } from "../canvas/incomingDelivery";
 import { fmtInZone } from "../../lib/timeZone";
-import type { ReminderInput } from "./stagedWrite";
 import { reminderNextOccurrence, ticketReminderCondition } from "./reminderPreview";
 import { ApprovalsTab } from "./StagedWriteApprovalsTab";
-import { B, fill, safeLink, type DetailTabId, type Say } from "./stagedWriteDetailHelpers";
+import { StagedWriteGroupDrawer } from "./StagedWriteGroupDrawer";
+import { AuditTab, EvidenceTab, OverviewTab, toolReceipt } from "./StagedWriteInfoTabs";
+import { B, safeLink, type DetailTabId } from "./stagedWriteDetailHelpers";
 import "../agents/routines.css";
 import "./decisions.css";
 
 export { noticeText } from "./stagedWriteDetailHelpers";
-
-const toolReceipt = (write: StagedWrite | null | undefined) =>
-  write && isExternalToolDecision(write) ? externalToolReceipt(write) : null;
-
-function OverviewTab({ write, domain, via, t }: { write: StagedWrite; domain: StagedDomain; via: string; t: Say }) {
-  const name = write.origin?.label ?? write.proposer?.label ?? t("The assistant");
-  const originText = askedBy(write, t) ?? t("the assistant");
-  return (
-    <div className="wi-panel dx-panel">
-      <section className="dx-sec" aria-label={t("Overview")}>
-        <h4 className="rv-h">{t("What this request does")}</h4>
-        <div className="dx-kv-card">
-          <dl className="dx-kv-list">
-            <div className="dx-kv-line">
-              <dt>{t("Domain")}</dt>
-              <dd>{t(stagedDomainLabel(domain))}</dd>
-            </div>
-            <div className="dx-kv-line">
-              <dt>{t("Kind")}</dt>
-              <dd>{
-                write.kind === "create_issue" ? t("Issue proposal")
-                : write.kind === "agent_profile_propose_create" ? t("Propose new agent")
-                : write.kind === "agent_knowledge_propose_write" ? t("Update agent knowledge")
-                : write.kind === "reminder_propose" ? t("Private reminder")
-                : write.customMcp ? t("Custom MCP tool")
-                : write.connected ? t("Connected action")
-                : write.cli ? t("Cadence command")
-                : write.whatsapp?.category === "lifecycle" ? t("WhatsApp lifecycle")
-                : write.whatsapp?.category === "broadcast" ? t("WhatsApp broadcast")
-                : write.whatsapp?.category === "handoff" ? t("WhatsApp handoff")
-                : write.whatsapp ? t("WhatsApp message")
-                : t("App write")
-              }</dd>
-            </div>
-            <div className="dx-kv-line">
-              <dt>{t("Surface")}</dt>
-              <dd>{write.app ? <B>{write.app}</B> : t("Workspace board")}</dd>
-            </div>
-            <div className="dx-kv-line">
-              <dt>{t("Target record")}</dt>
-              <dd>
-                {write.target ? (
-                  <>
-                    <B>{write.target.label}</B>
-                    {write.target.id ? (
-                      <>
-                        {" · "}
-                        <span className="dx-id">
-                          <B>{write.target.id}</B>
-                        </span>
-                      </>
-                    ) : null}
-                  </>
-                ) : (
-                  t("New item")
-                )}
-              </dd>
-            </div>
-            <div className="dx-kv-line">
-              <dt>{t("Asked by")}</dt>
-              <dd><B>{originText}</B></dd>
-            </div>
-            <div className="dx-kv-line">
-              <dt>{t("Channel")}</dt>
-              <dd>
-                <B>{via}</B>
-              </dd>
-            </div>
-          </dl>
-        </div>
-      </section>
-      {write.reason !== null && (
-        <section className="dx-sec">
-          <h4 className="rv-h">{fill(t("{name}'s note · not verified"), { name: <B>{name}</B> })}</h4>
-          <blockquote className="dx-quote">
-            <B>{write.reason}</B>
-          </blockquote>
-        </section>
-      )}
-    </div>
-  );
-}
-
-function EvidenceTab({ write, t, onClose }: { write: StagedWrite; t: Say; onClose: () => void }) {
-  const [raw, setRaw] = useState(!write.changesComplete);
-  const [sourceError, setSourceError] = useState(false);
-  const openSource = async () => {
-    const source = write.source;
-    if (!source) return;
-    setSourceError(false);
-    try {
-      const value = await withPrivateOperation(async (operation) => {
-        const response = await operation.fetch(`/api/incoming-deliveries/${encodeURIComponent(source.endpoint_id)}/${encodeURIComponent(source.delivery_id)}`, { headers: sessionHeaders(), cache: "no-store" });
-        if (!response.ok) return null;
-        const body: unknown = await response.json();
-        operation.assertCurrent();
-        return parseIncomingDeliveryRead(body, source.endpoint_id, source.delivery_id);
-      });
-      if (!value) { setSourceError(true); return; }
-      openIncomingDelivery(value.delivery);
-      onClose();
-    } catch {
-      setSourceError(true);
-    }
-  };
-  return (
-    <div className="wi-panel dx-panel">
-      {write.source && <section className="dx-sec">
-        <h4 className="rv-h">{t("Source")}</h4>
-        <button type="button" className="rv-dlnk" onClick={() => void openSource()}>{t("Open delivery")}</button>
-        {sourceError && <p role="status">{t("Incoming delivery unavailable.")}</p>}
-      </section>}
-      <section className="dx-sec" aria-label={t("Evidence")}>
-        <h4 className="rv-h">{t("Recorded comparison")}</h4>
-        <div className="dx-kv-card">
-          <dl className="dx-kv-list">
-            <div className="dx-kv-line">
-              <dt>{t("Fields listed")}</dt>
-              <dd>{String(write.changes.length)}</dd>
-            </div>
-            <div className="dx-kv-line">
-              <dt>{t("Unchanged fields")}</dt>
-              <dd>{String(write.unchangedCount)}</dd>
-            </div>
-            <div className="dx-kv-line">
-              <dt>{t("Summary coverage")}</dt>
-              <dd>{write.changesComplete ? t("Complete") : t("Incomplete — check raw call")}</dd>
-            </div>
-          </dl>
-        </div>
-      </section>
-      {(write.consent !== null || write.effects.length > 0) && (
-        <section className="dx-sec">
-          {write.consent !== null && (
-            <p className="rv-note dx-consent">
-              <span>{t("Consent supplied with this write · reported, not verified")}</span>
-              {write.consent.map(([k, v]) => (
-                <span key={k} className="dx-kv">
-                  <B>{k.replace(/_/g, " ")}</B>: <B>{v}</B>
-                </span>
-              ))}
-            </p>
-          )}
-          {write.effects.length > 0 && (
-            <p className="rv-note dx-eff">
-              {write.effects.map((e, i) => (
-                <span key={i}>
-                  {i > 0 && " · "}
-                  <B>{e}</B>
-                </span>
-              ))}
-            </p>
-          )}
-        </section>
-      )}
-      <section className="dx-sec">
-        <h4 className="rv-h">{t("Exact staged payload")}</h4>
-        <div>
-          <button type="button" className="rv-dlnk dx-rawbtn" aria-expanded={raw} onClick={() => setRaw((r) => !r)}>
-            {raw ? t("Hide raw") : t("Show raw")}
-          </button>
-          {raw && (
-            <pre className="rv-tech dx-raw" tabIndex={0}>
-              <B>{write.raw}</B>
-            </pre>
-          )}
-        </div>
-      </section>
-    </div>
-  );
-}
-
-function AuditTab({ write, t }: { write: StagedWrite; t: Say }) {
-  const [rawCode, setRawCode] = useState(false);
-  const outcome = outcomeOf(write);
-  const receipt = write.result;
-  return (
-    <div className="wi-panel dx-panel">
-      <section className="dx-sec" aria-label={t("Audit")}>
-        <h4 className="rv-h">{t("Approval gate & receipt")}</h4>
-        <div className="dx-kv-card">
-          <dl className="dx-kv-list">
-            <div className="dx-kv-line">
-              <dt>{t("Request ID")}</dt>
-              <dd>
-                <span className="dx-id">
-                  <B>{write.id}</B>
-                </span>
-              </dd>
-            </div>
-            <div className="dx-kv-line">
-              <dt>{t("Authority")}</dt>
-              <dd>{t("Workspace owner only")}</dd>
-            </div>
-            <div className="dx-kv-line">
-              <dt>{t("Status")}</dt>
-              <dd>{t(outcome)}</dd>
-            </div>
-            <div className="dx-kv-line">
-              <dt>{t("Staged")}</dt>
-              <dd>{auditTime(write.createdAt, t)}</dd>
-            </div>
-            <div className="dx-kv-line">
-              <dt>{t("Decided")}</dt>
-              <dd>{write.decidedAt !== null ? auditTime(write.decidedAt, t) : t("Waiting for owner")}</dd>
-            </div>
-            {write.decisionReason ? (
-              <div className="dx-kv-line">
-                <dt>{t("Decision note")}</dt>
-                <dd>
-                  <B>{write.decisionReason}</B>
-                </dd>
-              </div>
-            ) : null}
-            {receipt ? (
-              <div className="dx-kv-line">
-                <dt>{t("Execution receipt")}</dt>
-                <dd>
-                  {receipt.ticket ? (
-                    <B>{receipt.ticket}</B>
-                  ) : receipt.record?.id ? (
-                    <B>{receipt.record.id}</B>
-                  ) : receipt.ok === false ? (
-                    isUncertain(write)
-                      ? `${t("Result not confirmed")}: ${reasonText(failureReason(write), t)}`
-                      : `${t("Did not apply")}: ${reasonText(failureReason(write), t)}`
-                  ) : receipt.ok ? (
-                    receipt.archivedTrash ? (
-                      <>
-                        {t("Applied")} · <span className="num"><B>{receipt.archivedTrash}</B></span>
-                      </>
-                    ) : (
-                      t("Applied")
-                    )
-                  ) : (
-                    t("Did not apply")
-                  )}
-                </dd>
-              </div>
-            ) : null}
-          </dl>
-        </div>
-        {receipt?.code && (
-          <div>
-            <button type="button" className="rv-dlnk dx-rawbtn" aria-expanded={rawCode} onClick={() => setRawCode((r) => !r)}>
-              {rawCode ? t("Hide raw") : t("Show raw")}
-            </button>
-            {rawCode && (
-              <pre className="rv-tech dx-raw" tabIndex={0}>
-                <B>{receipt.code}</B>
-              </pre>
-            )}
-          </div>
-        )}
-      </section>
-      <p className="rv-note">{t("Approved writes run at most once as the workspace owner. Denials run nothing.")}</p>
-    </div>
-  );
-}
 
 /** How long a newly shown inline item ignores Approve and Always allow. */
 export const ARM_MS = 800;
@@ -665,263 +403,32 @@ export default function StagedWriteDetail({
     );
   }
   if (canShowGroupOverview && batchView === "overview") {
-    const rowTitle = (itemWrite: StagedWrite | null, fallbackId: string) => {
-      if (!itemWrite) return fallbackId;
-      const itemMcp = home ? itemWrite.customMcp : null;
-      const itemActivity = itemMcp?.activity;
-      const itemTool = home && (itemWrite.kind === "connected_effect" || itemWrite.kind === "custom_mcp_effect");
-      const itemPreviewTitle = itemWrite.customMcp?.preview?.title ?? itemWrite.connected?.preview?.title;
-      if (itemActivity) return mcpActivityTitle(itemActivity, t);
-      if (itemTool) return visible(itemPreviewTitle ?? itemWrite.customMcp?.tool ?? itemWrite.connected?.slug ?? itemWrite.title);
-      return titleOf(itemWrite, t);
-    };
-    const firstWrite = readyRows[0]?.write ?? guardRows[0]?.write ?? write;
-    const groupDomain = firstWrite ? stagedDomain(firstWrite) : "workspace";
-    const groupTitle = firstWrite?.app
-      ? `${isolate(firstWrite.app)} (${queue.length})`
-      : t("{n} requests to review").replace("{n}", String(queue.length));
-    const readyCount = pendingReadyRows.length;
-    const guardCount = guardRows.length;
-    const batchDisabled = block !== null || readOnly || batchRunning || busy !== undefined;
-    const outcomeLabel = (status: "running" | DecideResult, verb: Verb) => {
-      if (status === "running") return verb === "approve" ? t("Applying…") : t("Declining…");
-      if (status === "decided") return verb === "approve" ? t("Applied") : t("Declined");
-      if (status === "unconfirmed") return t("Unconfirmed");
-      if (status === "elsewhere") return t("Decided elsewhere");
-      if (status === "refused") return t("Refused");
-      if (status === "access") return t("Owner required");
-      return t("Unavailable");
-    };
-    const allSelected = pendingReadyRows.length > 0 && selectedPending.length === pendingReadyRows.length;
-
     return (
-      <DrawerShell
-        kind="staged"
-        modal
-        trapFocus
-        scrim="board"
-        size="md"
-        preventClose={batchRunning || busy !== undefined}
+      <StagedWriteGroupDrawer
         label={label}
-        title={groupTitle}
-        subtitle={
-          <span className="dx-asked">
-            {readyCount > 0
-              ? t("{ready} ready to apply · {guard} need individual review")
-                  .replace("{ready}", String(readyCount))
-                  .replace("{guard}", String(guardCount))
-              : t("{guard} requests require individual review").replace("{guard}", String(guardCount))}
-          </span>
-        }
-        pills={
-          <>
-            <span className="dx-domain-chip" data-domain={groupDomain}>{t(stagedDomainLabel(groupDomain))}</span>
-            <span className="dx-domain-chip num">{queue.length} {t("items")}</span>
-          </>
-        }
+        queueLength={queue.length}
+        home={home}
+        write={write}
+        readyRows={readyRows}
+        guardRows={guardRows}
+        pendingReadyRows={pendingReadyRows}
+        selectedPending={selectedPending}
+        deselectedIds={deselectedIds}
+        block={block}
+        readOnly={readOnly}
+        busy={busy !== undefined}
+        batchRunning={batchRunning}
+        batchOutcomes={batchOutcomes}
+        batchProgress={batchProgress}
+        t={t}
+        onRunBatch={(verb, clicks) => void runGroupBatch(verb, clicks)}
+        onSetView={setBatchView}
+        onSelectAll={selectAllReady}
+        onClearAll={clearAllReady}
+        onToggleItem={toggleGroupItem}
+        onJumpToItem={jumpToItem}
         onClose={onClose}
-        foot={
-          <>
-            <div className="crm-drawer-actions">
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                data-batch-apply
-                disabled={batchDisabled || selectedPending.length === 0 || undefined}
-                aria-busy={(batchRunning && batchProgress?.verb === "approve") || undefined}
-                title={block !== null ? t(READ_ONLY_COPY) : undefined}
-                onClick={(e) => void runGroupBatch("approve", e.detail)}
-              >
-                {batchRunning && batchProgress?.verb === "approve"
-                  ? t("Applying {done} of {total}…")
-                      .replace("{done}", String(batchProgress.done))
-                      .replace("{total}", String(batchProgress.total))
-                  : t("Apply {n} selected").replace("{n}", String(selectedPending.length))}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                data-batch-decline
-                disabled={batchDisabled || selectedPending.length === 0 || undefined}
-                aria-busy={(batchRunning && batchProgress?.verb === "deny") || undefined}
-                title={block !== null ? t(READ_ONLY_COPY) : undefined}
-                onClick={(e) => void runGroupBatch("deny", e.detail)}
-              >
-                {batchRunning && batchProgress?.verb === "deny"
-                  ? t("Declining {done} of {total}…")
-                      .replace("{done}", String(batchProgress.done))
-                      .replace("{total}", String(batchProgress.total))
-                  : t("Decline {n} selected").replace("{n}", String(selectedPending.length))}
-              </button>
-              <button type="button" className="btn btn-sm btn-ghost" disabled={batchRunning || undefined} onClick={onClose}>
-                {t("Close")}
-              </button>
-            </div>
-            <span className="crm-drawer-note num" aria-live="polite">
-              {selectedPending.length} / {pendingReadyRows.length} {t("selected")}
-            </span>
-          </>
-        }
-      >
-        <div className="dx-group-surface" data-batch-overview>
-          <div className="dx-view-seg" role="group" aria-label={t("Review mode")}>
-            <button
-              type="button"
-              className="dx-view-btn"
-              data-batch-view="overview"
-              aria-pressed="true"
-              onClick={() => setBatchView("overview")}
-            >
-              {t("Group summary")}
-            </button>
-            <button
-              type="button"
-              className="dx-view-btn"
-              data-batch-view="single"
-              aria-pressed="false"
-              disabled={batchRunning || undefined}
-              onClick={() => setBatchView("single")}
-            >
-              {t("Step 1-by-1")}
-            </button>
-          </div>
-
-          {block !== null && (
-            <p className="issue-peek-note warn m-0" role="status">
-              {t(READ_ONLY_COPY)}
-            </p>
-          )}
-
-          {batchProgress && (
-            <div
-              className={`dx-batch-run-prog${batchProgress.stoppedReason ? " is-stopped" : ""}`}
-              role={batchProgress.stoppedReason ? "alert" : "status"}
-              data-batch-progress
-            >
-              <div className="dx-batch-run-meta">
-                <span>
-                  {batchProgress.stoppedReason
-                    ? batchProgress.stoppedReason
-                    : batchRunning
-                      ? t("{verb} {done} of {total}…")
-                          .replace("{verb}", batchProgress.verb === "approve" ? t("Applying") : t("Declining"))
-                          .replace("{done}", String(batchProgress.done))
-                          .replace("{total}", String(batchProgress.total))
-                      : t("Completed {done} of {total}.")
-                          .replace("{done}", String(batchProgress.done))
-                          .replace("{total}", String(batchProgress.total))}
-                </span>
-                <span className="num">{batchProgress.done}/{batchProgress.total}</span>
-              </div>
-              <div className="dx-batch-run-track" aria-hidden="true">
-                <div
-                  className="dx-batch-run-fill"
-                  style={{ width: `${Math.round((batchProgress.done / Math.max(1, batchProgress.total)) * 100)}%` }}
-                />
-              </div>
-            </div>
-          )}
-
-          <section className="dx-group-sec" data-batch-ready aria-label={t("Ready to apply")}>
-            <header className="dx-group-head">
-              <h4>{t("Ready to apply")} ({readyRows.length})</h4>
-              {pendingReadyRows.length > 0 && !batchDisabled && (
-                <button
-                  type="button"
-                  className="dx-group-selall"
-                  data-batch-toggle-all
-                  onClick={allSelected ? clearAllReady : selectAllReady}
-                >
-                  {allSelected ? t("Clear") : t("Select all")}
-                </button>
-              )}
-            </header>
-            {readyRows.length === 0 ? (
-              <p className="dx-group-empty">
-                {t("No requests in this group qualify for bulk apply. Review each item below individually.")}
-              </p>
-            ) : (
-              <ul className="dx-group-list">
-                {readyRows.map((item) => {
-                  const outcome = batchOutcomes[item.id];
-                  const isPending = item.write?.status === "pending" && outcome === undefined;
-                  const checked = isPending && !deselectedIds.has(item.id);
-                  const title = rowTitle(item.write, item.id);
-                  const summary = item.write ? summarizeWriteDelta(item.write, t) : "";
-                  return (
-                    <li
-                      key={item.id}
-                      className={`dx-group-row${outcome?.status === "decided" ? " is-done" : outcome && outcome.status !== "running" ? " is-warn" : ""}`}
-                      data-batch-row={item.id}
-                    >
-                      <label className="dx-group-checkwrap">
-                        <input
-                          type="checkbox"
-                          className="dx-group-check"
-                          checked={checked}
-                          disabled={batchDisabled || !isPending}
-                          onChange={() => toggleGroupItem(item.id)}
-                          aria-label={title}
-                        />
-                        <span className="dx-group-copy">
-                          <span className="dx-group-title">{title}</span>
-                          {summary && <span className="dx-group-delta">{summary}</span>}
-                        </span>
-                      </label>
-                      <div className="dx-group-row-end">
-                        {outcome && (
-                          <span className="dx-group-outcome" data-outcome={outcome.status}>
-                            {outcomeLabel(outcome.status, outcome.verb)}
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          className="dx-group-inspect"
-                          data-batch-inspect={item.id}
-                          disabled={batchRunning || undefined}
-                          onClick={() => jumpToItem(item.index)}
-                        >
-                          {t("Inspect")} ›
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
-
-          {guardRows.length > 0 && (
-            <section className="dx-group-sec" data-batch-locked aria-label={t("Requires individual review")}>
-              <header className="dx-group-head">
-                <h4>{t("Requires individual review")} ({guardRows.length})</h4>
-              </header>
-              <ul className="dx-group-list">
-                {guardRows.map((item) => {
-                  const title = rowTitle(item.write, item.id);
-                  return (
-                    <li key={item.id} className="dx-group-row dx-guard-card" data-batch-guard={item.id}>
-                      <div className="dx-group-copy">
-                        <span className="dx-group-title">{title}</span>
-                        <span className="dx-guard-reason">{t(item.reason)}</span>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn-sm dx-guard-btn"
-                        data-batch-review-item={item.id}
-                        disabled={batchRunning || undefined}
-                        onClick={() => jumpToItem(item.index)}
-                      >
-                        {t("Review")} ›
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          )}
-        </div>
-      </DrawerShell>
+      />
     );
   }
   if (write === null) {
