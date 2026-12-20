@@ -7,7 +7,7 @@ import {
 import { ApiError } from "../../lib/apiError";
 import { fmtTime } from "../../lib/fmt";
 import { useTranslate } from "../../lib/locale";
-import { fmtInZone, sameDayClock, useTimeZones } from "../../lib/timeZone";
+import { fmtInZone, useTimeZones } from "../../lib/timeZone";
 import type {
   AgentEndpoint,
   Connection,
@@ -16,15 +16,14 @@ import type {
   StagedRoutineProposal,
 } from "../../lib/types";
 import Button from "../../ui/Button";
-import Switch from "../../ui/Switch";
 import DrawerShell, { type DrawerMenuItem } from "../app-shell/shared/DrawerShell";
-import { ticketReminderCondition } from "../decisions/reminderPreview";
-import { ReminderControls, reminderStatus } from "../home/ReminderCard";
+import { ReminderControls } from "../home/ReminderCard";
 import type { TabContext } from "./AgentTabs";
 import { IncomingEndpointsSection, formatEndpointEmail } from "./IncomingEndpointsSection";
+import { MorningBriefCard } from "./MorningBriefCard";
+import { RoutineListsSection, RoutineRow } from "./RoutineListsSection";
 import {
   describeRoutineRun,
-  describeRunState,
   filterRoutineRuns,
   isHeartbeatNotifyRoutine,
   notifyModeLabel,
@@ -34,123 +33,18 @@ import {
   type RunFilter,
 } from "./routineRunsView";
 import { routinesApi } from "./routinesApi";
+import {
+  HH_MM_RE,
+  PRESET_CRON,
+  isEventReminder,
+  reminderOutcome,
+  routineTitle,
+  scheduleSummary,
+  statusMeta,
+  targetSummary,
+  type FrequencyPreset,
+} from "./routinesModel";
 import "./routines.css";
-
-const HH_MM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
-
-type FrequencyPreset = "daily" | "weekdays" | "weekly" | "hourly" | "heartbeat" | "custom";
-
-const PRESET_CRON: Record<Exclude<FrequencyPreset, "hourly" | "heartbeat" | "custom">, string> = {
-  daily: "0 9 * * *",
-  weekdays: "0 9 * * 1-5",
-  weekly: "0 9 * * 1",
-};
-
-const isEventReminder = (r: Routine) => r.target_kind === "reminder" && r.trigger_kind === "event";
-
-function statusMeta(r: Routine): { label: string; tone: "ok" | "warn" | "ink" } {
-  if (r.reminder_state) return reminderStatus(r.reminder_state);
-  if (isEventReminder(r)) {
-    switch (r.event_state) {
-      case "waiting": return { label: "Waiting for event", tone: "ok" };
-      case "delivering": return { label: "Delivering", tone: "warn" };
-      case "completed": return { label: "Completed", tone: "ink" };
-      case "stopped": return { label: "Stopped", tone: "ink" };
-      default: return { label: "Unknown", tone: "warn" };
-    }
-  }
-  if (r.target_kind === "reminder" && r.once_at && r.next_due_at === null && r.last_run_state !== null) {
-    if (r.last_run_state === "completed") return { label: "Completed", tone: "ink" };
-    if (r.last_run_state === "expired") return { label: "Expired", tone: "ink" };
-  }
-  switch (r.status) {
-    case "on":
-      return { label: "On", tone: "ok" };
-    case "waiting_approval":
-      return { label: "Waiting for you", tone: "warn" };
-    case "repoint_required":
-      return { label: "Choose thread", tone: "warn" };
-    default:
-      return { label: "Paused", tone: "ink" };
-  }
-}
-
-function reminderOutcome(state: string | null): string {
-  switch (state) {
-    case "completed": return "Delivered";
-    case "expired": return "Expired";
-    case "destination_missing": return "Private destination unavailable";
-    case "source_unavailable": return "Ticket unavailable";
-    case null: return "Not yet delivered";
-    default: return state;
-  }
-}
-
-/** A preset's text with its 09:00 replaced by the viewer's clock, when the run keeps its day. */
-function presetSummary(r: Routine, text: string, tz: string, viewer: string): string {
-  if (viewer !== tz && r.next_due_at) {
-    const clock = sameDayClock(r.next_due_at, tz, viewer);
-    if (clock) return `${text.replace("09:00", clock.time)} ${clock.label}`;
-  }
-  return `${text} (${tz})`;
-}
-
-/** The schedule in the viewer's zone, labelled; a stored zone is never rewritten. */
-function scheduleSummary(r: Routine, t: (s: string) => string, viewer: string): string {
-  if (isEventReminder(r)) {
-    return r.when?.kind === "ticket_status"
-      ? `${t("Once")} · ${ticketReminderCondition(r.when, t)}`
-      : t("Event details unavailable");
-  }
-  if (r.target_kind === "reminder") {
-    const due = r.once_at ?? r.next_due_at;
-    const zone = r.timezone ?? "UTC";
-    return due ? `${r.once_at ? t("Once") : t("Next occurrence")} · ${fmtInZone(due, zone) ?? fmtTime(due)} (${zone})` : `${t("No upcoming occurrence")} (${zone})`;
-  }
-  if (r.trigger_kind === "event") {
-    return `${t("On event:")} ${r.event_source ?? t("event")}`;
-  }
-  const tz = r.timezone ?? "UTC";
-  if (r.cron === "0 9 * * *") return presetSummary(r, t("Every day · 09:00"), tz, viewer);
-  if (r.cron === "0 9 * * 1-5") return presetSummary(r, t("Weekdays · 09:00"), tz, viewer);
-  if (r.cron === "0 9 * * 1") return presetSummary(r, t("Weekly · Mon 09:00"), tz, viewer);
-  if (r.cron) return `${r.cron} (${tz})`;
-  if (r.interval_mins) {
-    if (
-      r.inputs?.preset === "heartbeat" ||
-      r.inputs?.notify_mode === "changes_only" ||
-      r.inputs?.notify_mode === "escalations_only"
-    ) {
-      const hours = r.active_hours ? ` · ${r.active_hours.start}-${r.active_hours.end}` : "";
-      return `${t("Silent Heartbeat")} · ${t("Every")} ${r.interval_mins}m (${tz}${hours})`;
-    }
-    return `${t("Every")} ${r.interval_mins}m (${tz})`;
-  }
-  return tz;
-}
-
-function targetSummary(r: Routine, t: (s: string) => string): string {
-  if (r.target_kind === "reminder") return t("Private reminder");
-  if (r.target_kind === "script_then_markdown") {
-    return `${t("Custom script")} → ${t("Playbook (.md)")}`;
-  }
-  if (r.target_kind === "script") {
-    return t("Custom script");
-  }
-  return t("Playbook (.md)");
-}
-
-function routineTitle(r: Routine, t: (s: string) => string): string {
-  return r.target_kind === "reminder" && r.name === "Reminder" ? t("Reminder") : r.name;
-}
-
-function targetPathLabel(r: Routine): string {
-  if (r.target_kind === "reminder") return r.reminder_text ?? "";
-  if (r.target_kind === "script_then_markdown") {
-    return `${r.script_path ?? ""} → ${r.markdown_path ?? ""}`;
-  }
-  return r.markdown_path ?? r.script_path ?? "";
-}
 
 export default function RoutinesTab({ c }: { c: TabContext }) {
   const t = useTranslate();
@@ -818,65 +712,6 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
     }
   };
 
-  const renderRow = (r: Routine) => {
-    const meta = statusMeta(r);
-    const guardrailChips: string[] = [];
-    if (r.active_hours) {
-      guardrailChips.push(
-        t("Active {start}–{end}")
-          .replace("{start}", () => r.active_hours!.start)
-          .replace("{end}", () => r.active_hours!.end),
-      );
-    }
-    if (r.idle_only) {
-      guardrailChips.push(t("Idle only"));
-    }
-    if (r.max_runs_per_day != null) {
-      guardrailChips.push(t("Max {n}/day").replace("{n}", String(r.max_runs_per_day)));
-    }
-    if (r.max_runs != null) {
-      guardrailChips.push(t("Max {n} total").replace("{n}", String(r.max_runs)));
-    }
-    return (
-      <button
-        key={r.id}
-        type="button"
-        className="rtn-row"
-        data-record-id={r.id}
-        onClick={() => setOpenId(r.id)}
-      >
-        <span className="rtn-row-main">
-          <b>{routineTitle(r, t)}</b>
-          <small>
-            {scheduleSummary(r, t, viewerZone)} · {targetSummary(r, t)}
-          </small>
-          {r.target_kind === "reminder" && (isEventReminder(r) || r.last_run_state !== null) && (
-            <small>{t("Last outcome")}: {t(reminderOutcome(r.last_run_state))}</small>
-          )}
-          {r.target_kind !== "reminder" && r.last_run_state !== null && (
-            <small className="rtn-row-outcome">
-              {t("Last run")}: {t(describeRunState(r.last_run_state).label)}
-            </small>
-          )}
-          <span className="rtn-row-path">{targetPathLabel(r)}</span>
-          {guardrailChips.length > 0 && (
-            <span className="rtn-guardrail-chips">
-              {guardrailChips.map((chip) => (
-                <span key={chip} className="rtn-guardrail-chip num">
-                  {chip}
-                </span>
-              ))}
-            </span>
-          )}
-        </span>
-        <span className="rtn-pill" data-tone={meta.tone}>
-          <span className="rtn-pill-dot" aria-hidden />
-          {t(meta.label)}
-        </span>
-      </button>
-    );
-  };
-
   const personalReminder = c.personalAssistant && activeRoutine?.target_kind === "reminder";
   const reminderDetails = activeRoutine?.target_kind === "reminder" && (
     <div className="space-y-3">
@@ -962,98 +797,21 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
       )}
 
       {c.personalAssistant && briefState === "ready" && brief !== null && (
-        <section className="rtn-brief-card" data-morning-brief aria-label={t("Daily Morning Brief")}>
-          <div className="rtn-brief-head">
-            <div className="min-w-0">
-              <h3>{t("Daily Morning Brief")}</h3>
-              <p className="text-label text-ink-400">
-                {t("A private daily summary of your tickets, blockers, and routine alerts.")}
-              </p>
-            </div>
-            <div className="rtn-brief-toggle">
-              <span className="text-label text-ink-300">{briefEnabled ? t("On") : t("Off")}</span>
-              <Switch
-                checked={briefEnabled}
-                onToggle={() => setBriefEnabled((v) => !v)}
-                label={t("Enable Daily Morning Brief")}
-                disabled={!canMutate || briefSaving}
-              />
-            </div>
-          </div>
-          <div className="rtn-brief-controls">
-            <div className="rtn-brief-field">
-              <label htmlFor="rtn-brief-time">{t("Time")}</label>
-              <input
-                id="rtn-brief-time"
-                type="time"
-                className="rtn-input num rtn-brief-time"
-                value={briefTime}
-                disabled={!canMutate || briefSaving}
-                onChange={(e) => setBriefTime(e.target.value)}
-              />
-            </div>
-            <div className="rtn-brief-field">
-              <span className="rtn-field-label">{t("Days")}</span>
-              <div className="rtn-brief-days" role="radiogroup" aria-label={t("Days")}>
-                {(
-                  [
-                    ["weekdays", "Weekdays"],
-                    ["daily", "Every day"],
-                  ] as const
-                ).map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    role="radio"
-                    aria-checked={briefDays === value}
-                    className="rtn-preset"
-                    aria-pressed={briefDays === value}
-                    disabled={!canMutate || briefSaving}
-                    onClick={() => setBriefDays(value)}
-                  >
-                    {t(label)}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <span className="rtn-brief-tz num">{brief.timezone}</span>
-            <span className="ap-doc-spacer" />
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={!canMutate || !briefDirty || briefSaving}
-              loading={briefSaving}
-              onClick={() => void saveBrief()}
-            >
-              {t("Save")}
-            </Button>
-          </div>
-          {briefErr && (
-            <p className="text-label text-fail" role="alert">
-              {briefErr}
-            </p>
-          )}
-          {(brief.next_due_at != null || brief.last_sent_date != null) && (
-            <div className="rtn-brief-meta" data-brief-schedule-status>
-              {brief.enabled && brief.next_due_at != null ? (
-                <span>
-                  {t("Next brief")}:{" "}
-                  <strong className="num">
-                    {fmtInZone(brief.next_due_at, viewerZone) ?? fmtTime(brief.next_due_at)}
-                  </strong>
-                </span>
-              ) : (
-                <span>
-                  {t("Next brief")}: <strong className="num">{t("Paused")}</strong>
-                </span>
-              )}
-              <span>
-                {t("Last sent")}:{" "}
-                <strong className="num">{brief.last_sent_date ?? t("Not sent yet")}</strong>
-              </span>
-            </div>
-          )}
-        </section>
+        <MorningBriefCard
+          brief={brief}
+          briefEnabled={briefEnabled}
+          briefTime={briefTime}
+          briefDays={briefDays}
+          briefDirty={briefDirty}
+          briefSaving={briefSaving}
+          briefErr={briefErr}
+          canMutate={canMutate}
+          viewerZone={viewerZone}
+          onToggleEnabled={() => setBriefEnabled((v) => !v)}
+          onTimeChange={setBriefTime}
+          onDaysChange={setBriefDays}
+          onSave={() => void saveBrief()}
+        />
       )}
       {c.personalAssistant && briefState === "error" && (
         <p className="text-label text-ink-500" role="status">
@@ -1085,123 +843,22 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
         <>
           {c.personalAssistant && <section id="reminders" data-work-panel="personal-reminders">
             <div className="ap-panel-h"><h3>{t("Reminders")}</h3><span className="text-micro text-ink-500 num">{personalReminders.length}</span></div>
-            {personalReminders.length ? <div className="ap-rows">{personalReminders.map(renderRow)}</div> : <p className="text-label text-ink-500">{t("No reminders yet.")}</p>}
+            {personalReminders.length ? <div className="ap-rows">{personalReminders.map((r) => (
+              <RoutineRow key={r.id} routine={r} viewerZone={viewerZone} onOpen={setOpenId} />
+            ))}</div> : <p className="text-label text-ink-500">{t("No reminders yet.")}</p>}
           </section>}
-          {waitingRuns.length > 0 && (
-            <section data-work-panel="waiting-routine-steps">
-              <div className="ap-panel-h">
-                <h3>{t("Waiting step approvals")}</h3>
-              </div>
-              <div className="ap-rows">
-                {waitingRuns.map((run) => {
-                  const waitingStep =
-                    (run.checklist_state ?? run.checklist ?? []).find(
-                      (s) => s.state === "waiting_approval",
-                    )?.label ?? t("Ask for approval first");
-                  return (
-                    <div key={run.id} className="ap-row flex-wrap gap-2">
-                      <span className="min-w-0">
-                        <b className="text-ink-100">{run.routine_name ?? run.routine_id}</b>{" "}
-                        <span className="text-warn text-micro">({waitingStep})</span>
-                      </span>
-                      {canMutate ? (
-                        <span className="flex flex-wrap items-center gap-1.5">
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            onClick={() => void decideRun(run.id, "approve")}
-                            disabled={busy}
-                          >
-                            {t("Approve & send")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => void decideRun(run.id, "dismiss")}
-                            disabled={busy}
-                          >
-                            {t("Dismiss")}
-                          </Button>
-                        </span>
-                      ) : (
-                        <small className="num text-warn">{t("Waiting for you")}</small>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {agentProposals.length > 0 && (
-            <section data-work-panel="staged-routines">
-              <div className="ap-panel-h">
-                <h3>{t("Proposed by agents")}</h3>
-              </div>
-              <div className="ap-rows">
-                {agentProposals.map((p) => (
-                  <div key={p.id} className="ap-row flex-wrap gap-2">
-                    <span className="min-w-0">
-                      {p.title}{" "}
-                      <span className="text-ink-500 text-micro">
-                        ({p.kind === "wiki_propose" ? t("Playbook draft") : t("Routine draft")})
-                      </span>
-                    </span>
-                    {canMutate ? (
-                      <span className="flex flex-wrap items-center gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          onClick={() => void decideProposal(p.id, "approve")}
-                          disabled={busy}
-                        >
-                          {t("Approve")}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => void decideProposal(p.id, "dismiss")}
-                          disabled={busy}
-                        >
-                          {t("Dismiss")}
-                        </Button>
-                      </span>
-                    ) : (
-                      <small className="num text-warn">{t("Waiting for you")}</small>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          <section data-work-panel="scheduled-routines">
-            <div className="ap-panel-h">
-              <h3>{t("Scheduled")}</h3>
-              <span className="text-micro text-ink-500 num">{scheduled.length}</span>
-            </div>
-            {scheduled.length === 0 ? (
-              <p className="text-label text-ink-500">
-                {t("No scheduled routines yet. Minimum interval is 15 minutes with an explicit IANA timezone.")}
-              </p>
-            ) : (
-              <div className="ap-rows">{scheduled.map(renderRow)}</div>
-            )}
-          </section>
-
-          <section data-work-panel="event-routines">
-            <div className="ap-panel-h">
-              <h3>{t("When something happens")}</h3>
-              <span className="text-micro text-ink-500 num">{events.length}</span>
-            </div>
-            {events.length === 0 ? (
-              <p className="text-label text-ink-500">
-                {t("No event-triggered routines configured for this agent.")}
-              </p>
-            ) : (
-              <div className="ap-rows">{events.map(renderRow)}</div>
-            )}
-          </section>
+          <RoutineListsSection
+            waitingRuns={waitingRuns}
+            proposals={agentProposals}
+            scheduled={scheduled}
+            events={events}
+            canMutate={canMutate}
+            busy={busy}
+            viewerZone={viewerZone}
+            onOpenRoutine={setOpenId}
+            onDecideRun={(runId, decision) => void decideRun(runId, decision)}
+            onDecideProposal={(proposalId, decision) => void decideProposal(proposalId, decision)}
+          />
         </>
       )}
 
