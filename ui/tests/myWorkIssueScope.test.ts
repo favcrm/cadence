@@ -28,6 +28,7 @@ const blockers = JSON.parse(require<{ readFileSync(path: string, encoding: strin
   .readFileSync("tests/fixtures/issue-blockers.contract.json", "utf8"));
 let linked = blockers;
 const movedTarget = createEventSignal();
+let rejectDetail = false;
 const batchFlushed = createEventSignal();
 const reconciled = createEventSignal();
 let finishDetail: ((value: Response) => void) | undefined;
@@ -85,7 +86,8 @@ globalThis.fetch = async (input, init) => {
       batchFlushed.emit();
       return Response.json({}, { status: 404 });
     case "/api/issues/CAD-22":
-      if (linked[0].project === "reassigned") movedTarget.emit();
+      if (linked[0].project === "reassigned" || rejectDetail) movedTarget.emit();
+      if (rejectDetail) return Response.json({ error: "unavailable" }, { status: 503 });
       return json(ticket("CAD-22", "cadence", linked));
     case "/api/issues/ALPHA-7": return json(ticket("ALPHA-7", "alpha"));
     case "/api/issues/OPS-3":
@@ -253,14 +255,27 @@ async function run() {
     assertCondition(document.querySelector(`a[href="${destination}"]`), "detail supplies the cross-project href");
     assertCondition(document.body.textContent?.includes("GHOST-9"), "missing blocker is identified");
     assertCondition(!Array.from(document.querySelectorAll("a,button")).some((el) => el.textContent === "GHOST-9"), "missing blocker is inert");
-    linked = [{ ...blockers[0], project: "reassigned" }];
+    const moveTarget = async (project: string) => {
+      linked = [{ ...blockers[0], project }];
+      await React.act(async () => {
+        const moved = { ...card, id: "OPS-3", project };
+        const event = JSON.stringify({ op: "upsert", id: moved.id, issue: moved });
+        stream.enqueue(new TextEncoder().encode(`event: issue\ndata: ${event}\n\n`));
+      });
+      await movedTarget.wait(React.act, "a target-only live frame refreshes the source");
+    };
     await React.act(async () => {
-      const moved = { ...card, id: "OPS-3", project: "reassigned" };
-      const event = JSON.stringify({ op: "upsert", id: moved.id, issue: moved });
-      stream.enqueue(new TextEncoder().encode(`event: hello\ndata: {"entities":true}\n\nevent: issue\ndata: ${event}\n\n`));
+      stream.enqueue(new TextEncoder().encode('event: hello\ndata: {"entities":true}\n\n'));
     });
-    await movedTarget.wait(React.act, "a target-only live frame refreshes the source");
+    await moveTarget("reassigned");
     assertCondition(document.querySelector('a[href="/projects/reassigned/issues/OPS-3"]'), "live detail replaces the link");
+    rejectDetail = true;
+    await moveTarget("operations");
+    assertCondition(!document.querySelector('a[href="/projects/reassigned/issues/OPS-3"]'), "failed revalidation retires the old project URL");
+    assertCondition(Array.from(document.querySelectorAll("button")).some((el) => el.textContent === "OPS-3"), "stale relation requires a fresh ID lookup");
+    rejectDetail = false;
+    await click('[aria-label="Refresh board"]');
+    assertCondition(document.querySelector(`a[href="${destination}"]`), "recovered detail replaces the link");
     linked = [{ ...blockers[0], project: undefined }];
     await click('[aria-label="Refresh board"]');
     assertEqual(targetReads, 0, "legacy links are not prefetched");

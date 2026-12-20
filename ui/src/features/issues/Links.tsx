@@ -18,12 +18,14 @@ const LINK_KINDS = [
 
 export function Links({
   detail,
+  stale,
   readOnly,
   onOpen,
   onWrite,
   onError,
 }: {
   detail: IssueDetail;
+  stale: boolean;
   readOnly: boolean;
   onOpen: Props["onOpen"];
   onWrite: Props["onWrite"];
@@ -81,7 +83,7 @@ export function Links({
               <div className="text-secondary text-ink-200 min-w-0">
                 {row.missing ? (
                   <span className="num text-ink-500">{row.id}</span>
-                ) : row.project ? (
+                ) : row.project && !stale ? (
                   <Link className="lnk num font-medium" href={issuePath(row.project, row.id)}>
                     {row.id}
                   </Link>

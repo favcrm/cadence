@@ -466,6 +466,7 @@ function PageBody({
       />
       <Links
         detail={detail}
+        stale={issueState.status === "stale"}
         readOnly={readOnly}
         onOpen={onOpen}
         onWrite={onWrite}
