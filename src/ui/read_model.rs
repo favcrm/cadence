@@ -501,6 +501,12 @@ impl Tracker {
         let issues = self.issues(project, readable);
         let views = Arc::new(match jobs {
             Some((outcomes, _)) => board::views_with_jobs(&notes_dir, issues, outcomes),
+            // A project-scoped reply without job proof cannot assert readiness.
+            None if readable.is_some() => board::views_with_job_state(
+                &notes_dir,
+                issues,
+                &board::JobState::Unavailable("no reader-scoped job proof".into()),
+            ),
             None => board::views(&notes_dir, issues),
         });
         // Keys of an older generation or notes stamp never hit again.
@@ -1185,12 +1191,23 @@ impl Model {
         scoped_jobs: Option<(&board::JobOutcomes, u64)>,
     ) -> BoardRead {
         let mut t = self.fresh_tracker(&pm.dir);
-        let jobs = scoped_jobs.unwrap_or((&snap.outcomes, snap.jobs_fp.unwrap_or(0)));
-        let (_, views) = t.views(pm, project, Some(jobs), readable);
+        // Only an operator may fall back to global job outcomes and bindings.
+        // Member GETs provide scoped jobs and filter the strip before serving;
+        // CLI and write receipts have project identity but no runtime proof.
+        let jobs = scoped_jobs.or_else(|| {
+            readable
+                .is_none()
+                .then_some((&snap.outcomes, snap.jobs_fp.unwrap_or(0)))
+        });
+        let (_, views) = t.views(pm, project, jobs, readable);
         BoardRead {
             views,
             revs: t.revs(),
-            by_issue: snap.agents.by_issue.clone(),
+            by_issue: if jobs.is_some() {
+                snap.agents.by_issue.clone()
+            } else {
+                BTreeMap::new()
+            },
             approvals: snap.approvals.clone(),
             freshness: self.freshness(snap),
             pm_dir: pm.dir.clone(),

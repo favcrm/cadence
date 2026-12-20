@@ -77,6 +77,12 @@ fn cad3395_deliverable_private_project_uses_verified_subject() {
     });
     let (status, body) = submit(&pm, &state, &granted);
     assert_eq!(status, 200, "granted subject: {body}");
+    let reply: serde_json::Value = serde_json::from_str(&body).unwrap();
+    for item in [&reply["issue"], &reply["card"]] {
+        assert_eq!(item["id"], "SEC-1");
+        assert!(item.get("agents").is_none());
+        assert_eq!(item["ready"], false);
+    }
     let after = std::fs::read_to_string(&issue).unwrap();
     assert!(
         after.contains("Submitted work"),

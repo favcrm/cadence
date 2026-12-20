@@ -788,6 +788,31 @@ fn issue_frames(frames: &[Arc<str>]) -> Vec<String> {
 }
 
 #[test]
+fn issue_detail_replies_require_reader_proof_for_jobs_and_agents() {
+    let (_tmp, fixture, _down, _write_card) = outage_fixture();
+    let pm = Pm::at(&fixture.pm_dir).unwrap();
+    let fetch: Fetch = Box::new(move |state| {
+        let mut snap = (fixture.fetch)(state);
+        snap.outcomes
+            .insert("CAD-1".into(), board::JobOutcome::Status("doing"));
+        snap
+    });
+    let model = Model::new(Path::new("/nonexistent/state"), &pm.dir, fetch);
+    let card = |actor| {
+        let reply = model.reply_board(&pm, actor);
+        let by_id = reply.by_id();
+        reply.card(&reply.ctx(&by_id), by_id["CAD-1"])
+    };
+    let operator = card("operator");
+    assert_eq!(operator["agents"][0]["alias"], "w");
+    assert_eq!(operator["status"], "doing");
+    let member = card("users/granted");
+    assert!(member.get("agents").is_none());
+    assert_eq!(member["status"], "backlog");
+    assert_eq!(member["ready"], false);
+}
+
+#[test]
 fn cards_changed_during_an_outage_are_rebuilt_with_their_bindings_on_recovery() {
     let (tmp, model, down, write_card) = outage_fixture();
     let mut watch = blank_watch();
