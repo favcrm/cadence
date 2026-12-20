@@ -7,7 +7,6 @@ import {
   cloneElement,
   isValidElement,
   useCallback,
-  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -16,9 +15,9 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { AttachmentNamesContext, HomeToolFocusScope, HomeToolReceipt, isExternalToolDecision } from "../../home/TurnRichCards";
+import { AttachmentNamesContext } from "../../home/TurnRichCards";
 import { SurfaceSenderContext } from "../../home/send";
-import { activityAfterStagedTool, attachmentNames, stagedInTurn } from "../../home/turnCards";
+import { attachmentNames } from "../../home/turnCards";
 import { api, ApiError } from "../../../lib/api";
 import { privateSessionGeneration, usingPrivateOperation, withPrivateOperation, type PrivateOperation } from "../../../lib/privateSession";
 import { resources, threadReader } from "../../../lib/resources";
@@ -35,7 +34,7 @@ import { PdfPageTarget } from "../../home/PdfPageAction";
 import { jumpLabel } from "../../home/dock";
 import { motionBehavior, reducedMotion } from "../../home/scrollFollow";
 import { useChatAutoScroll } from "../../home/useChatAutoScroll";
-import { ThreadTurn, ThreadItemView, ToolDecisionDivider, type Density } from "../../home/ThreadView";
+import { ThreadTurn } from "../../home/ThreadView";
 import { DayDivider, dayKey, itemCreated } from "../../home/DayDivider";
 import CorrectionReport from "../../wiki/CorrectionReport";
 import {
@@ -50,17 +49,14 @@ import {
   newMessageId,
   rowPaintKey,
   settlePending,
-  stepSummary,
   clockRuns,
   threadItems,
   threadRuns,
-  toolApprovalDecisionId,
   turnStartMs,
   visibleWindow,
   type PendingAttachment,
   type ThreadItem,
 } from "../../home/thread";
-import type { Viewer } from "../../projects/work";
 import { useLocale } from "../../../lib/locale";
 import { isEnglishLocale } from "../../workspace-apps/appLocale";
 import { displayUiNotice, type UiNotice } from "../../../lib/uiNotice";
@@ -80,8 +76,6 @@ import {
   selectConversation,
   subscribeOutbox,
   useActiveConversation,
-  type ConversationContextProof,
-  type ConversationLinkRequest,
   type OutboxEnvelope,
 } from "../conversationClient";
 import {
@@ -104,12 +98,8 @@ import type { ActionContext } from "./actions";
 import { renderCapability } from "./capabilities";
 import AssistantComposer from "./AssistantComposer";
 import type { ComposerAction } from "./Composer";
-import type { AppChat } from "./contract";
-import ChatFrame from "./ChatFrame";
-import DirectiveCard, { ConfirmationCard } from "./DirectiveCard";
 import AssistantOperations, { matchesPrepareReceipt, notifyAssistantOperationWrite, type PrepareCapability } from "./AssistantOperations";
 import ConversationDecisions from "./ConversationDecisions";
-import type { StagedWrite } from "../../decisions/stagedWrite";
 import { conversationDecisions, type DecisionsStore } from "../../decisions/useDecisions";
 import { AppActivityTranscriptContext, StagedSourceContext } from "../../../ui/StagedChip";
 import {
@@ -118,11 +108,9 @@ import {
   useConversationActor,
 } from "../../assistant/AssistantIdentity";
 import { displayName, messageLabel, messagePlaceholder, scopeDescriptor } from "../../assistant/identity";
-import { carriesSecret, hideIds, matchDirective, type Directive } from "./directive";
-import { planFrames, type FrameRow } from "./frames";
-import type { FileUploadProjection } from "./descriptorClient";
+import { carriesSecret, hideIds, matchDirective } from "./directive";
+import { planFrames } from "./frames";
 import type { AttachDestination } from "./attach";
-import type { ChatBinding, MediaComposerTarget } from "./types";
 import { usePendingPermissionRequest } from "./usePendingApproval";
 import { turnBarState } from "./turnBarState";
 import { focusApprovalBar as focusApprovalBarIn, openComposerModelPicker, TurnBar } from "./TurnBar";
@@ -130,6 +118,9 @@ import { writeSeen } from "./unreadSeen";
 import { setVisibleConversation, useDocumentVisible } from "./chatVisibility";
 import { useConversationDestination } from "./conversationNavigation";
 import { earlierStep, useThreadStream, type StreamLink } from "./conversationThread";
+import type { AppPaneProps, HomeListProps } from "./conversationTypes";
+import { HomeList } from "./ConversationHomeList";
+import { AppRow, CopyAnswerButton, hideItem, itemText, redactPreview, visibleQuestion } from "./ConversationRowHelpers";
 
 /**
  * The host's ONE Conversation (CAD-1108): Home and every installed app render
@@ -146,38 +137,7 @@ import { earlierStep, useThreadStream, type StreamLink } from "./conversationThr
  * keeps its own scroller and composer.
  */
 export { chatContext };
-export type ConversationMode =
-  | { kind: "home" }
-  | {
-      kind: "app";
-      /** All four come from the route and the shell's own state, never from
-       *  a message, a descriptor or a stored draft. */
-      installId: string;
-      contextId: string;
-      screen: string | null;
-      recordOpen: boolean;
-      /** The route context's display name, shown only when the descriptor asks. */
-      contextName: string | null;
-      /** The scope line's text: the real context, else the installed app's name. */
-      scopeLabel: string;
-      /** The validated descriptor for this install, or null (plain chat). */
-      descriptor: AppChat | null;
-      /** A one-shot host URL selector; native list membership proves it. */
-      conversationRequest: ConversationLinkRequest | null;
-      /** The current host context receipt, compared with a URL scope selector. */
-      contextProof?: ConversationContextProof;
-      /** The verified installation's canonical `/apps/<key>` path — shareable
-       *  links emit it. Null (ambiguous/unresolved) means no link renders. */
-      appPath?: string | null;
-      /** The installed screen's tag: an assistant resource link can open it in the canvas. */
-      screenTag?: string | null;
-      /** The installed app's display name: a canvas tab names the app from it when the install cannot be read. */
-      appLabel?: string | null;
-      /** Separate live native capability projection, not app-chat schema data. */
-      fileUpload: FileUploadProjection;
-      fileUploadLoading: boolean;
-    };
-type AppMode = Extract<ConversationMode, { kind: "app" }>;
+export type { ConversationMode, AppMode, HomeListProps, ItemActivity, AppPaneProps } from "./conversationTypes";
 
 /** Items rendered at most in a pane before "Load earlier" pages more —
  *  a compact window under Home's 300-item one. */
@@ -185,561 +145,8 @@ const APP_WINDOW = 120;
 /** The composer's textarea id: the starters fill and focus it. */
 const COMPOSER_ID = "app-shell-chat-box";
 
-export interface HomeListProps {
-  mode: { kind: "home" };
-  highlightSkillCommand?: boolean;
-  /** Hosted operator Home can open the same staged request from its thread and rail. */
-  homeToolApprovals?: boolean;
-  items: ThreadItem[];
-  /** The Home conversation this list shows; its live preview text (CAD-2228)
-   *  is painted on the turn that is generating. */
-  conversation?: string | null;
-  readOnly: boolean;
-  liveAfter: number;
-  /** The running turn's message id, when a turn runs: a grouped turn uses it
-   *  to show typing instead of a finished-looking answer. */
-  running?: string | null;
-  /** A turn is verified working but the host gave no id for it (hosted boards). */
-  runningUnnamed?: boolean;
-  /** Messages still queued behind the running turn: a run's send skips them. */
-  queued?: string[];
-  /** Whether the whole thread has no `turn_result`. Every host passes its
-   *  full list, not the rendered window. */
-  legacyTranscript: boolean;
-  onOpenIssue: (id: string) => void;
-  onRetry: (
-    message: string,
-    text: string,
-    refs?: ThreadRef[],
-    attachments?: PendingAttachment[],
-  ) => void;
-  onDiscard: (message: string) => void;
-  onReusePrompt?: (text: string, refs?: ThreadRef[]) => void;
-  onRerunPrompt?: (text: string, refs?: ThreadRef[]) => void;
-  turnBusy?: boolean;
-  /** Extra content under a row (Home's plan cards). */
-  after?: (item: ThreadItem) => ReactNode;
-  /** CAD-1462: the running turn's activity for this item — a `header`
-   *  slot inside the item's own bubble name row, or a standalone
-   *  `row` name row placed before/after the item (the mock's `.who` row
-   *  for content that has no bubble of its own). */
-  activity?: (item: ThreadItem) => ItemActivity | null;
-}
-
-/** Where an item's live activity lands. */
-export type ItemActivity =
-  | { kind: "header"; node: ReactNode }
-  | {
-      kind: "row";
-      node: ReactNode;
-      position: "before" | "after";
-      /** The running turn has no stored row of its own, so this row rides an
-       *  EARLIER item. Grouping that item's run would hide the row, so the
-       *  run renders flat instead. */
-      fallback?: true;
-    };
-export interface AppPaneProps {
-  mode: AppMode;
-  density: Density;
-  viewer: Viewer;
-  binding: ChatBinding;
-  /** Refresh the live projection after the native endpoint refuses upload. */
-  onFileUploadUnavailable: () => void;
-  collapsed: boolean;
-  /** A decision is waiting for this person; the shell can reveal the assistant. */
-  onPendingDecision?: (pending: boolean) => void;
-  onWaitingChange?: (waiting: boolean) => void;
-  onCollapsed: (next: boolean) => void;
-  /** The shell's own navigation for the `open-view` card action. */
-  onOpenView: (view: string) => void;
-  /** CAD-2512: moves the live app page to a section/record (a same-app view card). */
-  onShowRoute?: (route: { section: string; view: "list" | "new"; record_id: string | null; segment_id: string | null }) => void;
-  onMediaTarget?: (target: MediaComposerTarget) => () => void;
-  /** Host-triggered one-shot prompt request (e.g., WABA CS Agent onboarding CTA). */
-  promptRequest?: { id: number; installId: string; text: string } | null;
-}
-
 export default function Conversation(props: HomeListProps | AppPaneProps) {
   return props.mode.kind === "home" ? <HomeList {...(props as HomeListProps)} /> : <AppPane {...(props as AppPaneProps)} />;
-}
-
-/**
- * Home's rows. The flat items stay flat — the canvas feed, the working
- * state, plan anchors and the window all read them — and `threadRuns` only
- * says which contiguous ones paint as one assistant turn. A turn draws one
- * head, one folded trace, one answer surface and its artifact cards; every
- * other item keeps the row renderer unchanged.
- */
-const emptyToolDecisions: readonly StagedWrite[] = [];
-const noToolDecisions = () => null;
-const noToolDecisionSubscription = () => () => {};
-
-function HomeList({
-  items,
-  highlightSkillCommand,
-  homeToolApprovals = false,
-  conversation = null,
-  readOnly,
-  liveAfter,
-  running = null,
-  runningUnnamed = false,
-  queued = [],
-  legacyTranscript,
-  onOpenIssue,
-  onRetry,
-  onDiscard,
-  onReusePrompt,
-  onRerunPrompt,
-  turnBusy = false,
-  after,
-  activity,
-}: HomeListProps) {
-  const { t } = useLocale();
-  const transcript = useRef<HTMLOListElement>(null);
-  const decisionSource = useContext(StagedSourceContext);
-  const toolSource = homeToolApprovals ? decisionSource : null;
-  const toolState = useSyncExternalStore(
-    toolSource?.subscribe ?? noToolDecisionSubscription,
-    toolSource?.currentDecisions ?? noToolDecisions,
-    noToolDecisions,
-  );
-  const toolRows = toolState?.rows ?? emptyToolDecisions;
-  const waiting = toolState?.pending ?? emptyToolDecisions;
-  const runs = useMemo(() => threadRuns(items), [items]);
-  const { toolNotes, toolsByRun, pendingIds, externalIds, decidedById } = useMemo(() => {
-    const toolNotes = new Map<string, StagedWrite>();
-    const toolsByRun = new Map<string, { all: readonly StagedWrite[]; visible: readonly StagedWrite[]; continuing: boolean }>();
-    const pendingIds = new Set(waiting.map((write) => write.id));
-    const decidedById = new Map(
-      toolRows
-        .filter((write) => write.status !== "pending" && !isExternalToolDecision(write))
-        .map((write) => [write.id, write]),
-    );
-    const external = toolRows.filter(isExternalToolDecision);
-    const externalIds = new Set(external.map((write) => write.id));
-    if (external.length === 0) return { toolNotes, toolsByRun, pendingIds, externalIds, decidedById };
-    const byId = new Map(external.map((write) => [write.id, write]));
-    const seen = new Set<string>();
-    for (const item of items) {
-      if (item.type !== "operator") continue;
-      const id = toolApprovalDecisionId(item.entry);
-      if (id === null || seen.has(id)) continue;
-      const write = byId.get(id);
-      if (!write || write.status === "pending") continue;
-      seen.add(id);
-      toolNotes.set(item.key, write);
-    }
-    // A repeated request can point at the same server action. Keep its one
-    // visible review (or fallback receipt) by the most recent matching turn.
-    for (let i = runs.length - 1; i >= 0; i--) {
-      const run = runs[i];
-      if (!run.turn) continue;
-      const entries = run.items.flatMap((item) => item.type === "tools" ? item.entries : item.type === "pending" ? [] : [item.entry]);
-      const tools = stagedInTurn(entries, external);
-      if (tools.length === 0) continue;
-      const visible = tools.filter((write) => {
-        if (seen.has(write.id)) return false;
-        seen.add(write.id);
-        return true;
-      });
-      toolsByRun.set(run.key, { all: tools, visible, continuing: activityAfterStagedTool(entries, tools).continuing });
-    }
-    return { toolNotes, toolsByRun, pendingIds, externalIds, decidedById };
-  }, [items, runs, toolRows, waiting]);
-  const clocks = useMemo(() => clockRuns(runs), [runs]);
-  // Only a transcript with no answer kind anywhere predates the mapper. A
-  // current transcript may legitimately have answer-less runs (tool turns,
-  // errors); those notes must stay in the trace, never become older answers.
-  const allowLegacy = legacyTranscript;
-  const flightKey = inFlightTurnKey(items, running, runningUnnamed);
-  const queuedSet = useMemo(() => new Set(queued), [queued]);
-  // The tail send: the newest user row that is not still queued. With the
-  // daemon's id naming no user, this is the placeholder's only evidence.
-  const tailSend = (() => {
-    for (let i = items.length - 1; i >= 0; i--) {
-      const item = items[i];
-      if (item.type !== "operator" && item.type !== "pending") continue;
-      if (item.type === "pending" && item.pending.state === "failed") continue;
-      const id = itemMessage(item);
-      if (id !== null && !queuedSet.has(id)) return id;
-    }
-    return null;
-  })();
-  // A run keeps the send it was first seen with. Queue membership changes
-  // when a queued message starts or is cancelled; re-deriving the send then
-  // would rename the stored run and steal the new send's placeholder.
-  const stickySends = useRef(new Map<string, string>());
-  // One key for the send, from the empty typing row through the finished
-  // answer, so the assistant head does not unmount and splash when the
-  // first step lands. Computed before the rows, so a turn that already
-  // owns the message does not also grow a second typing row.
-  const turnKey = new Map<string, string>();
-  const claimedTurns = new Set<string>();
-  // The run the daemon is working: the opener's run, else the newest run
-  // without an answer. Its send is the evidence for the placeholder and for
-  // every segment that continues it.
-  const workingSend = activeSendId(items, running);
-  const workingRunKey = (() => {
-    if (flightKey !== null) {
-      for (const run of runs) {
-        if (run.turn && run.items.some((item) => item.key === flightKey)) return run.key;
-      }
-    }
-    if (running === null) return null;
-    // Without an opener, only a run whose send the working id names can be
-    // the working one; a newer send with no rows yet is the placeholder's.
-    if (workingSend === null) return null;
-    for (let i = runs.length - 1; i >= 0; i--) {
-      const run = runs[i];
-      if (!run.turn) continue;
-      if (run.items.some((item) => item.type === "answer")) continue;
-      // A run explicitly tagged to another send is not the working one,
-      // whatever user row physically precedes it.
-      if (run.items.some((item) => { const t = itemMessage(item); return t !== null && t !== workingSend; })) continue;
-      if (sendBefore(items, run.items, queuedSet) === workingSend) return run.key;
-    }
-    return null;
-  })();
-  const workingIndex = workingRunKey === null ? -1 : runs.findIndex((run) => run.key === workingRunKey);
-  // A split turn's later segments continue the send the opening run proved;
-  // a run before the working one must not take that send from it.
-  let carry: string | null = null;
-  runs.forEach((run, index) => {
-    if (!run.turn) {
-      if (run.item.type === "operator" || run.item.type === "pending") carry = null;
-      return;
-    }
-    const isWorking = index === workingIndex;
-    const remembered = stickySends.current.get(run.key);
-    const certain = run.message ?? (isWorking ? workingSend : null) ?? carry;
-    const send: string | null = run.message
-      ?? remembered
-      ?? (isWorking ? workingSend ?? carry : null)
-      ?? carry
-      ?? sendBefore(items, run.items, queuedSet, index < workingIndex ? workingSend : null);
-    // Remember the send the transcript, the working move, or a continued
-    // segment names. A value guessed from the queue could be wrong.
-    // Retain a positional correction for a run before the working one: it
-    // must not be reattributed to the working send once that turn clears.
-    if (remembered === undefined && send !== null && (certain !== null || isWorking || index < workingIndex)) {
-      stickySends.current.set(run.key, send);
-    }
-    if (send && !claimedTurns.has(send)) {
-      claimedTurns.add(send);
-      turnKey.set(run.key, `turn:${send}`);
-    }
-    carry = run.items.some((item) => item.type === "answer") ? null : send ?? carry;
-  });
-  const typingTail: { current: { key: string; node: ReactNode } | null } = { current: null };
-  const row = (item: ThreadItem) => {
-    // Live items (or the operator's pending ones) enter with the rise
-    // animation; anything at or below the mount seq is history.
-    const live = item.type === "pending" || Number(item.key.slice(1)) > liveAfter;
-    const act = activity?.(item) ?? null;
-    // A fallback row belongs to no carrier: hoist it into the stable list
-    // whatever row it rides, including a system row, so the first step can
-    // replace it in place instead of remounting the head.
-    const hoist =
-      act?.kind === "row" &&
-      (act.fallback === true ||
-        (act.position === "after" && (item.type === "operator" || item.type === "pending")));
-    if (hoist) {
-      const msg = itemMessage(item);
-      // Only a live user row can name the send; a system carrier's message
-      // id belongs to some other identity (a briefing, a notice).
-      const live = (item.type === "operator" || item.type === "pending")
-        && !(item.type === "pending" && item.pending.state === "failed")
-        && msg !== null
-        && !queuedSet.has(msg)
-        ? msg
-        : null;
-      const send = activeSendId(items, running) ?? live ?? tailSend;
-      if (!send || !claimedTurns.has(send)) {
-        typingTail.current = { key: send ? `turn:${send}` : "typing-tail", node: act.node };
-      }
-    }
-    const toolNote = toolNotes.get(item.key);
-    const marker = item.type === "operator" && toolApprovalDecisionId(item.entry) !== null;
-    const decisionId = marker ? toolApprovalDecisionId(item.entry) : null;
-    const hideMarker = decisionId !== null && (pendingIds.has(decisionId) || externalIds.has(decisionId));
-    if (marker && !toolNote && hideMarker && (act?.kind !== "row" || hoist)) return null;
-    return (
-      <li key={rowPaintKey(item)} data-item-key={item.key} className={`min-w-0 space-y-2${live ? " msg-in" : ""}`}>
-        {act?.kind === "row" && act.position === "before" && !hoist ? act.node : null}
-        {toolNote ? <HomeToolReceipt write={toolNote} /> :
-          marker ? (!hideMarker && (
-            <ToolDecisionDivider
-              entry={item.entry}
-              write={decisionId !== null ? decidedById.get(decisionId) : undefined}
-              onInspect={toolSource ? (id, opener) => toolSource.requestReview(id, opener) : undefined}
-            />
-          )) :
-          <ThreadItemView item={item} readOnly={readOnly} highlightSkillCommand={highlightSkillCommand} onOpenIssue={onOpenIssue} onRetry={onRetry} onDiscard={onDiscard} onReusePrompt={onReusePrompt} onRerunPrompt={onRerunPrompt} turnBusy={turnBusy} activity={act?.kind === "header" ? act.node : undefined} />}
-        {item.type === "answer" && <CorrectionReport question={visibleQuestion(items, items.indexOf(item))} answer={item.entry.text} />}
-        {act?.kind === "row" && act.position === "after" && !hoist ? act.node : null}
-        {after?.(item)}
-      </li>
-    );
-  };
-  return (
-    <HomeToolFocusScope.Provider value={homeToolApprovals ? transcript : null}>
-    <ol ref={transcript} className="space-y-6 min-w-0" role="log" aria-live="polite" aria-relevant="additions" aria-label={t("messages")} data-rendered={items.length}>
-      {(() => {
-        const rows: ReactNode[] = [];
-        let prevDay: string | null = null;
-        for (const run of runs) {
-        const first = run.turn ? run.items[0] : run.item;
-        const created = itemCreated(first);
-        const day = created === null ? null : dayKey(created);
-        const dayMs = day !== null && day !== prevDay && created !== null ? created : null;
-        if (day !== null) prevDay = day;
-        // The day rule is its own keyed sibling, not the row fragment's
-        // first child: a null-then-present first child remounts the row,
-        // and the assistant head splashes when the first step lands.
-        // The key includes the row, because a transcript can return to a
-        // calendar day it already showed.
-        const pushRow = (node: ReactNode, key: string) => {
-          if (dayMs !== null) rows.push(<DayDivider key={`${key}-day`} ms={dayMs} />);
-          // The row carries the key, not a keyed Fragment around it: a day
-          // divider appearing as its sibling must not remount the row.
-          rows.push(isValidElement(node) ? cloneElement(node, { key }) : <Fragment key={key}>{node}</Fragment>);
-        };
-        if (!run.turn) {
-          const node = row(run.item);
-          if (node !== null) pushRow(node, rowPaintKey(run.item));
-          continue;
-        }
-        const acts = run.items.map((item) => activity?.(item) ?? null);
-        // A hire proposal is its own card; keep the existing flat row
-        // instead of folding it into a trace.
-        if (run.items.some((item) => item.type === "hire")) {
-          pushRow(<>{run.items.map(row)}</>, run.key);
-          continue;
-        }
-        const hasFallback = acts.some((act) => act?.kind === "row" && act.fallback === true);
-        // The turn's own live rows fold into the head and the typing dots;
-        // an unnamed-turn fallback rides after a completed turn without
-        // unfolding that earlier turn's answer. `flightKey` covers a run
-        // whose agent rows never received the send's message id.
-        const ownsFlight = flightKey !== null && run.items.some((item) => item.key === flightKey);
-        // The run's adopted send is the same evidence the placeholder used:
-        // a working id that names this run's send makes it the live turn,
-        // even when an earlier answered run sits between the two.
-        const adoptedRunning =
-          run.key === workingRunKey || (running !== null && turnKey.get(run.key) === `turn:${running}`);
-        const busy =
-          ownsFlight ||
-          adoptedRunning ||
-          (!hasFallback && acts.some((act) => act !== null)) ||
-          (running !== null && run.items.some((item) => itemMessage(item) === running));
-        const live = Number(run.key.slice(1)) > liveAfter;
-        const answer = run.items.find((item) => item.type === "answer");
-        const tools = toolsByRun.get(run.key);
-        if (hasFallback) {
-          const fallback = acts.find((act) => act?.kind === "row" && act.fallback === true);
-          if (fallback?.kind === "row") typingTail.current = { key: "typing-tail", node: fallback.node };
-        }
-        pushRow(
-          <li className={`min-w-0 space-y-4${live && !turnKey.has(run.key) ? " msg-in" : ""}`}>
-            <ThreadTurn
-              items={run.items}
-              startedAt={turnStartMs(items, run.items)}
-              clock={clocks.has(run.key)}
-              running={busy}
-              readOnly={readOnly}
-              allowLegacy={allowLegacy}
-              onOpenIssue={onOpenIssue}
-              previewConversation={conversation}
-              homeTools={toolSource === null ? undefined : { source: toolSource, all: tools?.all ?? emptyToolDecisions, visible: tools?.visible ?? emptyToolDecisions, continuing: tools?.continuing ?? false }}
-              after={
-                <>
-                  {answer && (
-                    <CorrectionReport question={visibleQuestion(items, items.indexOf(answer))} answer={answer.entry.text} />
-                  )}
-                  {run.items.map((item) => (
-                    <Fragment key={`after-${item.key}`}>{after?.(item)}</Fragment>
-                  ))}
-                </>
-              }
-            />
-          </li>,
-          turnKey.get(run.key) ?? run.key,
-        );
-        }
-        // Same list as the runs, so a `turn:<send>` placeholder and the
-        // run that adopts that send are one keyed row. A sibling after
-        // the array remounts the head when the first step lands.
-        if (typingTail.current) {
-          rows.push(
-            <li key={typingTail.current.key} className="min-w-0 space-y-4">{typingTail.current.node}</li>,
-          );
-        }
-        return rows;
-      })()}
-    </ol>
-    </HomeToolFocusScope.Provider>
-  );
-}
-
-function visibleQuestion(items: ThreadItem[], index: number): string {
-  for (let cursor = index - 1; cursor >= 0; cursor--) {
-    const item = items[cursor];
-    if (item.type === "operator") return item.entry.text;
-    if (item.type === "pending") return item.pending.text;
-  }
-  return "";
-}
-
-/** Text an app directive may be read from. A thinking entry is deliberately
- *  absent: reasoning is the model's private text, never an operator message, so
- *  it can never open a confirm/frame directive. Its ids are still redacted by
- *  `hidden()` because the block is visible when expanded. */
-const itemText = (item: ThreadItem): string | null =>
-  item.type === "operator" || item.type === "answer" || item.type === "commentary"
-    ? item.entry.text
-    : item.type === "pending"
-      ? item.pending.text
-      : null;
-
-/** The same item with every internal id rewritten (host constant, D4). */
-/** Alias for the grouped path: AppPane has its own `hidden` count. */
-const hideItem = (item: ThreadItem): ThreadItem => hidden(item);
-
-function hidden(item: ThreadItem): ThreadItem {
-  switch (item.type) {
-    case "operator":
-    case "answer":
-    case "commentary":
-    case "thinking":
-      return { ...item, entry: { ...item.entry, text: hideIds(item.entry.text) } };
-    case "pending":
-      return { ...item, pending: { ...item.pending, text: hideIds(item.pending.text) } };
-    case "tools":
-      return { ...item, entries: item.entries.map((e) => ({ ...e, text: hideIds(e.text) })) };
-    default:
-      return item;
-  }
-}
-
-/**
- * The live preview goes through the same `hideIds` rewrite as committed app
- * text (CAD-2228). A trailing `ctx-` that has no identifier character yet is
- * held back: the next frame completes it and the whole identifier is
- * rewritten, so a chunk boundary can never paint a partial id in place of a
- * later raw one.
- */
-function redactPreview(text: string): string {
-  const redacted = hideIds(text);
-  return /\bctx-$/.test(redacted) ? redacted.slice(0, -"ctx-".length) : redacted;
-}
-
-/** Copy the already-projected answer, never the raw transcript entry. */
-function CopyAnswerButton({ text, label, copiedLabel, inlineLabel }: { text: string; label: string; copiedLabel: string; inlineLabel?: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      type="button"
-      className={inlineLabel ? "lnk text-micro app-chat-answer-copy" : "app-chat-iconbtn"}
-      data-chat-header-copy={inlineLabel ? undefined : true}
-      aria-label={copied ? copiedLabel : label}
-      title={copied ? copiedLabel : label}
-      onClick={() => {
-        void navigator.clipboard
-          ?.writeText(text)
-          .then(() => {
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1600);
-          })
-          .catch(() => undefined);
-      }}
-    >
-      {copied ? (
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="m5 12.5 4.5 4.5L19 7.5" />
-        </svg>
-      ) : (
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="8" y="8" width="11" height="11" rx="2" />
-          <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
-        </svg>
-      )}
-      {inlineLabel && (copied ? copiedLabel : inlineLabel)}
-    </button>
-  );
-}
-
-function AppRow({
-  item,
-  directive,
-  frame,
-  mode,
-  density,
-  readOnly,
-  actions,
-  onFail,
-  onRetry,
-  onDiscard,
-  onReusePrompt,
-  onRerunPrompt,
-  turnBusy = false,
-  question = "",
-}: {
-  item: ThreadItem;
-  directive: Directive | null;
-  frame: FrameRow | undefined;
-  mode: AppMode;
-  density: Density;
-  readOnly: boolean;
-  actions: ActionContext;
-  onFail: (tag: string) => void;
-  onRetry: (
-    message: string,
-    text: string,
-    refs?: ThreadRef[],
-    attachments?: PendingAttachment[],
-  ) => void;
-  onDiscard: (message: string) => void;
-  onReusePrompt?: (text: string, refs?: ThreadRef[]) => void;
-  onRerunPrompt?: (text: string, refs?: ThreadRef[]) => void;
-  turnBusy?: boolean;
-  question?: string;
-}) {
-  const { t } = useLocale();
-  if (directive?.kind === "card") return <DirectiveCard card={directive.card} fields={directive.fields} actions={actions} />;
-  if (directive?.kind === "confirmation") return <ConfirmationCard />;
-  if (directive?.kind === "frame" && frame) {
-    if (frame.state === "closed") return <p className="text-micro text-ink-500" data-chat-frame-state="closed">{t("Preview closed")}</p>;
-    if (frame.state === "updated") return <p className="text-micro text-ink-500" data-chat-frame-state="updated">{t("Preview updated above")}</p>;
-    return (
-      <ChatFrame
-        installId={mode.installId}
-        tag={frame.tag}
-        size={frame.size}
-        directive={{ kind: frame.match, data: frame.data }}
-        onFail={onFail}
-      />
-    );
-  }
-  // Plain text: a failed or refused directive reads as its message.
-  if (item.type === "system" && item.entry.payload?.source !== "permission") {
-    return <p className="text-micro text-ink-500">· {hideIds(stepSummary(item.entry.text))}</p>;
-  }
-  const shown = hidden(item);
-  return (
-    <>
-      <ThreadItemView
-        item={shown}
-        density={density}
-        readOnly={readOnly}
-        onRetry={onRetry}
-        onDiscard={onDiscard}
-        onReusePrompt={onReusePrompt}
-        onRerunPrompt={onRerunPrompt}
-        turnBusy={turnBusy}
-      />
-      {shown.type === "answer" && <CorrectionReport question={hideIds(question)} answer={shown.entry.text} />}
-    </>
-  );
 }
 
 /**
