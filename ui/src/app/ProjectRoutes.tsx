@@ -225,7 +225,6 @@ export function ProjectRoutes({
               ...(nextTab !== "general" ? { settingsTab: nextTab } : {}),
             })
           }
-          archiveWork={{ state: issuesState, retry: retryIssues }}
           onLifecycleChange={handleLifecycleChange}
           onToast={(text) => say("ok", text)}
         />

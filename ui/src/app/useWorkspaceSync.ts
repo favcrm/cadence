@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { api } from "../lib/api";
-import { RESOURCE_NAMES, type Resource } from "../lib/cache";
+import { RESOURCE_NAMES } from "../lib/cache";
 import { noteMasterChanged } from "../lib/masterChanged";
 import { privateReadsAllowed, privateSessionGeneration } from "../lib/privateSession";
 import { cache, resources } from "../lib/resources";
 import type { Route, Screen } from "../lib/router";
-import type { Health, IssueCard } from "../lib/types";
+import type { Health } from "../lib/types";
 import { useBoardLiveUpdates } from "../lib/useBoardLiveUpdates";
 import type { SubscribeVerifiedTick } from "../features/auth/AuthBoundary";
 import { documentsProbe } from "../features/documents/documentsProbe";
@@ -22,7 +22,6 @@ export interface UseWorkspaceSyncOptions {
   metaHosted: boolean;
   recheck: () => Promise<boolean>;
   subscribeVerifiedTick: SubscribeVerifiedTick;
-  issueListRef: RefObject<Resource<IssueCard[]> | null>;
   personalWantedRef: RefObject<boolean>;
   invalidatePersonal: () => void;
   onNativeStaleBuild?: (build: string | null) => void;
@@ -38,7 +37,6 @@ export function useWorkspaceSync({
   metaHosted,
   recheck,
   subscribeVerifiedTick,
-  issueListRef,
   personalWantedRef,
   invalidatePersonal,
   onNativeStaleBuild,
@@ -115,9 +113,11 @@ export function useWorkspaceSync({
         if (healthProbe === healthRequest.current) setHealth("unavailable");
       });
     void resources.projects.refresh();
-    const activeIssues = issueListRef.current;
-    void activeIssues?.refresh();
-    if (activeIssues !== resources.issues && resources.issues.observed()) void resources.issues.refresh();
+    // Refresh visible lists, including independently mounted consumers. Unlike
+    // invalidation, explicit refresh joins a request that's already in flight.
+    cache.forEachResource("issues", (list) => {
+      if (list.observed()) void list.refresh();
+    });
     void resources.agents.refresh();
     // A remounted boot effect can follow the route's settled Overview read.
     if (overviewWantedRef.current) void (force ? resources.overview.refresh() : resources.overview.revalidate());
@@ -125,7 +125,7 @@ export function useWorkspaceSync({
     // CAD-2286: a probe that failed recovers on the routine recheck; a
     // latched `unavailable` answers from the store without a request.
     if (documentsHosted) void documentsProbe.revalidate();
-  }, [documentsHosted, issueListRef, personalWantedRef]);
+  }, [documentsHosted, personalWantedRef]);
 
   const runRefreshReads = useCallback((generation: number, force = true, coldRoute: Route | null = null) => {
     if (!privateReadsAllowed() || generation !== privateSessionGeneration()) return;

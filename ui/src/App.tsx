@@ -162,18 +162,17 @@ export default function App() {
   );
 }
 
-// Only route-owned reads belong here. Search, Home cards and canvas subscribe
-// independently; the workspace refresh also follows those observers.
-function routeIssueScope(route: Route, hosted: boolean): "none" | "project" | "workspace" {
-  if (route.screen === "issue" || route.screen === "agents" || route.screen === "threads") return "workspace";
+// Contextual consumers (search, Home cards, canvas and the archive warning)
+// subscribe independently. Workspace refresh follows actual subscribers.
+function routeIssueScope(route: Route, threadsOn: boolean, milestonesOn: boolean): "none" | "project" | "workspace" {
+  if (route.screen === "issue" || route.screen === "agents") return "workspace";
+  if (route.screen === "threads") return threadsOn ? "workspace" : "none";
   if (route.screen !== "projects" || route.archived) return "none";
   switch (route.section) {
-    case "settings":
-      // Only General shows the archive warning. Native Review falls back to General.
-      return route.settingsTab === "team" || (hosted && route.settingsTab === "review") ? "none" : "project";
+    case "milestones":
+      return milestonesOn ? "project" : "none";
     case "overview":
     case "issues":
-    case "milestones":
       return route.slug === null ? "workspace" : "project";
     case "plan":
     case "epics": // Resolve children across the workspace.
@@ -233,17 +232,10 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const [query, setQuery] = useState("");
   // Per-resource state (lib/cache.ts): loading, failed and empty stay
   // distinct, and a failed refresh keeps the last good payload as stale.
-  const issueScope = routeIssueScope(route, hostedBoard);
-  const boardProject = issueScope === "project" && route.screen === "projects" ? route.slug : null;
-  const issueList = useMemo(() => boardProject === null ? resources.issues : resources.projectIssues(boardProject), [boardProject]);
-  const routeIssues = issueScope === "none" ? null : issueList;
-  const issueListRef = useRef(routeIssues);
-  useEffect(() => {
-    if (issueListRef.current === routeIssues) return;
-    issueListRef.current = routeIssues;
-    void routeIssues?.revalidate();
-  }, [routeIssues]);
-  const issuesState = useMaybeResource(routeIssues) ?? issueList.get();
+  const milestonesOn = boardSupports(meta, "milestones");
+  const workConversationsOn = boardSupports(meta, "work_conversations");
+  const humanThreadsOn = boardSupports(meta, "human_threads");
+  const issueScope = routeIssueScope(route, workConversationsOn || humanThreadsOn, milestonesOn);
   const projectsState = useResource(resources.projects);
   const agentsState = useResource(resources.agents);
   const rawOverviewState = useResource(resources.overview);
@@ -262,7 +254,6 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const decisionsOn = ownerDecisionsOn(meta);
   const decisions = useDecisions(decisionsOn);
   const templatePendingCount = useHostedTemplatePendingCount();
-  const issues = issuesState.data ?? [];
   const projects = projectsState.data ?? [];
   const agents = agentsState.data;
   const [updateBanner, setUpdateBanner] = useState<UpdateBanner | null>(null);
@@ -284,11 +275,8 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const effectiveOrigin: WorkItemOrigin = workOrigin ??
     (screen === "home" ? "home" : screen === "myWork" ? "myWork" : screen === "threads" ? "threads" : "issue");
   const myWorkOn = boardSupports(meta, "my_work");
-  const milestonesOn = boardSupports(meta, "milestones");
   const milestonesReady = meta !== null && milestonesOn;
   const workflowsOn = boardSupports(meta, "workflows");
-  const workConversationsOn = boardSupports(meta, "work_conversations");
-  const humanThreadsOn = boardSupports(meta, "human_threads");
   const credentialRequestsOn = boardSupports(meta, "credential_requests");
   const automaticUpdatesOn = boardSupports(meta, "app_automatic_updates");
   // Visibility only. The AOS-776 tenant independently authorizes each POST.
@@ -423,9 +411,20 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     viewedProjectMissingFromActive &&
     (archivedProjectsState.projects?.some((p) => p.key === viewedProjectSlug) ?? false);
 
-  // Settings shows Restore, not an open-work count, for archived projects.
-  const archiveProject = viewedProjectArchived && issueScope !== "none" &&
-    !(route.screen === "projects" && route.section === "settings") ? viewedProjectSlug : null;
+  const boardProject = issueScope === "project" && route.screen === "projects" ? route.slug : null;
+  const issueList = useMemo(() => boardProject === null ? resources.issues : resources.projectIssues(boardProject), [boardProject]);
+  const routeIssues = issueScope === "none" || (viewedProjectArchived && route.screen === "projects") ? null : issueList;
+  // Initial reads belong to workspace boot, which prioritizes deep-linked details.
+  const previousList = useRef(routeIssues);
+  useEffect(() => {
+    if (previousList.current === routeIssues) return;
+    previousList.current = routeIssues;
+    void routeIssues?.revalidate();
+  }, [routeIssues]);
+  const issuesState = useMaybeResource(routeIssues) ?? issueList.get();
+  const issues = issuesState.data ?? [];
+
+  const archiveProject = viewedProjectArchived && issueScope !== "none" ? viewedProjectSlug : null;
   const archivedIssuesState = archive?.project === archiveProject ? archive.state : pendingArchive;
   useEffect(() => {
     if (!archiveProject) return;
@@ -640,7 +639,6 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     metaHosted: meta?.hosted === true,
     recheck,
     subscribeVerifiedTick,
-    issueListRef,
     personalWantedRef: personalWanted,
     invalidatePersonal,
     onNativeStaleBuild: hostedBoard ? undefined : setNativeStaleBuild,
@@ -750,6 +748,19 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     invalidatePersonal,
     say,
   });
+  // Timeline and document rows belong to a project but don't need its ticket list.
+  // Only trust a row the user actually opened, never the page of a pasted ?issue=.
+  const [rowSelection, setRowSelection] = useState<{ id: string; project: string } | null>(null);
+  const rowProject = route.screen === "projects" && (route.section === "timeline" || route.section === "documents")
+    ? route.slug : null;
+  const openProjectIssue = useCallback((id: string) => {
+    setRowSelection(rowProject ? { id, project: rowProject } : null);
+    openIssue(id);
+  }, [openIssue, rowProject]);
+  useEffect(() => {
+    if (rowSelection && (rowSelection.id !== openId || rowSelection.project !== rowProject)) setRowSelection(null);
+  }, [openId, rowProject, rowSelection]);
+
   // CAD-561: the draining banner. Cheap (the daemon's own view), polled
   // board-wide so an update is visible on every page, not only Settings.
   // Reads never overlap: the next one is scheduled after the last settles.
@@ -1199,7 +1210,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           stagedActions={decisions.rows}
           hrefFor={hrefFor}
           goRoute={goRoute}
-          openIssue={openIssue}
+          openIssue={openProjectIssue}
           moveIssue={moveIssue}
           applyWrite={applyWrite}
           writeError={writeError}
@@ -1313,11 +1324,12 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           } : undefined}
           {...(() => {
             const fromDetail = detailState?.data?.id === openId ? detailState.data.project : null;
-            const fromCard = personalState?.data?.issues.find((row) => row.id === openId)?.project
-              ?? issues.find((i) => i.id === openId)?.project ?? null;
-            // A deep link can select a ticket outside the current project.
             const fromDecision = decision && homeNeedIssueId(decision.need) === openId ? decision.need.project : null;
-            const key = fromDetail ?? fromCard ?? fromDecision;
+            const fromRow = rowSelection?.id === openId && rowSelection.project === rowProject ? rowProject : null;
+            const key = fromDetail ?? fromDecision ?? fromRow
+              ?? personalState?.data?.issues.find((row) => row.id === openId)?.project
+              ?? archivedIssuesState.data?.find((card) => card.id === openId)?.project
+              ?? issues.find((card) => card.id === openId)?.project;
             return {
               href: key ? issuePath(key, openId) : null,
               projectRepos: key ? projects.find((p) => p.key === key)?.repos ?? null : null,

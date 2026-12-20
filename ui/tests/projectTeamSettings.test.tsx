@@ -190,6 +190,9 @@ async function main() {
       "http://localhost",
     );
     const method = init?.method ?? "GET";
+    if (url.pathname === "/api/issues" && url.search === "?project=alpha" && method === "GET") {
+      return json({ issues: [] });
+    }
     if (url.pathname === "/api/projects" && method === "GET") {
       return json({ projects: [projectMeta] });
     }
@@ -437,10 +440,6 @@ async function main() {
           block: "Only the operator can change who can see a project — this session is not the operator's.",
           sessionBlock: null,
           hosted: true,
-          archiveWork: {
-            state: { data: [], status: "empty", error: null, inFlight: false, asOf: Date.now() },
-            retry: () => { throw new Error("Unexpected retry for loaded work"); },
-          },
           onToast: () => {},
         }),
       ),

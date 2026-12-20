@@ -30,12 +30,21 @@ const beta = (Promise as unknown as {
   withResolvers<T>(): { promise: Promise<T>; resolve: (value: T) => void };
 }).withResolvers<Response>();
 let holdBeta = true;
+let hosted = false;
+let healthReads = 0;
 let stream: ReadableStreamDefaultController<Uint8Array>;
 const json = (value: unknown) => Response.json(value);
 globalThis.fetch = async (input, init) => {
   const url = new URL(String(input), "http://localhost");
   switch (url.pathname) {
-    case "/api/meta": return json({ hosted: false, anonymous_reads: true, signed_in: false, read_only: true });
+    case "/api/meta": return json(hosted ? {
+      hosted: true, signed_in: true, read_only: true, operator: true,
+      session: {
+        id: "scope", origin: "public", created: 1700000000, last_used: 1700000000,
+        idle_expires_at: 4102444800, expires_at: 4102444800, user_agent: "test",
+        user: { sub: "scope", handle: "scope", name: "Scope", email: "scope@example.test", role: "operator" },
+      },
+    } : { hosted: false, anonymous_reads: true, signed_in: false, read_only: true });
     case "/api/stream": return new Response(new ReadableStream<Uint8Array>({
       start(controller) { stream = controller; },
     }), { headers: { "Content-Type": "text/event-stream" } });
@@ -48,11 +57,18 @@ globalThis.fetch = async (input, init) => {
       const project = url.searchParams.get("project");
       if (url.searchParams.has("archived")) {
         if (project === "beta" && holdBeta) return beta.promise;
-        return json({ issues: [{ ...card, project, title: `${project} task` }] });
+        return json({ issues: [{ ...card, project, id: `${project?.toUpperCase()}-1`, title: `${project} task` }] });
       }
       return json({ issues: project && project !== card.project ? [] : [card] });
     }
+    case "/api/issues/BETA-1":
+    case "/api/issues/CAD-9":
     case "/api/issues/OTHER-1": return Response.json({ error: "offline" }, { status: 503 });
+    case "/api/projects/cadence/timeline": return json({
+      project: "cadence", recording_since: null, next_before: null,
+      events: [{ id: "event", kind: "created", ticket: "CAD-9", title: "Timeline work", at: "2026-10-11T00:00:00Z" }],
+    });
+    case "/api/projects/beta/lifecycle": return json({ project: "beta", archived: true, blockers: [], revision: 1 });
     case "/api/threads/master": return json({ thread: null, entries: [], more_before: false });
     case "/api/overview": return json({ needs_me: [], projects: [], drift: {}, github: { state: "ok" }, daemon: { reachable: true } });
     case "/api/apps": return json({ apps: [] });
@@ -65,6 +81,10 @@ globalThis.fetch = async (input, init) => {
       read_only: true, revision: "1", catalogs: {}, observations: { harnesses: {}, models: {}, profiles: {} },
       config: { harnesses: [], providers: [], models: [], profiles: [], pins: [], scope: {}, roleDefaults: {} },
     });
+    case "/api/projects/cadence/review-workflow": return json({
+      project: "cadence", state: "not_stored", revision: null, repos: [], delivery: null,
+      assigned_reviews: null, review_workflow: null, profiles: [], my_role: "workspace_owner", can_manage: true,
+    });
     case "/api/projects/cadence/lifecycle": return json({
       project: "cadence", archive_capability: "cad2255.project-archive.v1", archived: false, blockers: [], revision: 1,
     });
@@ -73,7 +93,7 @@ globalThis.fetch = async (input, init) => {
     case "/api/projects": return json({ projects: url.searchParams.has("archived")
       ? archived : [{ key: "cadence", prefix: "CAD", components: [], repos: [] }] });
     case "/api/agents": return json({ agents: [], by_issue: {}, daemon: "reachable" });
-    case "/api/health": return json({ daemon: "reachable" });
+    case "/api/health": healthReads++; return json({ daemon: "reachable" });
     case "/api/update/banner": return json(null);
     default: return url.pathname.endsWith("/stream") ? streamFixture(url.pathname, undefined, init?.signal) : json({});
   }
@@ -170,6 +190,37 @@ async function run() {
     holdBeta = false;
     await click('[role="alert"] button');
     assertEqual(focus(), "beta task", "retry loads B's work");
+    await click(".project-focus-title");
+    assertCondition(document.querySelector('a[href="/projects/beta/issues/BETA-1"]'), "failed archived detail uses the selected card");
+    catalog.length = 0;
+    await go("/projects/beta/settings");
+    await click('[aria-label="Refresh board"]');
+    await React.act(async () => cache.invalidate("issues"));
+    assertEqual(catalog.length, 0, "restore-only settings need no list");
+
+    await React.act(async () => root.render(null));
+    hosted = true;
+    await go("/projects/cadence/timeline");
+    await React.act(async () => root.render(React.createElement(LocaleProvider, null, React.createElement(App))));
+    await click(".tl-what button");
+    assertCondition(document.querySelector('a[href="/projects/cadence/issues/CAD-9"]'), "failed timeline detail uses its opener");
+    await React.act(async () => {
+      stream.enqueue(new TextEncoder().encode('event: hello\ndata: {"entities":true,"degraded":["issues"]}\n\n'));
+    });
+    for (const [path, label] of [
+      ["/projects/cadence/settings?tab=review", "Review & Delivery"],
+      ["/projects/cadence/milestones", "Milestones are not available here"],
+      ["/threads", "Channels are not available here"],
+    ]) {
+      await go(path);
+      // A degraded stream requires focus recovery even on signed-in boards.
+      const before = healthReads;
+      await React.act(async () => { window.dispatchEvent(new Event("focus")); });
+      assertCondition(healthReads > before, `${path} recovered the workspace on focus`);
+      await React.act(async () => cache.invalidate("issues"));
+      assertEqual(catalog.length, 0, `${path} on a hosted board without milestones or channels needs no list`);
+      assertCondition(document.body.textContent?.includes(label), `${path} renders ${label}`);
+    }
   } finally {
     await React.act(async () => root.unmount());
     await win.happyDOM.close();

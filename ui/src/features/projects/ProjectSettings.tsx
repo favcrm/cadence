@@ -8,11 +8,10 @@ import {
 import { api } from "../../lib/api";
 import { ApiError } from "../../lib/apiError";
 import type { ProjectSettingsTab } from "../../lib/router";
-import type { ResourceState } from "../../lib/cache";
-import type { IssueCard, Project, ProjectLifecycle } from "../../lib/types";
+import type { Project, ProjectLifecycle } from "../../lib/types";
 import { privateSessionGeneration } from "../../lib/privateSession";
 import { resources } from "../../lib/resources";
-import { useQuery } from "../../lib/useResource";
+import { useMaybeResource, useQuery } from "../../lib/useResource";
 import { useLocale } from "../../lib/locale";
 import {
   readTeamMembers,
@@ -100,7 +99,6 @@ export default function ProjectSettings({
   tab,
   onSelectTab,
   onToast,
-  archiveWork,
   onLifecycleChange,
 }: {
   project: string;
@@ -116,7 +114,6 @@ export default function ProjectSettings({
   tab?: ProjectSettingsTab;
   onSelectTab?: (tab: ProjectSettingsTab) => void;
   onToast: (text: string) => void;
-  archiveWork?: { state: ResourceState<IssueCard[]>; retry: () => void };
   onLifecycleChange?: (lifecycle: ProjectLifecycle) => void;
 }) {
   const { t, formatNumber } = useLocale();
@@ -162,7 +159,14 @@ export default function ProjectSettings({
   const version = view.kind === "recorded" ? view.revision : -1;
   const effectiveTab: ProjectSettingsTab =
     hosted !== true && activeTab === "review" ? "general" : activeTab;
-  const work = effectiveTab === "general" ? archiveWork?.state : undefined;
+  // Only an active project's archive warning needs a count. An unavailable
+  // lifecycle, the Restore form, and other tabs must not keep a list alive.
+  const needsCount = effectiveTab === "general" && lifecycle.kind === "ready" &&
+    lifecycle.data.project === project && !lifecycle.data.archived && !archived;
+  const archiveWork = useMemo(() => needsCount ? resources.projectIssues(project) : null, [needsCount, project]);
+  const work = useMaybeResource(archiveWork);
+  useEffect(() => { void archiveWork?.revalidate(); }, [archiveWork]);
+  const retryWork = () => void archiveWork?.refresh();
   const openIssuesCount = useMemo(() => work?.data?.reduce((count, card) =>
     card.project === project && !card.container && card.status !== "done" && card.status !== "dropped"
       ? count + 1 : count, 0), [work?.data, project]);
@@ -1378,12 +1382,12 @@ export default function ProjectSettings({
                     )}
                   </p>
                   {work && (
-                    <ResourceGate state={work} loading="Reading project work…" failed="Project work could not be loaded" onRetry={archiveWork?.retry} />
+                    <ResourceGate state={work} loading="Reading project work…" failed="Project work could not be loaded" onRetry={retryWork} />
                   )}
                   {work?.status === "stale" && (
                     <div role="status">
                       <StaleChip state={work} />
-                      <button type="button" className="lnk ml-2" onClick={archiveWork?.retry}>{t("retry")}</button>
+                      <button type="button" className="lnk ml-2" onClick={retryWork}>{t("retry")}</button>
                     </div>
                   )}
                   {openIssuesCount !== undefined && openIssuesCount > 0 && (
