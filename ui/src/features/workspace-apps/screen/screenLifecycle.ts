@@ -1,427 +1,52 @@
-import { ASSET_BYTES_MAX, ASSET_DATA_URL, MEDIA_ARTIFACT_MAX_BYTES, ORIGINAL_DOWNLOAD_VERB, SCREEN_TEXT_ASSIST, SCREEN_TEXT_ASSIST_ROUTE, parseActionRefusal, parseChild, parseInit, parseScreenAudioCapture, parseScreenAudioSessionSnapshot, pushedAssetRefs, shapeFor, shapeOf,
-  wantsActions, wantsMedia, isMediaVerb, isScreenDrawerVerb, parseScreenDrawerCall, SCREEN_AUDIO_V1, SCREEN_AUDIO_V2, SCREEN_DRAWER_CHILD_VERBS, SCREEN_DRAWER_VERBS, SCREEN_MEDIA_V1, SCREEN_SURFACES_V1, SCREEN_CANVAS_V1, SCREEN_ROUTE_PARAMS_V1, TOOL_ALIAS, ASSET_REF, SCREEN_RECORDS_V1, SCREEN_LOCALE_V1, SCREEN_PRESENTATION_V1, SCREEN_V2, RECORD_OPERATIONS, RECORD_CALL_VERBS, RECORD_SLOT_VERBS, CALL_VERBS, SLOT_VERBS,
-  type ScreenNavigation,
-  type ScreenSection,
-  type ScreenSectionI18n,
-  type ActionResult, type AssetReply, type AudioRequest, type AudioSessionEvent, type AudioSessionRequest, type CallRequest, type CallVerb, type ChildToHost, type MediaVerb, type ReplyMessage, type ScreenAudioMode, type ScreenAudioSessionSnapshot, type ScreenPush,
-  type ScreenDrawerVerb, type ScreenDrawerSize, type ScreenPresentation, type ScreenPresentationMode, type ScreenSurface, type ScreenSurfaceRole, type Shape, type SlotRequest, type ToolRequest } from "./screenProtocol";
-import { SCREEN_WHATSAPP_COMPOSE_V1, SCREEN_WHATSAPP_MEDIA_V1, SCREEN_WHATSAPP_PDF_PREVIEW_V1, SCREEN_WHATSAPP_REPLY_AVAILABILITY_V1, SCREEN_WHATSAPP_REPLY_LAYOUT_V1, SCREEN_WHATSAPP_REPLY_LAYOUT_V2, SCREEN_WHATSAPP_TRANSCRIBE_V1, SCREEN_WHATSAPP_UX_V1, WHATSAPP_REPLY_INSET_MAX, type ScreenAudioLanguage, type WhatsAppComposeProvider, type WhatsAppDraftsMessage, type WhatsAppMediaReply, type WhatsAppMediaRequest, type WhatsAppMediaTranscribeReply, type WhatsAppMediaTranscribeRequest, type WhatsAppOpenThreadMessage, type WhatsAppOutboundEchoMessage, type WhatsAppReplyAvailability, type WhatsAppReplyBounds } from "./screenProtocol";
+import { ASSET_BYTES_MAX, ASSET_DATA_URL, MEDIA_ARTIFACT_MAX_BYTES, ORIGINAL_DOWNLOAD_VERB, SCREEN_TEXT_ASSIST, SCREEN_TEXT_ASSIST_ROUTE, parseActionRefusal, parseScreenAudioCapture, parseScreenAudioSessionSnapshot, pushedAssetRefs, shapeFor, shapeOf,
+  wantsActions, wantsMedia, isMediaVerb, isScreenDrawerVerb, parseScreenDrawerCall, SCREEN_AUDIO_V1, SCREEN_AUDIO_V2, SCREEN_DRAWER_CHILD_VERBS, SCREEN_DRAWER_VERBS, SCREEN_MEDIA_V1, SCREEN_SURFACES_V1, SCREEN_CANVAS_V1, SCREEN_ROUTE_PARAMS_V1, TOOL_ALIAS, ASSET_REF, SCREEN_RECORDS_V1, SCREEN_LOCALE_V1, SCREEN_PRESENTATION_V1, SCREEN_V2, RECORD_CALL_VERBS, RECORD_SLOT_VERBS, CALL_VERBS, SLOT_VERBS,
+  type ActionResult, type AssetReply, type AudioRequest, type AudioSessionEvent, type AudioSessionRequest, type CallRequest, type ChildToHost, type MediaVerb, type ReplyMessage, type ScreenAudioSessionSnapshot, type ScreenPush,
+  type ScreenDrawerVerb, type ScreenPresentation, type ScreenPresentationMode, type ScreenSurface, type ScreenSurfaceRole, type Shape, type SlotRequest, type ToolRequest } from "./screenProtocol";
+import { SCREEN_WHATSAPP_COMPOSE_V1, SCREEN_WHATSAPP_MEDIA_V1, SCREEN_WHATSAPP_PDF_PREVIEW_V1, SCREEN_WHATSAPP_REPLY_AVAILABILITY_V1, SCREEN_WHATSAPP_REPLY_LAYOUT_V1, SCREEN_WHATSAPP_REPLY_LAYOUT_V2, SCREEN_WHATSAPP_TRANSCRIBE_V1, SCREEN_WHATSAPP_UX_V1, WHATSAPP_REPLY_INSET_MAX, type TextAssistContext, type WhatsAppComposeProvider, type WhatsAppDraftsMessage, type WhatsAppMediaReply, type WhatsAppMediaRequest, type WhatsAppMediaTranscribeReply, type WhatsAppMediaTranscribeRequest, type WhatsAppOpenThreadMessage, type WhatsAppOutboundEchoMessage, type WhatsAppReplyAvailability, type WhatsAppReplyBounds } from "./screenProtocol";
 import type { WhatsAppMediaDownloadResult } from "./screenServices";
 import type { WhatsAppMediaTranscribeResult } from "./whatsappMediaTranscribe";
-import type { TextAssistContext } from "./screenProtocol";
-import { SlotController, type Planner, type SlotView } from "./screenSlot";
-import { isPlainJsonObject, parseLocaleEntries } from "../appLocale";
+import { SlotController, type Planner } from "./screenSlot";
+import {
+  ASSET_PARALLEL,
+  ASSET_QUEUE_MAX,
+  AUDIO_REPLY_BYTES_MAX,
+  CALL_QUEUE_MAX,
+  RECORD_REPLY_BYTES_MAX,
+  RECORD_REPLY_WIRE_BYTES_MAX,
+  REPLY_BYTES_MAX,
+  type AssetLoader,
+  type MountReceipt,
+  type ScreenActions,
+} from "./screenLifecycleTypes";
+import {
+  admitsWhatsAppComposer,
+  admitsWhatsAppMediaDownload,
+  fallbackWhatsAppMediaFileName,
+  FrameChannel,
+  RECEIPT_TOKEN_VERBS,
+} from "./screenFrameChannel";
 
-/** Resolves one pushed asset ref to a downscaled `data:` URL, or `null`
- *  when it cannot be loaded now. Supplied by the board; never by the frame. */
-export type AssetLoader = (ref: string) => Promise<string | null>;
+export {
+  ASSET_QUEUE_MAX,
+  CALL_QUEUE_MAX,
+  compareShellVersions,
+  parseMount,
+  parseNavigation,
+  shellVersion,
+  type AssetLoader,
+  type MediaChatAttach,
+  type MediaChatAttachArgs,
+  type MediaChatAttached,
+  type MountReceipt,
+  type ScreenActions,
+} from "./screenLifecycleTypes";
+export {
+  admitsWhatsAppComposer,
+  admitsWhatsAppMediaDownload,
+  FrameChannel,
+} from "./screenFrameChannel";
 
-export interface MediaChatAttachArgs {
-  asset_id: string;
-  expected_revision: number;
-}
-export interface MediaChatAttached {
-  asset_id: string;
-  revision: number;
-}
-
-/** Private host handoff: the frame cannot choose a conversation or supply a pin. */
-export type MediaChatAttach = (
-  args: MediaChatAttachArgs,
-  actionToken: string,
-  isCurrent: () => boolean,
-) => Promise<MediaChatAttached>;
-/** Most asset requests one frame may have outstanding (the package's
- *  per-mount budget); one more closes it. At most ASSET_PARALLEL load at once. */
-export const ASSET_QUEUE_MAX = 256;
-const ASSET_PARALLEL = 4;
-
-/** What the board lends one mounted frame for CAD-1123 HP3 actions. Absent
- *  (a non-operator view, a chat frame) the `call` and `slot` ops close the port. */
-export interface ScreenActions {
-  /** Run a non-spending verb as the board's operator session. */
-  call(verb: CallVerb, args: Record<string, unknown>, ui: {
-    showLink(url: string): void;
-    actionToken?: string;
-    signal?: AbortSignal;
-    attachMedia?: (args: MediaChatAttachArgs, actionToken: string) => Promise<MediaChatAttached>;
-    /** CAD-1615 — the app asks for the board-wide drawer; the shell owns
-     *  the geometry. Absent (no shell behind this frame) the verb refuses. */
-    openScreenDrawer?(surface: string): boolean;
-    closeScreenDrawer?(): boolean;
-    /** The surface this frame is mounted as, host-derived; set only for a
-     *  drawer child, so a connect started there returns to that drawer. */
-    returnSurface?: string;
-    /** The width that drawer was opened with, so the return reopens it alike. */
-    returnSize?: ScreenDrawerSize;
-  }): Promise<ActionResult>;
-  /** Validate a spend verb, fetch what the host must check, and name the work. */
-  planner: Planner;
-  /** The host-drawn slot to show (or hide, `null`). */
-  onSlot(view: SlotView | null): void;
-  onLink(url: string): void;
-  /** CAD-1615 / CAD-1777 — the shell presents this frame in the
-   *  board-wide drawer (`"drawer"`) or back in the app outlet (`"outlet"`).
-   *  `independent` is stamped by the host from the negotiated
-   *  `screen-surfaces.v1` capability: an independent open mounts a separate
-   *  drawer frame in the shell's own fixed overlay instead of promoting
-   *  this frame. */
-  onScreenDrawer?(mode: ScreenPresentationMode, surface?: string, independent?: boolean, size?: ScreenDrawerSize, context?: unknown): void;
-  onWhatsAppCompose?(conversationId: string | null, nomination: number | null, provider?: WhatsAppComposeProvider): void;
-  onWhatsAppReplyLayout?(bounds: WhatsAppReplyBounds | null): void;
-  onWhatsAppReplyInsetApplied?(px: number, seq: number): void;
-  onWhatsAppMediaDownload?(
-    conversationId: string,
-    messageId: string,
-    signal: AbortSignal,
-    provider?: WhatsAppComposeProvider,
-  ): Promise<WhatsAppMediaDownloadResult>;
-  onWhatsAppMediaSave?(bytes: ArrayBuffer, mimeType: string, fileName: string): void;
-  onWhatsAppPdfPreview?(conversationId: string, messageId: string, provider?: WhatsAppComposeProvider): void;
-  onWhatsAppMediaTranscribe?(args: {
-    conversationId: string;
-    messageId: string;
-    provider: WhatsAppComposeProvider;
-    language?: ScreenAudioLanguage;
-    actionToken: string;
-    signal: AbortSignal;
-  }): Promise<WhatsAppMediaTranscribeResult>;
-  onWhatsAppThreadUnread?(conversationId: string, provider: WhatsAppComposeProvider, unread: boolean): void;
-  /** CAD-1177: invoke one declared tool alias under the operator's own
-   *  session + this mount's server-bound action context. Absent (no tool
-   *  context was minted, e.g. a v1/read-only screen) the `tool` op closes. */
-  invoke?(alias: string, input: Record<string, unknown>, requestId: string, scope?:import("./screenProtocol").GenerationScope): Promise<ActionResult>;
-  /** CAD-2272: open the generic host-mediated audio capture/upload modal under
-   *  this mount's server-bound action context. Raw audio stays on the host. */
-  captureAudio?(mode: ScreenAudioMode, ui: { actionToken: string; signal: AbortSignal }): Promise<ActionResult>;
-  /** CAD-2281: dispatch a headless inline audio session command (`screen-audio.v2`). */
-  audioSession?(request: AudioSessionRequest, ui: { actionToken: string; signal: AbortSignal }): Promise<ActionResult>;
-  disposeAudioSession?(): void;
-  textAssist?: {
-    current(requireFocus?: boolean): boolean;
-    available(purpose: "summary" | "content_draft"): boolean;
-    currentContext(purpose: "summary" | "content_draft", context: TextAssistContext): boolean;
-    request(purpose: "summary" | "content_draft", input: { request_id: string; draft: string; context: TextAssistContext }, signal: AbortSignal): Promise<{ request_id: string; completion: string } | null>;
-    route?(recordId: string | null): boolean;
-  };
-}
-/** Most calls one frame may have outstanding; one more closes it. */
-export const CALL_QUEUE_MAX = 8;
-/** A reply's data is at most this many bytes of JSON. */
-const REPLY_BYTES_MAX = 64 * 1024;
-const AUDIO_REPLY_BYTES_MAX = 256 * 1024;
-const RECORD_REPLY_BYTES_MAX = 1048576;
-const RECORD_REPLY_WIRE_BYTES_MAX = RECORD_REPLY_BYTES_MAX + 1024;
 const jsonBytes = (value: unknown): number => new TextEncoder().encode(JSON.stringify(value)).byteLength;
-
-declare const __SHELL_VERSION__: string | undefined;
-/** The shell's own version, injected by the Vite build from `ui/package.json`.
- *  The test runner has no define, so the package version's default stands. */
-export const shellVersion: string = typeof __SHELL_VERSION__ === "string" ? __SHELL_VERSION__ : "0.1.0";
-
-/** Order two dotted numeric versions. Both sides here are validated shell
- *  versions (at most three numeric parts), so a missing part reads as 0. */
-export function compareShellVersions(left: string, right: string): number {
-  const a = left.split(".").map(Number);
-  const b = right.split(".").map(Number);
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const diff = (a[i] ?? 0) - (b[i] ?? 0);
-    if (diff !== 0) return diff > 0 ? 1 : -1;
-  }
-  return 0;
-}
-
-export type MountReceipt = { mount: string; bridge_nonce: string; generation: number; tag: string;
-  /** The oldest shell the screen's contract supports (three numeric parts,
-   *  e.g. `1.2.3`). The shell refuses to mount below it. */
-  min_shell?: string;
-  /** CAD-1177: the mount's server-bound action context token, held by the
-   *  host only (never sent to the frame) to prove a `tool` call belongs to
-   *  this mount. `null`/absent for a read-only screen. */
-  action_token?: string | null;
-  /** CAD-1177: the tool aliases the screen declared, named by the daemon
-   *  only when a tool context was minted. Advertising an alias grants
-   *  nothing: every invoke still re-proves binding, approval and operator. */
-  tools?: string[];
-  /** CAD-1365: host-held media metadata for a `screen-media.v1` package
-   *  — the daemon-minted record of the media permissions the screen
-   *  DECLARED (`media.read` / `media.publish` / `media.import`, any
-   *  subset, never
-   *  wider). Declaration metadata only: dispatch still requires the
-   *  mount's action token and the child's `screen-media.v1` opt-in, and
-   *  the daemon re-proves the declaration natively on every call. */
-  media?: { contract: "screen-media.v1"; may: MediaVerb[] };
-  host_contract?: typeof SCREEN_RECORDS_V1;
-  operations?: string[];
-  navigation?: ScreenNavigation | null;
-  display_scope_key?: string | null;
-  display_session_key?: string;
-  install_id?: string; context_id?: string | null; digest?: string;
-  remote_images?: string[] };
-const SECTION_CTRL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
-const SECTION_I18N_KEYS = new Set(["label"]);
-const RESERVED_SECTION_QUERIES = new Set([
-  "app", "install", "install_id", "context", "context_id", "ctx", "actor", "identity",
-  "auth", "token", "key", "session", "session_key", "origin", "project", "workspace",
-  "conversation", "thread", "message", "view", "appview", "record", "record_id",
-  "segment", "segment_id", "screen", "contract-preview", "nonce", "proof",
-  "generation", "digest",
-]);
-
-function parseSectionI18n(raw: unknown): Record<string, ScreenSectionI18n> | undefined | null {
-  if (raw === undefined || raw === null) return undefined;
-  if (!isPlainJsonObject(raw)) return null;
-  // agenticos-v2 permits empty `{}` maps on the wire; treat as absent.
-  if (Object.keys(raw).length === 0) return undefined;
-  return parseLocaleEntries(raw, SECTION_I18N_KEYS, (entry) => {
-    const label = entry.label;
-    return typeof label === "string" && label.trim().length > 0 && label.length <= 40 && !SECTION_CTRL_RE.test(label)
-      ? { label }
-      : null;
-  });
-}
-
-export function parseNavigation(value: unknown): ScreenNavigation | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const nav = value as Record<string, unknown>;
-  if (Object.keys(nav).sort().join() !== "default_section,section_query,sections" || typeof nav.section_query !== "string" || !/^[a-z][a-z0-9_-]{0,31}$/.test(nav.section_query) || RESERVED_SECTION_QUERIES.has(nav.section_query) || typeof nav.default_section !== "string" || !Array.isArray(nav.sections) || nav.sections.length < 1 || nav.sections.length > 8) return null;
-  const seen = new Set<string>();
-  const sections: ScreenSection[] = [];
-  for (const rawSection of nav.sections) {
-    if (!rawSection || typeof rawSection !== "object" || Array.isArray(rawSection)) return null;
-    const s = rawSection as Record<string, unknown>;
-    const keys = Object.keys(s);
-    if (!keys.includes("id") || !keys.includes("label") || keys.some((k) => k !== "id" && k !== "label" && k !== "i18n")) return null;
-    if (typeof s.id !== "string" || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(s.id) || seen.has(s.id)) return null;
-    seen.add(s.id);
-    if (typeof s.label !== "string" || s.label.trim().length === 0 || s.label.length > 40 || SECTION_CTRL_RE.test(s.label)) return null;
-    const i18n = parseSectionI18n(s.i18n);
-    if (i18n === null) return null;
-    sections.push(i18n ? { id: s.id, label: s.label, i18n } : { id: s.id, label: s.label });
-  }
-  if (!seen.has(nav.default_section)) return null;
-  return { section_query: nav.section_query, default_section: nav.default_section, sections };
-}
-export function parseMount(value: unknown, tag: string): MountReceipt | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const v = value as Record<string, unknown>;
-  const keySet = Object.keys(v);
-  const keysOk = ["bridge_nonce", "generation", "mount", "tag"].every(k => keySet.includes(k)) &&
-    keySet.every(k => ["bridge_nonce", "generation", "mount", "tag", "min_shell", "action_token", "tools", "media", "host_contract", "operations", "navigation", "display_scope_key", "display_session_key", "install_id", "context_id", "digest", "remote_images"].includes(k));
-  const minShell = v.min_shell;
-  const minShellOk = minShell === undefined || (typeof minShell === "string" && /^\d+\.\d+\.\d+$/.test(minShell));
-  const tools = v.tools;
-  const toolsOk = tools === undefined || (Array.isArray(tools) && tools.length <= 32 &&
-    new Set(tools).size === tools.length && tools.every(a => typeof a === "string" && TOOL_ALIAS.test(a)));
-  // `media` is a closed object when present: exactly
-  // {contract:"screen-media.v1", may:[1..4 distinct declared verbs]}.
-  const media = v.media;
-  const mediaOk = media === undefined || (typeof media === "object" && media !== null && !Array.isArray(media) &&
-    Object.keys(media as Record<string, unknown>).sort().join() === "contract,may" &&
-    (media as Record<string, unknown>).contract === SCREEN_MEDIA_V1 &&
-    Array.isArray((media as Record<string, unknown>).may) &&
-    ((media as Record<string, unknown>).may as unknown[]).length >= 1 &&
-    ((media as Record<string, unknown>).may as unknown[]).length <= 4 &&
-    new Set((media as Record<string, unknown>).may as unknown[]).size === ((media as Record<string, unknown>).may as unknown[]).length &&
-    ((media as Record<string, unknown>).may as unknown[]).every(m => isMediaVerb(m as string)));
-  const action = v.action_token;
-  const actionOk = action === null || action === undefined ||
-    (typeof action === "string" && /^[a-f0-9]{64}$/.test(action) && !v.mount?.toString().endsWith(action));
-  const records = v.host_contract === SCREEN_RECORDS_V1;
-  const recordsKeys = ["operations", "navigation", "display_scope_key", "display_session_key", "install_id", "context_id", "digest", "remote_images"];
-  const recordsOk = records ?
-    media === undefined && typeof action === "string" && Array.isArray(tools) && tools.length === 0 && Array.isArray(v.operations) && v.operations.length > 0 && v.operations.length <= 64 && new Set(v.operations).size === v.operations.length && v.operations.every(op => typeof op === "string" && RECORD_OPERATIONS.includes(op)) &&
-    (v.navigation === null || parseNavigation(v.navigation) !== null) && typeof v.display_session_key === "string" && /^[a-f0-9]{64}$/.test(v.display_session_key) &&
-    typeof v.install_id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(v.install_id) && typeof v.context_id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(v.context_id) && typeof v.digest === "string" && /^sha256:[a-f0-9]{64}$/.test(v.digest) && typeof v.display_scope_key === "string" && /^[a-f0-9]{64}$/.test(v.display_scope_key) &&
-    Array.isArray(v.remote_images) && v.remote_images.length <= 1 && v.remote_images.every(x => x === "instagram-cdn")
-    : v.host_contract === undefined && recordsKeys.every(k => v[k] === undefined);
-  if (!keysOk || !minShellOk || !toolsOk || !mediaOk || !recordsOk ||
-      typeof v.mount !== "string" || !/^\/api\/app-screen\/[a-f0-9]{64}$/.test(v.mount) ||
-      typeof v.bridge_nonce !== "string" || !/^[a-f0-9]{64}$/.test(v.bridge_nonce) ||
-      v.mount.endsWith(v.bridge_nonce) || v.tag !== tag || !actionOk ||
-      typeof v.generation !== "number" || !Number.isSafeInteger(v.generation) || v.generation < 0) return null;
-  return v as MountReceipt;
-}
-
-/**
- * The closed receive side every mounted frame shares (CAD-1006): source,
- * opaque-origin, single-init, tag/nonce/generation and the closed child
- * vocabulary are checked here and nowhere else. A subclass decides only
- * what a child's `ready` opts into and what is pushed after it. Teardown
- * precedes replacement.
- */
-export abstract class FrameChannel {
-  protected port: MessagePort | null = null;
-  protected ready = false;
-  protected closed = false;
-  private initialized = false;
-  private loads = 0;
-  constructor(protected source: Window, protected receipt: MountReceipt,
-    protected removeFrame: () => void, protected failed: () => void, private onReady: () => void) {}
-  /** The child's one `ready`: record its opt-in, or refuse it (return false closes). */
-  protected abstract accept(ready: Extract<ChildToHost, { op: "ready" }>): boolean;
-  /** Send the negotiated shape (called once after `ready`). */
-  protected abstract send(): void;
-  /** A screen.v2 `asset` request (only after `ready`). A frame kind that has
-   *  no image channel refuses it: the default closes the port. */
-  protected asset(_ref: string): void { this.close(true); }
-  /** screen.v2 `call` / `slot` / `tool` ops: a frame kind with no action
-   *  host closes. */
-  protected call(_request: CallRequest): void { this.close(true); }
-  protected slot(_request: SlotRequest): void { this.close(true); }
-  protected tool(_request: ToolRequest): void { this.close(true); }
-  protected recordsRights(): readonly string[] | undefined { return undefined; }
-  /** CAD-1777 — whether this frame may use the host's local drawer UI verbs,
-   *  and which of them. Only the screen channel can ever say yes; a
-   *  primary admits both, a drawer frame only `close`. */
-  protected drawerCapable(): boolean | readonly ScreenDrawerVerb[] { return false; }
-  protected textAssistCapable(): boolean { return false; }
-  /** Opaque state is ignored unless this frame kind explicitly understands it. */
-  protected state(_data: string): void {}
-  /** screen.v2 unsaved-edit leave warning hint: a frame kind without it closes. */
-  protected leave(_unsaved: boolean): void { this.close(true); }
-  protected whatsappCompose(_conversationId: string | null, _provider?: WhatsAppComposeProvider): void { this.close(true); }
-  protected whatsappReplyLayout(_nomination: number, _bounds: WhatsAppReplyBounds | null): void { this.close(true); }
-  protected whatsappReplyInsetReady(_nomination: number, _seq: number, _px: number): void { this.close(true); }
-  protected whatsappMedia(_request: WhatsAppMediaRequest): void { this.close(true); }
-  protected whatsappMediaTranscribe(_request: WhatsAppMediaTranscribeRequest): void { this.close(true); }
-  protected whatsappPdfPreview(_conversationId: string, _messageId: string, _provider?: WhatsAppComposeProvider): void { this.close(true); }
-  protected whatsappThreadUnread(_conversationId: string, _provider: WhatsAppComposeProvider, _unread: boolean): void { this.close(true); }
-  /** screen.v2 host-mediated audio capture/upload: a frame kind without it closes. */
-  protected audio(_request: AudioRequest): void { this.close(true); }
-  protected audioSession(_request: AudioSessionRequest): void { this.close(true); }
-  receive(event: Pick<MessageEvent, "origin" | "source" | "data" | "ports">): void {
-    if (this.closed || event.source !== this.source) return;
-    if (event.origin !== "null") {
-      event.ports.forEach(p => p.close()); this.close(true); return;
-    }
-    const init = parseInit(event.data);
-    if (!init || init.tag !== this.receipt.tag || init.bridge_nonce !== this.receipt.bridge_nonce ||
-        init.generation !== this.receipt.generation || event.ports.length !== 1 || this.initialized) {
-      event.ports.forEach(p => p.close()); this.close(true); return;
-    }
-    this.initialized = true;
-    this.port = event.ports[0];
-    this.port.onmessage = event => {
-      if (this.closed) return;
-      const child = parseChild(event.data, this.recordsRights(), this.drawerCapable(), this.textAssistCapable());
-      if (!child || child.op === "state" && !this.ready) {
-        console.warn("screen frame closed: protocol violation (unparsable or early message)");
-        this.close(true); return;
-      }
-      if (child.op === "ready") {
-        if (this.ready || !this.accept(child)) { this.close(true); return; }
-        this.ready = true;
-        this.send();
-        if (!this.closed) this.onReady();
-      }
-      if (child.op === "asset") {
-        if (!this.ready) { this.close(true); return; }
-        this.asset(child.ref);
-      }
-      if (child.op === "leave") {
-        if (!this.ready) { this.close(true); return; }
-        this.leave(child.unsaved);
-      }
-      if (child.op === "audio") {
-        if (!this.ready) { this.close(true); return; }
-        this.audio(child);
-      }
-      if (child.op === "audio-session") {
-        if (!this.ready) { this.close(true); return; }
-        this.audioSession(child);
-      }
-      if (child.op === "whatsapp-compose") {
-        if (!this.ready) { this.close(true); return; }
-        this.whatsappCompose(child.conversation_id, child.provider);
-      }
-      if (child.op === "whatsapp-reply-layout") {
-        if (!this.ready) { this.close(true); return; }
-        this.whatsappReplyLayout(child.nomination, child.bounds);
-      }
-      if (child.op === "whatsapp-reply-inset-ready") {
-        if (!this.ready) { this.close(true); return; }
-        this.whatsappReplyInsetReady(child.nomination, child.seq, child.px);
-      }
-      if (child.op === "whatsapp-media") {
-        if (!this.ready) { this.close(true); return; }
-        this.whatsappMedia(child);
-      }
-      if (child.op === "whatsapp-media-transcribe") {
-        if (!this.ready) { this.close(true); return; }
-        this.whatsappMediaTranscribe(child);
-      }
-      if (child.op === "whatsapp-pdf-preview") {
-        if (!this.ready) { this.close(true); return; }
-        this.whatsappPdfPreview(child.conversation_id, child.message_id, child.provider);
-      }
-      if (child.op === "whatsapp-thread-unread") {
-        if (!this.ready) { this.close(true); return; }
-        this.whatsappThreadUnread(child.conversation_id, child.provider, child.unread);
-      }
-      if (child.op === "call" || child.op === "slot" || child.op === "tool") {
-        if (!this.ready) { this.close(true); return; }
-        if (child.op === "call") this.call(child);
-        else if (child.op === "slot") this.slot(child);
-        else this.tool(child);
-      }
-      if (child.op === "state") this.state(child.data);
-      // No local draft content is persisted.
-    };
-    this.port.onmessageerror = () => this.close(true);
-    this.port.start();
-  }
-  load(): void { if (++this.loads > 1) this.close(true); }
-  close(report = false): void {
-    if (this.closed) return;
-    this.closed = true;
-    if (this.port) { this.port.onmessage = null; this.port.onmessageerror = null; this.port.close(); }
-    this.port = null;
-    this.removeFrame();
-    if (report) this.failed();
-  }
-}
-
-/** Each instance owns one frame generation. Teardown precedes replacement. */
-/** Verbs whose planner runs against the consumed mount receipt: the original download and
- *  the social publish relays send the host-held action token, never a frame-supplied credential. */
-const RECEIPT_TOKEN_VERBS: readonly string[] = [ORIGINAL_DOWNLOAD_VERB, "publish.draft.confirm", "publish.draft.schedule"];
-
-export function admitsWhatsAppComposer(receipt: MountReceipt): boolean {
-  return receipt.tag === "waba" && receipt.host_contract === SCREEN_RECORDS_V1 && !!receipt.action_token &&
-    ["whatsapp.conversations.show", "whatsapp.reply.prepare", "whatsapp.reply.send", "whatsapp.reply.status"].every(verb => receipt.operations?.includes(verb));
-}
-
-export function admitsWhatsAppMediaDownload(receipt: MountReceipt): boolean {
-  return receipt.tag === "waba" && receipt.host_contract === SCREEN_RECORDS_V1 && !!receipt.action_token &&
-    !!receipt.operations?.includes("whatsapp.messages");
-}
-
-const WHATSAPP_MEDIA_FALLBACK_FILENAMES: Readonly<Record<string, string>> = {
-  "image/jpeg": "whatsapp-image.jpg",
-  "image/png": "whatsapp-image.png",
-  "image/webp": "whatsapp-image.webp",
-  "video/mp4": "whatsapp-video.mp4",
-  "video/webm": "whatsapp-video.webm",
-  "video/3gpp": "whatsapp-video.3gp",
-  "video/quicktime": "whatsapp-video.mov",
-  "audio/mpeg": "whatsapp-audio.mp3",
-  "audio/ogg": "whatsapp-audio.ogg",
-  "audio/mp4": "whatsapp-audio.m4a",
-  "audio/aac": "whatsapp-audio.aac",
-  "audio/wav": "whatsapp-audio.wav",
-  "audio/webm": "whatsapp-audio.webm",
-  "application/pdf": "whatsapp-document.pdf",
-  "text/plain": "whatsapp-document.txt",
-  "text/csv": "whatsapp-document.csv",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "whatsapp-document.docx",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "whatsapp-document.xlsx",
-  "application/vnd.openxmlformats-officedocument.presentationml.presentation": "whatsapp-document.pptx",
-};
-
-function fallbackWhatsAppMediaFileName(mimeType: string): string {
-  return WHATSAPP_MEDIA_FALLBACK_FILENAMES[mimeType] ?? "whatsapp-media.bin";
-}
 
 export class ScreenChannel extends FrameChannel {
   /** Set once, by the child's `ready`: the PUSH shape it negotiated. */
