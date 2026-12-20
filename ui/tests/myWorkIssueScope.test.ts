@@ -29,6 +29,8 @@ const blockers = JSON.parse(require<{ readFileSync(path: string, encoding: strin
 let linked = blockers;
 const movedTarget = createEventSignal();
 let rejectDetail = false;
+let holdSource = false;
+let finishSource: ((value: Response) => void) | undefined;
 const batchFlushed = createEventSignal();
 const reconciled = createEventSignal();
 let finishDetail: ((value: Response) => void) | undefined;
@@ -43,9 +45,11 @@ const ticket = (id: string, project: string, blocked_by: unknown[] = []) => ({
 });
 let personalTitle = "My task";
 const archived = ["alpha", "beta"].map((key) => ({ key, prefix: key.toUpperCase(), components: [], repos: [], archived: true }));
-const beta = (Promise as unknown as {
+// The test runtime supports withResolvers ahead of the UI's TypeScript lib.
+const Deferred = Promise as unknown as {
   withResolvers<T>(): { promise: Promise<T>; resolve: (value: T) => void };
-}).withResolvers<Response>();
+};
+const beta = Deferred.withResolvers<Response>();
 let holdBeta = true;
 let hosted = false;
 let healthReads = 0;
@@ -86,8 +90,16 @@ globalThis.fetch = async (input, init) => {
       batchFlushed.emit();
       return Response.json({}, { status: 404 });
     case "/api/issues/CAD-22":
-      if (linked[0].project === "reassigned" || rejectDetail) movedTarget.emit();
-      if (rejectDetail) return Response.json({ error: "unavailable" }, { status: 503 });
+      if (holdSource) {
+        const source = Deferred.withResolvers<Response>();
+        finishSource = source.resolve;
+        movedTarget.emit();
+        return source.promise;
+      }
+      if (rejectDetail) {
+        movedTarget.emit();
+        return Response.json({ error: "unavailable" }, { status: 503 });
+      }
       return json(ticket("CAD-22", "cadence", linked));
     case "/api/issues/ALPHA-7": return json(ticket("ALPHA-7", "alpha"));
     case "/api/issues/OPS-3":
@@ -262,16 +274,47 @@ async function run() {
         const event = JSON.stringify({ op: "upsert", id: moved.id, issue: moved });
         stream.enqueue(new TextEncoder().encode(`event: issue\ndata: ${event}\n\n`));
       });
-      await movedTarget.wait(React.act, "a target-only live frame refreshes the source");
     };
     await React.act(async () => {
       stream.enqueue(new TextEncoder().encode('event: hello\ndata: {"entities":true}\n\n'));
     });
+    holdSource = true;
     await moveTarget("reassigned");
+    const unresolved = () => Array.from(document.querySelectorAll("button")).some((el) => el.textContent === "OPS-3");
+    assertCondition(unresolved() && !document.querySelector(`a[href="${destination}"]`), "move retires href before the batch");
+    await movedTarget.wait(React.act, "a target-only live frame refreshes the source");
+    assertCondition(unresolved(), "pending source read cannot restore the old href");
+    const settleSource = async () => {
+      const finish = finishSource;
+      assertCondition(finish, "source revalidation started");
+      finishSource = undefined;
+      await React.act(async () => finish(json(ticket("CAD-22", "cadence", linked))));
+    };
+    await settleSource();
     assertCondition(document.querySelector('a[href="/projects/reassigned/issues/OPS-3"]'), "live detail replaces the link");
+
+    await go("/projects/alpha/issues/ALPHA-7");
+    const unsubscribe = resources.issue("LIVE-1").subscribe(() => {});
+    try {
+      await moveTarget("relocated");
+      await React.act(async () => {
+        stream.enqueue(new TextEncoder().encode('event: issue\ndata: {"op":"delete","id":"LIVE-1"}\n\n'));
+      });
+      await batchFlushed.wait(React.act, "move batch flushed while source is off screen");
+      assertCondition(!finishSource, "retiring a cached href does not fetch a hidden source");
+    } finally {
+      unsubscribe();
+    }
+    await go("/projects/cadence/issues/CAD-22");
+    await movedTarget.wait(React.act, "returning to the cached source starts its own revalidation");
+    assertCondition(unresolved() && !document.querySelector('a[href="/projects/reassigned/issues/OPS-3"]'), "Back cannot expose a moved target during revalidation");
+    await settleSource();
+    holdSource = false;
+    assertCondition(document.querySelector('a[href="/projects/relocated/issues/OPS-3"]'), "returned detail restores the authoritative URL");
     rejectDetail = true;
     await moveTarget("operations");
-    assertCondition(!document.querySelector('a[href="/projects/reassigned/issues/OPS-3"]'), "failed revalidation retires the old project URL");
+    await movedTarget.wait(React.act, "failed detail refresh finishes");
+    assertCondition(!document.querySelector('a[href="/projects/relocated/issues/OPS-3"]'), "failed revalidation retires the old project URL");
     assertCondition(Array.from(document.querySelectorAll("button")).some((el) => el.textContent === "OPS-3"), "stale relation requires a fresh ID lookup");
     rejectDetail = false;
     await click('[aria-label="Refresh board"]');
