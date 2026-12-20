@@ -178,8 +178,8 @@ async function main() {
   const root = createRoot(container);
   const toasts: string[] = [];
   const changes: boolean[] = [];
-
-  await act(async () => {
+  let retries = 0;
+  const renderWork = (state: ResourceState<IssueCard[]>) => act(async () => {
     root.render(
       React.createElement(
         LocaleProvider,
@@ -188,13 +188,29 @@ async function main() {
           project: "alpha",
           block: null,
           hosted: false,
-          openIssuesCount: 3,
+          archiveWork: { state, retry: () => { retries++; } },
           onLifecycleChange: (next) => changes.push(next.archived),
           onToast: (text: string) => toasts.push(text),
         }),
       ),
     );
   });
+
+  const archiveButton = () => Array.from(container.querySelectorAll("button")).find((b) =>
+    b.textContent?.includes("Archive project"),
+  );
+  await renderWork({ data: null, status: "loading", error: null, inFlight: true, asOf: null });
+  await settle(() => assert(archiveButton()?.disabled, "pending counts cannot silently allow archive"));
+  await renderWork({ data: null, status: "failed", error: "offline", inFlight: false, asOf: null });
+  assert(archiveButton()?.disabled, "missing counts cannot silently allow archive");
+  const retry = container.querySelector<HTMLButtonElement>('[role="alert"] button');
+  assert(retry, "failed work offers retry");
+  await act(async () => retry.click());
+  assert(retries === 1, "retry requests fresh work");
+  const data = ["doing", "review", "todo", "done", "dropped"].map((status, i) =>
+    ({ id: `A-${i}`, project: "alpha", status }) as IssueCard);
+  const loaded: ResourceState<IssueCard[]> = { data, status: "ok", error: null, inFlight: false, asOf: Date.now() };
+  await renderWork(loaded);
 
   await settle(() => {
     assert(
@@ -207,9 +223,7 @@ async function main() {
     );
   });
 
-  const startBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-    b.textContent?.includes("Archive project"),
-  );
+  const startBtn = archiveButton();
   assert(startBtn, "expected Archive project button");
   await act(async () => {
     startBtn.click();
@@ -238,6 +252,10 @@ async function main() {
     confirmInput.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
   });
   assert(confirmBtn()?.disabled === false, "Confirm archive must enable on exact match");
+  await renderWork({ ...loaded, status: "stale", error: "refresh failed" });
+  assert(confirmBtn()?.disabled, "failed refresh blocks an already open confirmation");
+  await renderWork(loaded);
+  assert(confirmBtn()?.disabled === false, "successful retry restores confirmation");
   await act(async () => {
     confirmBtn()!.click();
   });

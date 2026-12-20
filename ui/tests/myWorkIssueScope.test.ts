@@ -25,6 +25,11 @@ const card = {
 };
 const catalog: string[] = [];
 let personalTitle = "My task";
+const archived = ["alpha", "beta"].map((key) => ({ key, prefix: key.toUpperCase(), components: [], repos: [], archived: true }));
+const beta = (Promise as unknown as {
+  withResolvers<T>(): { promise: Promise<T>; resolve: (value: T) => void };
+}).withResolvers<Response>();
+let holdBeta = true;
 let stream: ReadableStreamDefaultController<Uint8Array>;
 const json = (value: unknown) => Response.json(value);
 globalThis.fetch = async (input, init) => {
@@ -38,7 +43,16 @@ globalThis.fetch = async (input, init) => {
       owner: "operator", issues: [{ ...card, id: "CAD-2", title: personalTitle }], total: 1, next_cursor: null,
       counts: { active: 1, done: 0, dropped: 0, all: 1 }, status_counts: { doing: 1 }, projects: ["cadence"],
     });
-    case "/api/issues": catalog.push(url.search); return json({ issues: [card] });
+    case "/api/issues": {
+      catalog.push(url.search);
+      const project = url.searchParams.get("project");
+      if (url.searchParams.has("archived")) {
+        if (project === "beta" && holdBeta) return beta.promise;
+        return json({ issues: [{ ...card, project, title: `${project} task` }] });
+      }
+      return json({ issues: project && project !== card.project ? [] : [card] });
+    }
+    case "/api/issues/OTHER-1": return Response.json({ error: "offline" }, { status: 503 });
     case "/api/threads/master": return json({ thread: null, entries: [], more_before: false });
     case "/api/overview": return json({ needs_me: [], projects: [], drift: {}, github: { state: "ok" }, daemon: { reachable: true } });
     case "/api/apps": return json({ apps: [] });
@@ -56,7 +70,8 @@ globalThis.fetch = async (input, init) => {
     });
     case "/api/wiki/ls": return json({ path: "", kind: "dir", entries: [] });
     case "/api/milestones": return json({ milestones: [] });
-    case "/api/projects": return json({ projects: [{ key: "cadence", prefix: "CAD", components: [], repos: [] }] });
+    case "/api/projects": return json({ projects: url.searchParams.has("archived")
+      ? archived : [{ key: "cadence", prefix: "CAD", components: [], repos: [] }] });
     case "/api/agents": return json({ agents: [], by_issue: {}, daemon: "reachable" });
     case "/api/health": return json({ daemon: "reachable" });
     case "/api/update/banner": return json(null);
@@ -105,7 +120,8 @@ async function run() {
 
     const go = (path: string) => React.act(async () => navigate(path));
     catalog.length = 0;
-    for (const path of ["/", "/settings", "/wiki", "/apps", "/projects/cadence/timeline", "/projects?archived=1"]) {
+    for (const path of ["/", "/settings", "/wiki", "/apps", "/projects/cadence/timeline",
+      "/projects/cadence/settings?tab=team", "/projects?archived=1"]) {
       await go(path);
       await click('[aria-label="Refresh board"]');
       await React.act(async () => cache.invalidate("issues"));
@@ -126,6 +142,13 @@ async function run() {
     await go("/projects/cadence");
     assertEqual(catalog.at(-1), "?project=cadence", "a project summary reads only its own work");
     assertCondition(document.querySelector(".project-focus-title")?.textContent === card.title, "project summary shows the ticket");
+    await go("/projects/cadence?issue=OTHER-1");
+    assertCondition(document.body.textContent?.includes("Could not load this item"), "cross-project detail failed");
+    assertCondition(!document.querySelector('a[href="/projects/cadence/issues/OTHER-1"]'), "unrelated project cannot supply the issue link");
+    await go("/projects/cadence/settings?tab=team");
+    catalog.length = 0;
+    await go("/projects/cadence/settings?tab=review");
+    assertEqual(catalog.join(","), "?project=cadence", "native Review falls back to General and resumes project reads");
     await go("/projects/cadence/settings");
     catalog.length = 0;
     await click('[aria-label="Refresh board"]');
@@ -133,6 +156,20 @@ async function run() {
     assertCondition(document.body.textContent?.includes("1 open issues remain"), "the archive warning counts active tickets");
     await go("/projects");
     assertEqual(catalog.at(-1), "", "the workspace summary restores all projects");
+
+    await go("/projects/alpha");
+    const focus = () => document.querySelector(".project-focus-title")?.textContent;
+    assertEqual(focus(), "alpha task", "archived project A loaded");
+    catalog.length = 0;
+    await go("/projects/beta/timeline");
+    assertEqual(catalog.length, 0, "archived timeline defers the list");
+    await go("/projects/beta");
+    assertCondition(catalog.includes("?project=beta&archived=1") && !focus(), "delayed B cannot show the prior archive");
+    await React.act(async () => beta.resolve(Response.json({ error: "offline" }, { status: 503 })));
+    assertCondition(document.body.textContent?.includes("Project work could not be loaded"), "B shows its own failure");
+    holdBeta = false;
+    await click('[role="alert"] button');
+    assertEqual(focus(), "beta task", "retry loads B's work");
   } finally {
     await React.act(async () => root.unmount());
     await win.happyDOM.close();

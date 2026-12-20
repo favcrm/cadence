@@ -164,13 +164,15 @@ export default function App() {
 
 // Only route-owned reads belong here. Search, Home cards and canvas subscribe
 // independently; the workspace refresh also follows those observers.
-function routeIssueScope(route: Route): "none" | "project" | "workspace" {
+function routeIssueScope(route: Route, hosted: boolean): "none" | "project" | "workspace" {
   if (route.screen === "issue" || route.screen === "agents" || route.screen === "threads") return "workspace";
   if (route.screen !== "projects" || route.archived) return "none";
   switch (route.section) {
+    case "settings":
+      // Only General shows the archive warning. Native Review falls back to General.
+      return route.settingsTab === "team" || (hosted && route.settingsTab === "review") ? "none" : "project";
     case "overview":
     case "issues":
-    case "settings": // Open work count for archive confirmation.
     case "milestones":
       return route.slug === null ? "workspace" : "project";
     case "plan":
@@ -180,6 +182,10 @@ function routeIssueScope(route: Route): "none" | "project" | "workspace" {
       return "none";
   }
 }
+
+const pendingArchive: ResourceState<IssueCard[]> = {
+  status: "loading", data: null, error: null, inFlight: true, asOf: null,
+};
 
 /** All private routes, subscriptions and effects live below read admission. */
 function Workspace({ meta, recheck, subscribeVerifiedTick }: {
@@ -227,7 +233,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const [query, setQuery] = useState("");
   // Per-resource state (lib/cache.ts): loading, failed and empty stay
   // distinct, and a failed refresh keeps the last good payload as stale.
-  const issueScope = routeIssueScope(route);
+  const issueScope = routeIssueScope(route, hostedBoard);
   const boardProject = issueScope === "project" && route.screen === "projects" ? route.slug : null;
   const issueList = useMemo(() => boardProject === null ? resources.issues : resources.projectIssues(boardProject), [boardProject]);
   const routeIssues = issueScope === "none" ? null : issueList;
@@ -367,13 +373,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     loading: boolean;
     error: string | null;
   }>({ supported: true, projects: null, loading: false, error: null });
-  const [archivedIssuesState, setArchivedIssuesState] = useState<ResourceState<IssueCard[]>>({
-    status: "loading",
-    data: null,
-    error: null,
-    inFlight: false,
-    asOf: null,
-  });
+  const [archive, setArchive] = useState<{ project: string; state: ResourceState<IssueCard[]> } | null>(null);
 
   const onProjectsIndex = route.screen === "projects" && route.slug === null && route.section === "overview";
   const viewedProjectSlug =
@@ -423,41 +423,40 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     viewedProjectMissingFromActive &&
     (archivedProjectsState.projects?.some((p) => p.key === viewedProjectSlug) ?? false);
 
-  const needsArchivedIssues = viewedProjectArchived && issueScope !== "none";
+  // Settings shows Restore, not an open-work count, for archived projects.
+  const archiveProject = viewedProjectArchived && issueScope !== "none" &&
+    !(route.screen === "projects" && route.section === "settings") ? viewedProjectSlug : null;
+  const archivedIssuesState = archive?.project === archiveProject ? archive.state : pendingArchive;
   useEffect(() => {
-    if (!needsArchivedIssues || !viewedProjectSlug) return;
+    if (!archiveProject) return;
     let active = true;
-    setArchivedIssuesState((prev) => ({
-      ...prev,
-      status: prev.data ? prev.status : "loading",
-      inFlight: true,
-      error: null,
+    setArchive((prev) => ({
+      project: archiveProject,
+      state: prev?.project === archiveProject && prev.state.data
+        ? { ...prev.state, inFlight: true }
+        : pendingArchive,
     }));
-    api
-      .archivedProjectIssues(viewedProjectSlug)
-      .then((res) => {
-        if (!active) return;
-        setArchivedIssuesState({
-          status: res.issues.length === 0 ? "empty" : "ok",
-          data: res.issues,
-          error: null,
-          inFlight: false,
-          asOf: Date.now(),
-        });
-      })
-      .catch((e: unknown) => {
-        if (!active) return;
-        setArchivedIssuesState((prev) => ({
-          ...prev,
-          status: prev.data ? prev.status : "failed",
-          inFlight: false,
-          error: e instanceof Error ? e.message : "Could not load archived issues",
-        }));
+    api.archivedProjectIssues(archiveProject).then(({ issues }) => {
+      if (!active) return;
+      setArchive({
+        project: archiveProject,
+        state: { status: issues.length ? "ok" : "empty", data: issues, error: null, inFlight: false, asOf: Date.now() },
       });
-    return () => {
-      active = false;
-    };
-  }, [needsArchivedIssues, viewedProjectSlug, lifecycleVersion]);
+    }).catch((e: unknown) => {
+      if (!active) return;
+      setArchive((prev) => {
+        const state = prev?.project === archiveProject ? prev.state : pendingArchive;
+        return {
+          project: archiveProject,
+          state: {
+            ...state, status: state.data ? "stale" : "failed", inFlight: false,
+            error: e instanceof Error ? e.message : "Could not load archived issues",
+          },
+        };
+      });
+    });
+    return () => { active = false; };
+  }, [archiveProject, lifecycleVersion]);
 
   const viewedProjectPolicyResource = useMemo(
     () => (hostedBoard && viewedProjectSlug ? resources.projectPolicy(viewedProjectSlug) : null),
@@ -1316,7 +1315,9 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             const fromDetail = detailState?.data?.id === openId ? detailState.data.project : null;
             const fromCard = personalState?.data?.issues.find((row) => row.id === openId)?.project
               ?? issues.find((i) => i.id === openId)?.project ?? null;
-            const key = fromDetail ?? fromCard ?? (project !== "all" ? project : null);
+            // A deep link can select a ticket outside the current project.
+            const fromDecision = decision && homeNeedIssueId(decision.need) === openId ? decision.need.project : null;
+            const key = fromDetail ?? fromCard ?? fromDecision;
             return {
               href: key ? issuePath(key, openId) : null,
               projectRepos: key ? projects.find((p) => p.key === key)?.repos ?? null : null,

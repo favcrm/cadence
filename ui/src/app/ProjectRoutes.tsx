@@ -225,15 +225,7 @@ export function ProjectRoutes({
               ...(nextTab !== "general" ? { settingsTab: nextTab } : {}),
             })
           }
-          openIssuesCount={
-            issues.filter(
-              (card) =>
-                card.project === route.slug &&
-                card.status !== "done" &&
-                card.status !== "dropped" &&
-                !card.container,
-            ).length
-          }
+          archiveWork={{ state: issuesState, retry: retryIssues }}
           onLifecycleChange={handleLifecycleChange}
           onToast={(text) => say("ok", text)}
         />

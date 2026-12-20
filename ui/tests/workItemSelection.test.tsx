@@ -83,6 +83,7 @@ async function main() {
     subject: { kind: "issue", id: "D-9" },
   };
   let overviewRows: unknown[] = [planRow, ideaRow];
+  let failPlanRead = true;
   let planGate: (() => void) | null = null;
   const posts: { path: string; body: any }[] = [];
 
@@ -104,6 +105,7 @@ async function main() {
     if (path === "/api/issues") {
       return json({ issues: Object.values(issues).map((issue) => ({ ...issue, counts: { comments: 0, artifacts: 0, refs: 0 } })) });
     }
+    if (path === "/api/issues/D-1" && failPlanRead) return json({ error: "offline" }, 503);
     const issue = /^\/api\/issues\/([\w-]+)$/.exec(path);
     if (issue && issues[issue[1]]) return json(issues[issue[1]]);
     const lane = /^\/api\/issues\/([\w-]+)\/lane$/.exec(path);
@@ -180,6 +182,12 @@ async function main() {
 
   // 1. Keyboard dismissal returns focus to the opening card, never <body>.
   const review = await openPlan();
+  const planDrawer = drawer("review")!;
+  assert(planDrawer.textContent?.includes("Could not load this item"), "failed detail shows recovery");
+  assert(planDrawer.querySelector('a[href="/projects/demo/issues/D-1"]'), "the selected decision supplies its project on failure");
+  failPlanRead = false;
+  await click(labelled(planDrawer, "Retry"));
+  await settle(() => assert(!planDrawer.textContent?.includes("Could not load this item"), "retry restores detail"));
   await click(labelled(drawer("review")!, "Not now"));
   await settle(() => assert(document.querySelector("[data-drawer]") === null, "Not now closes the shared detail"));
   await waitForFocus(review);

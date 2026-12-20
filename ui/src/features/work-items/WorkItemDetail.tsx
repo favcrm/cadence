@@ -112,6 +112,7 @@ export default function WorkItemDetail(props: WorkItemDetailProps) {
         <OverviewPanel
           id={id}
           facts={facts}
+          hasIssueLink={!!href}
           detail={known ? detail : null}
           readState={readState}
           onRetry={onRetry}
@@ -194,7 +195,7 @@ function Pills({ facts }: { facts: WorkItemFacts }) {
   );
 }
 
-function ReadState({ readState, onRetry }: { readState?: ResourceState<IssueDetail> | null; onRetry?: () => void }) {
+function ReadState({ readState, onRetry, hasIssueLink }: { readState?: ResourceState<IssueDetail> | null; onRetry?: () => void; hasIssueLink: boolean }) {
   const { t } = useLocale();
   if (!readState) return null;
   if (readState.inFlight) {
@@ -222,7 +223,7 @@ function ReadState({ readState, onRetry }: { readState?: ResourceState<IssueDeta
             : `${t("Could not load this item")}: ${readState.error}`}
         </p>
         {onRetry && <Button className="mt-2" size="sm" onClick={onRetry}>{t("Retry")}</Button>}
-        <p className="mt-2 m-0 dim">{t("The full issue link below still works while project access allows.")}</p>
+        {hasIssueLink && <p className="mt-2 m-0 dim">{t("The full issue link below still works while project access allows.")}</p>}
       </div>
     );
   }
@@ -244,6 +245,7 @@ function Fact({ label, value }: { label: string; value: string | null }) {
 function OverviewPanel({
   id,
   facts,
+  hasIssueLink,
   detail,
   readState,
   onRetry,
@@ -257,6 +259,7 @@ function OverviewPanel({
 }: {
   id: string;
   facts: WorkItemFacts;
+  hasIssueLink: boolean;
   detail: IssueDetail | null;
   readState?: ResourceState<IssueDetail> | null;
   onRetry?: () => void;
@@ -318,7 +321,7 @@ function OverviewPanel({
         />
       )}
 
-      <ReadState readState={readState} onRetry={onRetry} />
+      <ReadState readState={readState} onRetry={onRetry} hasIssueLink={hasIssueLink} />
 
       <section className="grid gap-2" aria-label={t("Recorded details")}>
         <h4 className="rv-h">{t("What this item records")}</h4>

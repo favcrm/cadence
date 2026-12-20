@@ -437,6 +437,10 @@ async function main() {
           block: "Only the operator can change who can see a project — this session is not the operator's.",
           sessionBlock: null,
           hosted: true,
+          archiveWork: {
+            state: { data: [], status: "empty", error: null, inFlight: false, asOf: Date.now() },
+            retry: () => { throw new Error("Unexpected retry for loaded work"); },
+          },
           onToast: () => {},
         }),
       ),
