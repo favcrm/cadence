@@ -91,6 +91,10 @@ globalThis.fetch = async (input, init) => {
       if (q === "BAD-1") return json({ issues: [card] });
       if (q === "DENY-1") return Response.json({}, { status: 403 });
       if (q === "CAD-1") return Response.json({}, { status: 404 });
+      if (q === "CAD — 1" && !omitWorkspaceCard) return json({
+        issues: [{ id: card.id, project: card.project, title: card.title, status: card.status, container: false }],
+        more: false, ambiguous: false,
+      });
       if (q === lookup.query && !deleted) return json(lookup.response);
       return json({ issues: [], more: false, ambiguous: false });
     }

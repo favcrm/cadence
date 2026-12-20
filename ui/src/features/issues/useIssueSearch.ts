@@ -76,13 +76,6 @@ export function useIssueSearch(catalog: Resource<IssueCard[]>, query: string) {
     [snapshot, local, legacy, query]);
   const [answer, setAnswer] = useState<{ request: { query: string }; result: Results | null } | null>(null);
 
-  // An overlapping list may have been captured before this search. Completion
-  // order proves nothing; wait for a later list read before borrowing it again.
-  const overlapping = !legacy && !!snapshot?.inFlight;
-  useEffect(() => {
-    if (overlapping) catalog.markInvalid();
-  }, [catalog, overlapping]);
-
   useEffect(() => {
     if (!active) setLegacy(false);
     else if (legacy && !local && !snapshot?.inFlight && !snapshot?.error) void catalog.revalidate();
@@ -96,10 +89,17 @@ export function useIssueSearch(catalog: Resource<IssueCard[]>, query: string) {
     if (catalog.get() !== snapshot) return;
     const controller = new AbortController();
     const { signal } = controller;
+    const finish = (result: Results | null) => {
+      if (signal.aborted || catalog.get() !== snapshot) return;
+      // The overlapping list was requested first. Its late arrival must not
+      // supersede this search (including a refusal) until another list read.
+      if (snapshot?.inFlight) catalog.invalidatePendingSnapshot();
+      setAnswer({ request, result });
+    };
     const run = async () => {
       try {
         const result = await get<Results>(`/api/issue-search?q=${encodeURIComponent(request.query)}`, signal);
-        if (!signal.aborted) setAnswer({ request, result: valid(result) ? result : null });
+        finish(valid(result) ? result : null);
       } catch (error) {
         if (signal.aborted) return;
         // Only older boards without this route may load the original workspace list.
@@ -107,7 +107,7 @@ export function useIssueSearch(catalog: Resource<IssueCard[]>, query: string) {
           setLegacy(true);
           // Retry once on entry, even if another screen's last list read failed.
           void catalog.revalidate();
-        } else setAnswer({ request, result: null });
+        } else finish(null);
       }
     };
     const immediate = separatedId.test(request.query) || compactId.test(request.query);

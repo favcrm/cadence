@@ -146,6 +146,12 @@ export class Resource<T> {
     if (this.watchers?.size) this.set({});
   }
 
+  /** An overlapping, newer read won. The pending snapshot is already
+   * ineligible; keep it so on settlement without interrupting that reader. */
+  invalidatePendingSnapshot(): void {
+    if (this.state.inFlight) this.invalid = true;
+  }
+
   /** Whether any component is subscribed. */
   observed = (): boolean => this.listeners.size > 0;
 
