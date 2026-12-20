@@ -3,6 +3,7 @@ import type * as ClientModule from "react-dom/client";
 import type * as LocaleModule from "../src/lib/locale";
 import type * as AppModule from "../src/App";
 import type * as LocationModule from "../src/lib/useLocation";
+import type * as ResourcesModule from "../src/lib/resources";
 import { assertCondition, assertEqual, installHostedDom } from "./hostedDom.fixture";
 import { streamFixture } from "./streamFixture";
 
@@ -14,6 +15,7 @@ const { createRoot } = require<typeof ClientModule>("react-dom/client");
 const { LocaleProvider } = require<typeof LocaleModule>("../src/lib/locale");
 const App = require<typeof AppModule>("../src/App").default;
 const { navigate } = require<typeof LocationModule>("../src/lib/useLocation");
+const { cache } = require<typeof ResourcesModule>("../src/lib/resources");
 
 const card = {
   id: "CAD-1", project: "cadence", title: "Catalog task", status: "doing", priority: "P2",
@@ -64,21 +66,25 @@ async function run() {
     await click(".header-search-icon");
     assertEqual(catalog.length, 1, "search loads the catalog on demand");
     assertEqual(catalog[0], "", "search is workspace-wide");
+    await React.act(async () => cache.invalidate("issues"));
+    assertEqual(catalog.length, 2, "project changes refresh the catalog while search is open");
     await click(".header-search-scrim");
+    await React.act(async () => cache.invalidate("issues"));
+    assertEqual(catalog.length, 2, "closing search releases the last catalog subscription");
     personalTitle = "Live task";
     await React.act(async () => {
       stream.enqueue(new TextEncoder().encode('event: hello\ndata: {"entities":true}\n\nevent: issue\ndata: {"op":"delete","id":"CAD-1"}\n\n'));
     });
     expectQueue();
     await click('[aria-label="Refresh board"]');
-    assertEqual(catalog.length, 1, "a closed search does not require a catalog read");
+    assertEqual(catalog.length, 2, "a closed search does not require a catalog read");
 
     await React.act(async () => navigate("/projects/cadence/issues"));
     assertEqual(catalog.at(-1), "?project=cadence", "project navigation fetches its own list");
     await React.act(async () => navigate("/my-work"));
     await React.act(async () => navigate("/projects"));
-    assertEqual(catalog.length, 3, "only the project and workspace destinations needed another list");
-    assertEqual(catalog[2], "", "the workspace list resumes on leaving My Work");
+    assertEqual(catalog.length, 4, "only the project and workspace destinations needed another list");
+    assertEqual(catalog[3], "", "the workspace list resumes on leaving My Work");
   } finally {
     await React.act(async () => root.unmount());
     await win.happyDOM.close();

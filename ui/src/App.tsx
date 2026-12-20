@@ -675,7 +675,9 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const handleLifecycleChange = useCallback(() => {
     setLifecycleVersion((v) => v + 1);
     void resources.projects.refresh();
-    void issueListRef.current?.refresh();
+    // An archive or restore can settle after navigation, including while
+    // search is the only consumer or its previous catalog read is in flight.
+    cache.invalidate("issues");
     if (overviewWantedRef.current) void resources.overview.refresh();
     if (personalWanted.current) void resources.myWork.refresh();
   }, [overviewWantedRef]);
