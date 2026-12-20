@@ -19,9 +19,11 @@ import Button from "../../ui/Button";
 import DrawerShell, { type DrawerMenuItem } from "../app-shell/shared/DrawerShell";
 import { ReminderControls } from "../home/ReminderCard";
 import type { TabContext } from "./AgentTabs";
-import { IncomingEndpointsSection, formatEndpointEmail } from "./IncomingEndpointsSection";
+import { IncomingEndpointsSection } from "./IncomingEndpointsSection";
 import { MorningBriefCard } from "./MorningBriefCard";
+import { RoutineActionFields } from "./RoutineActionFields";
 import { RoutineListsSection, RoutineRow } from "./RoutineListsSection";
+import { RoutineScheduleFields } from "./RoutineScheduleFields";
 import {
   describeRoutineRun,
   filterRoutineRuns,
@@ -897,417 +899,72 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
                     />
                   </div>
 
-                  <div className="rtn-field">
-                    <span className="rtn-field-label">{t("When it runs")}</span>
-                    <div className="rtn-seg" role="radiogroup" aria-label={t("When it runs")}>
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={newTrigger === "schedule"}
-                        className="rtn-seg-btn"
-                        onClick={() => setNewTrigger("schedule")}
-                      >
-                        <b>{t("Scheduled")}</b>
-                        <small>{t("Fixed time or >= 15m interval")}</small>
-                      </button>
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={newTrigger === "event"}
-                        className="rtn-seg-btn"
-                        onClick={() => setNewTrigger("event")}
-                      >
-                        <b>{t("When something happens")}</b>
-                        <small>{t("Verified webhook or event")}</small>
-                      </button>
-                    </div>
-                  </div>
+                  <RoutineScheduleFields
+                    newTrigger={newTrigger}
+                    preset={preset}
+                    heartbeatInterval={heartbeatInterval}
+                    notifyMode={notifyMode}
+                    activeStart={activeStart}
+                    activeEnd={activeEnd}
+                    customCron={customCron}
+                    customInterval={customInterval}
+                    timezone={timezone}
+                    companyZone={companyZone}
+                    endpoints={endpoints}
+                    eventSource={eventSource}
+                    onTriggerChange={setNewTrigger}
+                    onPresetChange={(id) => {
+                      setPreset(id);
+                      if (id === "heartbeat") {
+                        setGuardrailsActiveOnly(true);
+                        setIdleOnly(true);
+                      }
+                    }}
+                    onHeartbeatIntervalChange={setHeartbeatInterval}
+                    onHeartbeatStartChange={(value) => {
+                      setActiveStart(value);
+                      setGuardrailsActiveOnly(true);
+                    }}
+                    onHeartbeatEndChange={(value) => {
+                      setActiveEnd(value);
+                      setGuardrailsActiveOnly(true);
+                    }}
+                    onNotifyModeChange={setNotifyMode}
+                    onCustomCronChange={setCustomCron}
+                    onCustomIntervalChange={setCustomInterval}
+                    onTimezoneChange={setTimezone}
+                    onEventSourceChange={setEventSource}
+                  />
 
-                  {newTrigger === "schedule" ? (
-                    <>
-                      <div className="rtn-field">
-                        <span className="rtn-field-label">{t("Frequency")}</span>
-                        <div className="rtn-presets">
-                          {(
-                            [
-                              ["weekdays", "Weekdays"],
-                              ["daily", "Every day"],
-                              ["weekly", "Weekly"],
-                              ["hourly", "Every hour"],
-                              ["heartbeat", "Silent Heartbeat"],
-                              ["custom", "Custom"],
-                            ] as const
-                          ).map(([id, label]) => (
-                            <button
-                              key={id}
-                              type="button"
-                              className="rtn-preset"
-                              aria-pressed={preset === id}
-                              onClick={() => {
-                                setPreset(id);
-                                if (id === "heartbeat") {
-                                  setGuardrailsActiveOnly(true);
-                                  setIdleOnly(true);
-                                }
-                              }}
-                            >
-                              {t(label)}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                      {preset === "heartbeat" && (
-                        <div className="rtn-heartbeat-panel" data-heartbeat-panel>
-                          <div className="rtn-field">
-                            <span className="rtn-field-label">{t("Check interval")}</span>
-                            <div className="rtn-presets">
-                              {([15, 30, 60] as const).map((mins) => (
-                                <button
-                                  key={mins}
-                                  type="button"
-                                  className="rtn-preset num"
-                                  aria-pressed={heartbeatInterval === mins}
-                                  onClick={() => setHeartbeatInterval(mins)}
-                                >
-                                  {mins === 60 ? "1h" : `${mins}m`}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                          <div className="rtn-field">
-                            <span className="rtn-field-label">
-                              {t("Working hours")} ({timezone})
-                            </span>
-                            <div className="rtn-guardrails-hours">
-                              <div className="rtn-field">
-                                <label htmlFor="rtn-hb-start">{t("Start (HH:MM)")}</label>
-                                <input
-                                  id="rtn-hb-start"
-                                  type="time"
-                                  className="rtn-input num"
-                                  value={activeStart}
-                                  onChange={(e) => {
-                                    setActiveStart(e.target.value);
-                                    setGuardrailsActiveOnly(true);
-                                  }}
-                                />
-                              </div>
-                              <div className="rtn-field">
-                                <label htmlFor="rtn-hb-end">{t("End (HH:MM)")}</label>
-                                <input
-                                  id="rtn-hb-end"
-                                  type="time"
-                                  className="rtn-input num"
-                                  value={activeEnd}
-                                  onChange={(e) => {
-                                    setActiveEnd(e.target.value);
-                                    setGuardrailsActiveOnly(true);
-                                  }}
-                                />
-                              </div>
-                            </div>
-                          </div>
-                          <div className="rtn-field">
-                            <label htmlFor="rtn-hb-notify">{t("Notification mode")}</label>
-                            <select
-                              id="rtn-hb-notify"
-                              className="rtn-input"
-                              value={notifyMode}
-                              onChange={(e) => setNotifyMode(e.target.value as HeartbeatNotifyMode)}
-                            >
-                              <option value="changes_only">{t("Only when changed (0-token skip)")}</option>
-                              <option value="escalations_only">{t("Only @guard escalations")}</option>
-                              <option value="always">{t("Always notify")}</option>
-                            </select>
-                          </div>
-                        </div>
-                      )}
-                      {preset === "custom" && (
-                        <div className="rtn-field">
-                          <label htmlFor="rtn-cron">{t("Cron expression (or leave empty for interval)")}</label>
-                          <input
-                            id="rtn-cron"
-                            className="rtn-input num"
-                            value={customCron}
-                            onChange={(e) => setCustomCron(e.target.value)}
-                            placeholder="*/30 * * * *"
-                          />
-                          {!customCron.trim() && (
-                            <>
-                              <label htmlFor="rtn-interval">{t("Interval (minutes, >= 15)")}</label>
-                              <input
-                                id="rtn-interval"
-                                className="rtn-input num"
-                                type="number"
-                                min={15}
-                                value={customInterval}
-                                onChange={(e) => setCustomInterval(e.target.value)}
-                              />
-                            </>
-                          )}
-                        </div>
-                      )}
-                      <div className="rtn-field">
-                        <label htmlFor="rtn-tz">{t("Timezone (IANA)")}</label>
-                        <input
-                          id="rtn-tz"
-                          className="rtn-input num"
-                          value={timezone}
-                          onChange={(e) => setTimezone(e.target.value)}
-                          placeholder="Asia/Hong_Kong"
-                        />
-                        <div className="rtn-presets">
-                          {[...new Set([companyZone, "UTC", "Asia/Hong_Kong", "America/New_York", "Europe/London"])].map((tz) => (
-                            <button
-                              key={tz}
-                              type="button"
-                              className="rtn-preset num"
-                              aria-pressed={timezone === tz}
-                              onClick={() => setTimezone(tz)}
-                            >
-                              {tz}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      {endpoints.length > 0 && (
-                        <div className="rtn-field">
-                          <label htmlFor="rtn-endpoint-bind">{t("Incoming endpoint (optional)")}</label>
-                          <select
-                            id="rtn-endpoint-bind"
-                            className="rtn-input"
-                            value={
-                              endpoints.find((ep) => {
-                                const src =
-                                  ep.kind === "email"
-                                    ? `email:${formatEndpointEmail(ep.slug)}`
-                                    : `webhook:${ep.id}`;
-                                return eventSource.trim() === src;
-                              })?.id ?? ""
-                            }
-                            onChange={(e) => {
-                              const picked = endpoints.find((ep) => ep.id === e.target.value);
-                              if (!picked) return;
-                              setEventSource(
-                                picked.kind === "email"
-                                  ? `email:${formatEndpointEmail(picked.slug)}`
-                                  : `webhook:${picked.id}`,
-                              );
-                            }}
-                          >
-                            <option value="">{t("Custom event source below…")}</option>
-                            {endpoints.map((ep) => (
-                              <option key={ep.id} value={ep.id}>
-                                {ep.kind === "email"
-                                  ? `${ep.slug} · ${formatEndpointEmail(ep.slug)}`
-                                  : `${ep.slug} · webhook (${ep.id})`}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-                      <div className="rtn-field">
-                        <label htmlFor="rtn-event">{t("Event source")}</label>
-                        <input
-                          id="rtn-event"
-                          className="rtn-input num"
-                          value={eventSource}
-                          onChange={(e) => setEventSource(e.target.value)}
-                          placeholder="github.pull_request"
-                        />
-                      </div>
-                    </>
-                  )}
-
-                  {c.operator && (
-                    <div className="rtn-field">
-                      <span className="rtn-field-label">{t("What runs")}</span>
-                      <div className="rtn-seg" role="radiogroup" aria-label={t("What runs")}>
-                        <button
-                          type="button"
-                          role="radio"
-                          aria-checked={whatMode === "playbook"}
-                          className="rtn-seg-btn"
-                          onClick={() => setWhatMode("playbook")}
-                        >
-                          <b>{t("Playbook (.md)")}</b>
-                          <small>{t("Context Markdown instructions")}</small>
-                        </button>
-                        <button
-                          type="button"
-                          role="radio"
-                          aria-checked={whatMode === "script"}
-                          className="rtn-seg-btn"
-                          onClick={() => setWhatMode("script")}
-                        >
-                          <b>{t("Custom script")}</b>
-                          <small>{t("SHA-256 pinned pre-check (0 LLM tokens when empty)")}</small>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {c.operator && whatMode === "script" && (
-                    <>
-                      <div className="rtn-field">
-                        <label htmlFor="rtn-script">{t("Script path")}</label>
-                        <input
-                          id="rtn-script"
-                          className="rtn-input num"
-                          value={scriptPath}
-                          onChange={(e) => setScriptPath(e.target.value)}
-                          placeholder="scripts/check.sh"
-                        />
-                      </div>
-                      <label className="rtn-check-row">
-                        <input
-                          type="checkbox"
-                          checked={wakeWithPlaybook}
-                          onChange={(e) => setWakeWithPlaybook(e.target.checked)}
-                        />
-                        <span>{t("Wake agent with Playbook (.md) only when script finds items")}</span>
-                      </label>
-                    </>
-                  )}
-
-                  {(!c.operator || whatMode === "playbook" || wakeWithPlaybook) && (
-                    <div className="rtn-field">
-                      <label htmlFor="rtn-md">{t("Playbook (.md) path")}</label>
-                      <input
-                        id="rtn-md"
-                        className="rtn-input num"
-                        value={markdownPath}
-                        onChange={(e) => setMarkdownPath(e.target.value)}
-                        placeholder="wiki:global/playbooks/triage.md"
-                      />
-                      <span className="text-micro text-ink-500">
-                        {t("Accepts wiki:<path>.md or workflows/<name>.md. Pinned by revision on owner approval.")}
-                      </span>
-                    </div>
-                  )}
-
-                  {c.operator && (
-                    <div className="rtn-field">
-                      <label htmlFor="rtn-conn-account">{t("Connection account")}</label>
-                      <select
-                        id="rtn-conn-account"
-                        className="rtn-input"
-                        value={newConnAccount}
-                        onChange={(e) => setNewConnAccount(e.target.value)}
-                      >
-                        <option value="">{t("Default account")}</option>
-                        {connections.map((conn) => (
-                          <option key={conn.id} value={conn.id}>
-                            {conn.provider} · {conn.account}
-                            {conn.policy?.visibility === "personal" ? ` (${t("Just me (Personal)")})` : ""}
-                            {conn.policy?.is_default ? ` · ${t("Default")}` : ""}
-                          </option>
-                        ))}
-                      </select>
-                      {newTrigger === "event" &&
-                        newConnAccount &&
-                        connections.find((conn) => conn.id === newConnAccount)?.policy
-                          ?.allow_external_triggers === false && (
-                          <p className="rtn-ep-warn" role="status">
-                            {t(
-                              "Selected connection blocks external triggers (allow_external_triggers: false). Enable external triggers in Connections before external events can invoke it.",
-                            )}
-                          </p>
-                        )}
-                    </div>
-                  )}
-
-                  <div className="rtn-field">
-                    <label htmlFor="rtn-thread">{t("Destination thread (optional)")}</label>
-                    <input
-                      id="rtn-thread"
-                      className="rtn-input num"
-                      value={destThread}
-                      onChange={(e) => setDestThread(e.target.value)}
-                      placeholder="thr_..."
-                    />
-                  </div>
-
-                  <details className="rc-adv rtn-guardrails">
-                    <summary>{t("Guardrails (optional)")}</summary>
-                    <div className="rtn-guardrails-body">
-                      {newTrigger === "schedule" && (
-                        <>
-                          <label className="rtn-check-row">
-                            <input
-                              type="checkbox"
-                              checked={guardrailsActiveOnly}
-                              onChange={(e) => setGuardrailsActiveOnly(e.target.checked)}
-                            />
-                            <span>{t("Limit to active hours")}</span>
-                          </label>
-                          {guardrailsActiveOnly && (
-                            <div className="rtn-guardrails-hours">
-                              <div className="rtn-field">
-                                <label htmlFor="rtn-active-start">{t("Start (HH:MM)")}</label>
-                                <input
-                                  id="rtn-active-start"
-                                  type="time"
-                                  className="rtn-input num"
-                                  value={activeStart}
-                                  onChange={(e) => setActiveStart(e.target.value)}
-                                />
-                              </div>
-                              <div className="rtn-field">
-                                <label htmlFor="rtn-active-end">{t("End (HH:MM)")}</label>
-                                <input
-                                  id="rtn-active-end"
-                                  type="time"
-                                  className="rtn-input num"
-                                  value={activeEnd}
-                                  onChange={(e) => setActiveEnd(e.target.value)}
-                                />
-                              </div>
-                            </div>
-                          )}
-                          <label className="rtn-check-row">
-                            <input
-                              type="checkbox"
-                              checked={idleOnly}
-                              onChange={(e) => setIdleOnly(e.target.checked)}
-                            />
-                            <span>{t("Only run when session is idle")}</span>
-                          </label>
-                        </>
-                      )}
-                      <div className="rtn-guardrails-caps">
-                        <div className="rtn-field">
-                          <label htmlFor="rtn-max-per-day">{t("Max runs per day")}</label>
-                          <input
-                            id="rtn-max-per-day"
-                            type="number"
-                            min={1}
-                            step={1}
-                            className="rtn-input num"
-                            value={maxRunsPerDay}
-                            onChange={(e) => setMaxRunsPerDay(e.target.value)}
-                            placeholder={t("Unlimited")}
-                          />
-                        </div>
-                        <div className="rtn-field">
-                          <label htmlFor="rtn-max-runs">{t("Max total runs")}</label>
-                          <input
-                            id="rtn-max-runs"
-                            type="number"
-                            min={1}
-                            step={1}
-                            className="rtn-input num"
-                            value={maxRuns}
-                            onChange={(e) => setMaxRuns(e.target.value)}
-                            placeholder={t("Unlimited")}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </details>
+                  <RoutineActionFields
+                    operator={c.operator}
+                    newTrigger={newTrigger}
+                    whatMode={whatMode}
+                    scriptPath={scriptPath}
+                    wakeWithPlaybook={wakeWithPlaybook}
+                    markdownPath={markdownPath}
+                    connections={connections}
+                    newConnAccount={newConnAccount}
+                    destThread={destThread}
+                    guardrailsActiveOnly={guardrailsActiveOnly}
+                    activeStart={activeStart}
+                    activeEnd={activeEnd}
+                    idleOnly={idleOnly}
+                    maxRunsPerDay={maxRunsPerDay}
+                    maxRuns={maxRuns}
+                    onWhatModeChange={setWhatMode}
+                    onScriptPathChange={setScriptPath}
+                    onWakeWithPlaybookChange={setWakeWithPlaybook}
+                    onMarkdownPathChange={setMarkdownPath}
+                    onConnAccountChange={setNewConnAccount}
+                    onDestThreadChange={setDestThread}
+                    onGuardrailsActiveOnlyChange={setGuardrailsActiveOnly}
+                    onActiveStartChange={setActiveStart}
+                    onActiveEndChange={setActiveEnd}
+                    onIdleOnlyChange={setIdleOnly}
+                    onMaxRunsPerDayChange={setMaxRunsPerDay}
+                    onMaxRunsChange={setMaxRuns}
+                  />
 
                   {createErr && (
                     <p className="text-label text-fail" role="alert">
