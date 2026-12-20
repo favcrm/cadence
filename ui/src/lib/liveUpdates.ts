@@ -24,7 +24,7 @@ export class LiveUpdates {
   private coverage: Coverage = "unstipulated";
   constructor(private readonly opts: {
     invalidate: (key: string) => void;
-    onIssueBatch?: (pending: boolean) => void;
+    onIssueBatch?: (flushed: ReadonlySet<string> | null) => void;
     expandIssueChanges?: (pending: Set<string>) => void;
     patch: (event: SseEvent, data: Record<string, unknown>) => void;
     resync: () => void;
@@ -111,7 +111,7 @@ export class LiveUpdates {
     }
   };
   private queue(key: ResourceName | string) {
-    if (key === "issues" || key === "projects") this.opts.onIssueBatch?.(true);
+    if (key === "issues" || key === "projects") this.opts.onIssueBatch?.(null);
     this.pending.add(key);
     if (this.timer !== null) return;
     this.timer = (this.opts.schedule ?? ((fn) => setTimeout(fn, 250)))(() => {
@@ -120,7 +120,7 @@ export class LiveUpdates {
       this.pending = new Set();
       if (!keys.has("issue")) this.opts.expandIssueChanges?.(keys);
       for (const key of keys) this.opts.invalidate(key);
-      if (keys.has("issues") || keys.has("projects")) this.opts.onIssueBatch?.(false);
+      if (keys.has("issues") || keys.has("projects")) this.opts.onIssueBatch?.(keys);
     });
   }
   close = () => {

@@ -60,6 +60,8 @@ const paused = Deferred.withResolvers<Response>();
 let deleted = false;
 let omitWorkspaceCard = false;
 let workspaceReply: Promise<Response> | null = null;
+let projectReply: Promise<Response> | null = null;
+let delayedStream: Promise<Response> | null = null;
 let holdBeta = true;
 let hosted = false;
 let healthReads = 0;
@@ -76,7 +78,7 @@ globalThis.fetch = async (input, init) => {
         user: { sub: "scope", handle: "scope", name: "Scope", email: "scope@example.test", role: "operator" },
       },
     } : { hosted: false, anonymous_reads: true, signed_in: false, read_only: true });
-    case "/api/stream": return new Response(new ReadableStream<Uint8Array>({
+    case "/api/stream": return delayedStream ?? new Response(new ReadableStream<Uint8Array>({
       start(controller) { stream = controller; },
     }), { headers: { "Content-Type": "text/event-stream" } });
     case "/api/my-work": return json({
@@ -175,7 +177,7 @@ globalThis.fetch = async (input, init) => {
     });
     case "/api/wiki/ls": return json({ path: "", kind: "dir", entries: [] });
     case "/api/milestones": return json({ milestones: [] });
-    case "/api/projects": return json({ projects: url.searchParams.has("archived")
+    case "/api/projects": return projectReply ?? json({ projects: url.searchParams.has("archived")
       ? archived : [{ key: "cadence", prefix: "CAD", components: [], repos: [] }] });
     case "/api/agents": return json({ agents: [], by_issue: {}, daemon: "reachable" });
     case "/api/health": healthReads++; return json({ daemon: "reachable" });
@@ -222,19 +224,25 @@ async function run() {
     await React.act(async () => applyIssueCollectionChange({ type: "delete", id: "CAD-42" }));
     assertCondition(result().includes("No issues match"), "live deletion removes the hit without a list read");
     deleted = false;
+    const scopeRead = Deferred.withResolvers<Response>();
+    projectReply = scopeRead.promise;
     const nextLookup = createEventSignal();
     const beforeFrame = searches.length;
     const unwatch = resources.issues.watch(() => {
       if (!resources.issues.batchPending) nextLookup.emit();
     });
     await React.act(async () => {
-      stream.enqueue(new TextEncoder().encode('event: issues\ndata: {"resources":["issues"]}\n\n'));
+      stream.enqueue(new TextEncoder().encode('event: issues\ndata: {"resources":["issues","projects"]}\n\n'));
     });
     assertEqual(searches.length, beforeFrame, "issue invalidation defers replacement until the batch");
     await nextLookup.wait(React.act, "hosted issue batch flushed");
     unwatch();
     assertEqual(searches.length, beforeFrame + 1, "one replacement lookup for a hosted issue batch");
     assertCondition(result().includes("Verify ticket"), "the refreshed match remains selectable");
+    assertCondition(resources.projects.get().inFlight, "a direct lookup did not wait for the projects response");
+    projectReply = null;
+    await React.act(async () => scopeRead.resolve(json({ projects: resources.projects.get().data })));
+    assertEqual(searches.length, beforeFrame + 1, "combined scope settlement does not repeat search");
     for (const query of ["DENY-1", "BAD-1", "x".repeat(257)]) {
       await typeQuery(query);
       assertCondition(result().includes("Issues could not load."), "refused and malformed searches fail closed");
@@ -583,6 +591,19 @@ async function run() {
     assertCondition(result().includes(card.title), "unchanged scope restores the matching catalog");
     assertEqual(searches.length + catalog.length, reads, "metadata-only batch never reads tickets");
     await typeQuery("");
+    const combined = createEventSignal();
+    const stopCombined = resources.issues.watch(() => {
+      if (!resources.issues.batchPending) combined.emit();
+    });
+    const beforeRegistration = catalog.length;
+    projectReply = Promise.resolve(json({ projects: [...projects, { key: "new", prefix: "NEW", components: [], repos: [] }] }));
+    await React.act(async () => {
+      stream.enqueue(new TextEncoder().encode('event: issues\ndata: {"resources":["issues","projects"]}\n\n'));
+    });
+    await combined.wait(React.act, "combined registration flushed");
+    stopCombined();
+    projectReply = null;
+    assertEqual(catalog.length, beforeRegistration + 1, "project registration reuses the batch list refresh");
     await React.act(async () => resources.issues.markInvalid());
     await typeQuery("CAD-1");
     assertCondition(result().includes(card.title), "legacy search populated before disconnect");
@@ -592,6 +613,27 @@ async function run() {
     omitWorkspaceCard = false;
     await React.act(async () => root.render(null));
     catalog.length = 0;
+    const firstOpen = Deferred.withResolvers<Response>();
+    delayedStream = firstOpen.promise;
+    const directReady = createEventSignal();
+    const stopDirect = resources.issues.watch(() => {
+      if (!resources.issues.batchPending) directReady.emit();
+    });
+    await go("/my-work");
+    await React.act(async () => root.render(React.createElement(LocaleProvider, null, React.createElement(App))));
+    await click(".header-search-icon");
+    await typeQuery(lookup.query);
+    await directReady.wait(React.act, "lookup available without a live feed");
+    stopDirect();
+    assertCondition(result().includes("Verify ticket"), "direct hit before subscription");
+    deleted = true;
+    delayedStream = null;
+    await React.act(async () => firstOpen.resolve(new Response(new ReadableStream<Uint8Array>({
+      start(controller) { stream = controller; },
+    }), { headers: { "Content-Type": "text/event-stream" } })));
+    assertCondition(result().includes("No issues match"), "first stream baseline retires pre-subscription hits");
+    deleted = false;
+    await React.act(async () => root.render(null));
     hosted = true;
     await go("/projects/cadence/timeline");
     await React.act(async () => root.render(React.createElement(LocaleProvider, null, React.createElement(App))));

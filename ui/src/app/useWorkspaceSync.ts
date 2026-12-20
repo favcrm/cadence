@@ -102,61 +102,6 @@ export function useWorkspaceSync({
     deferredBootUnsub.current?.();
   }, []);
 
-  // A project-only stream update can archive/restore a whole set of tickets.
-  // Changes to counts or other project metadata must not refetch the catalog.
-  useEffect(() => {
-    const issues = resources.issues;
-    let previous = resources.projects.get().data;
-    let uncertain = !!resources.projects.get().error;
-    let stopPending: (() => void) | undefined;
-    const stopProjects = resources.projects.watch(() => {
-      const { data: next, error, inFlight } = resources.projects.get();
-      if (inFlight || !privateReadsAllowed()) return;
-      if (error || !next) {
-        stopPending?.();
-        uncertain = true;
-        issues.markInvalid();
-        return;
-      }
-      if (!uncertain && next === previous) return;
-      const prior = previous;
-      previous = next;
-      const keys = new Set(next.map((project) => project.key));
-      if (!uncertain && prior && prior.length === keys.size && prior.every((project) => keys.has(project.key))) return;
-      stopPending?.();
-      const initial = !prior && !uncertain;
-      const oldKeys = prior && new Set(prior.map((project) => project.key));
-      uncertain = false;
-      cache.forEachResource("issues", (list, project) => {
-        if (project !== null) {
-          if (oldKeys ? keys.has(project) === oldKeys.has(project) : keys.has(project)) return;
-        } else if (initial) {
-          // Boot reads run in parallel. Compare once both snapshots arrive;
-          // never clear invalidation fences set by a newer search or stream.
-          const reconcile = () => {
-            const { data, inFlight } = issues.get();
-            if (inFlight) return;
-            stopPending?.();
-            stopPending = undefined;
-            if (data?.some((row) => !keys.has(row.project))) {
-              issues.reset();
-              if (issues.observed()) void issues.refresh();
-            }
-          };
-          if (issues.get().inFlight) stopPending = issues.watch(reconcile);
-          else reconcile();
-          return;
-        }
-        list.reset();
-        if (list.observed()) void list.refresh();
-      });
-    });
-    return () => {
-      stopProjects();
-      stopPending?.();
-    };
-  }, []);
-
   const runWorkspaceWave = useCallback((generation: number, force: boolean) => {
     if (!privateReadsAllowed() || generation !== privateSessionGeneration()) return;
     const healthProbe = ++healthRequest.current;
@@ -266,10 +211,9 @@ export function useWorkspaceSync({
       if (Date.now() - bootedAtRef.current < 5000) {
         // The stream starts at its current baseline, not at the boot GET.
         // Don't download the list twice; search uses scoped reads until a
-        // post-subscription list replaces that unconfirmed snapshot. A
-        // direct lookup on a detail route has no boot catalog to retire.
-        const catalog = resources.issues.get();
-        if (catalog.inFlight || catalog.data !== null) resources.issues.markInvalid();
+        // post-subscription list replaces that unconfirmed snapshot. The
+        // same gap applies to active queries with no mounted list.
+        resources.issues.markInvalid();
         return;
       }
     }
