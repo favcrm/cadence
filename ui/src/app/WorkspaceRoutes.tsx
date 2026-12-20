@@ -81,7 +81,7 @@ export interface WorkspaceRoutesProps {
   hrefFor: (route: Route) => string;
   filterHref: (key: string) => string;
   goRoute: (route: Route) => void;
-  openIssue: (id: string) => void;
+  openIssue: (id: string, project?: string | null) => void;
   writeError: (e: unknown, verb: string) => void;
   reload: () => void;
   refresh: () => void;
@@ -181,7 +181,7 @@ export function WorkspaceRoutes({
           project={route.project}
           name={route.name}
           viewer={viewer}
-          onOpenIssue={openIssue}
+          onOpenIssue={(id) => openIssue(id, route.project)}
           onHome={() => goRoute({ screen: "home" })}
         />
       )}

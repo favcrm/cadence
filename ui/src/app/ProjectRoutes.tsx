@@ -79,7 +79,7 @@ export interface ProjectRoutesProps {
   stagedActions: readonly StagedWrite[];
   hrefFor: (route: Route) => string;
   goRoute: (route: Route) => void;
-  openIssue: (id: string) => void;
+  openIssue: (id: string, project?: string | null) => void;
   moveIssue: (issue: IssueCard, status: string) => void;
   applyWrite: (resp: WriteResp, verb: string) => void;
   writeError: (e: unknown, verb: string) => void;
@@ -172,7 +172,7 @@ export function ProjectRoutes({
           key={route.slug}
           project={route.slug}
           hosted={hosted}
-          onOpenIssue={openIssue}
+          onOpenIssue={(id) => openIssue(id, route.slug)}
           browseHref={hrefFor({ screen: "projects", slug: route.slug, section: "issues" })}
         />
       )}
@@ -338,7 +338,7 @@ export function ProjectRoutes({
             initialSubtab="workflows"
             workflowsProps={{
               viewer: { ...viewer, readOnly: projectReadOnly },
-              onOpenIssue: openIssue,
+              onOpenIssue: (id) => openIssue(id, route.slug),
               onHome: () => goRoute({ screen: "home" }),
             }}
           />
@@ -363,7 +363,7 @@ export function ProjectRoutes({
           initialSubtab="knowledge"
           workflowsProps={{
             viewer: { ...viewer, readOnly: projectReadOnly },
-            onOpenIssue: openIssue,
+            onOpenIssue: (id) => openIssue(id, route.slug),
             onHome: () => goRoute({ screen: "home" }),
           }}
         />

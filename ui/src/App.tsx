@@ -748,18 +748,16 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     invalidatePersonal,
     say,
   });
-  // Timeline and document rows belong to a project but don't need its ticket list.
-  // Only trust a row the user actually opened, never the page of a pasted ?issue=.
+  // Keep the explicit opener's project through a slow or failed detail read.
+  // A pasted ?issue= has no such provenance, even on a project page.
   const [rowSelection, setRowSelection] = useState<{ id: string; project: string } | null>(null);
-  const rowProject = route.screen === "projects" && (route.section === "timeline" || route.section === "documents")
-    ? route.slug : null;
-  const openProjectIssue = useCallback((id: string) => {
-    setRowSelection(rowProject ? { id, project: rowProject } : null);
+  const openRowIssue = useCallback((id: string, project?: string | null) => {
+    setRowSelection(project ? { id, project } : null);
     openIssue(id);
-  }, [openIssue, rowProject]);
+  }, [openIssue]);
   useEffect(() => {
-    if (rowSelection && (rowSelection.id !== openId || rowSelection.project !== rowProject)) setRowSelection(null);
-  }, [openId, rowProject, rowSelection]);
+    if (rowSelection && rowSelection.id !== openId) setRowSelection(null);
+  }, [openId, rowSelection]);
 
   // CAD-561: the draining banner. Cheap (the daemon's own view), polled
   // board-wide so an update is visible on every page, not only Settings.
@@ -1210,7 +1208,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           stagedActions={decisions.rows}
           hrefFor={hrefFor}
           goRoute={goRoute}
-          openIssue={openProjectIssue}
+          openIssue={openRowIssue}
           moveIssue={moveIssue}
           applyWrite={applyWrite}
           writeError={writeError}
@@ -1266,7 +1264,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           hrefFor={hrefFor}
           filterHref={filterHref}
           goRoute={goRoute}
-          openIssue={openIssue}
+          openIssue={openRowIssue}
           writeError={writeError}
           reload={reload}
           refresh={refresh}
@@ -1325,7 +1323,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           {...(() => {
             const fromDetail = detailState?.data?.id === openId ? detailState.data.project : null;
             const fromDecision = decision && homeNeedIssueId(decision.need) === openId ? decision.need.project : null;
-            const fromRow = rowSelection?.id === openId && rowSelection.project === rowProject ? rowProject : null;
+            const fromRow = rowSelection?.id === openId ? rowSelection.project : null;
             const key = fromDetail ?? fromDecision ?? fromRow
               ?? personalState?.data?.issues.find((row) => row.id === openId)?.project
               ?? archivedIssuesState.data?.find((card) => card.id === openId)?.project

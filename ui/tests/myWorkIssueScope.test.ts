@@ -72,6 +72,16 @@ globalThis.fetch = async (input, init) => {
     case "/api/threads/master": return json({ thread: null, entries: [], more_before: false });
     case "/api/overview": return json({ needs_me: [], projects: [], drift: {}, github: { state: "ok" }, daemon: { reachable: true } });
     case "/api/apps": return json({ apps: [] });
+    case "/api/apps/cadence/news": return json({
+      project: "cadence", name: "news", title: "News", approved: true, approval: "approved",
+      team: {}, connections: [], workflows: [],
+    });
+    case "/api/apps/cadence/news/runs": return json({ runs: [{
+      epic: "CAD-8", title: "News run", status: "doing", workflow: "news/write",
+      plan: { state: "approved", tickets: [{ id: "CAD-7", title: "Draft", status: "doing" }],
+        progress: { done_weight: 0, total_weight: 1, ratio: 0, counts: {} } },
+    }] });
+    case "/api/issues/CAD-8": return Response.json({ error: "offline" }, { status: 503 });
     case "/api/app-installations": return json([]);
     case "/api/app-requests": return json({ requests: [] });
     case "/api/app-home": return json({ installations: [] });
@@ -176,6 +186,12 @@ async function run() {
     assertCondition(document.body.textContent?.includes("1 open issues remain"), "the archive warning counts active tickets");
     await go("/projects");
     assertEqual(catalog.at(-1), "", "the workspace summary restores all projects");
+
+    catalog.length = 0;
+    await go("/apps/cadence/news");
+    await click('[data-run="CAD-8"] button');
+    assertCondition(document.querySelector('a[href="/projects/cadence/issues/CAD-8"]'), "failed app run detail uses its installation project");
+    assertEqual(catalog.length, 0, "app run navigation needs no issue list");
 
     await go("/projects/alpha");
     const focus = () => document.querySelector(".project-focus-title")?.textContent;
