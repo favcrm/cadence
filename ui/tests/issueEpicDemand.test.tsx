@@ -55,7 +55,9 @@ async function main(): Promise<void> {
   };
   const click = async (element: HTMLElement) => { await React.act(async () => element.click()); };
   const key = async (element: HTMLElement, value: string) => {
-    await React.act(async () => { element.dispatchEvent(new win.KeyboardEvent("keydown", { key: value, bubbles: true })); });
+    await React.act(async () => {
+      element.dispatchEvent(new win.KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true }) as unknown as KeyboardEvent);
+    });
   };
   const option = (label: string) => Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'))
     .find((element) => element.textContent?.includes(label));
