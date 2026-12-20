@@ -19,10 +19,16 @@ function expandIssueChanges(pending: Set<string>) {
   const affected = (ref: LinkRef) => changed.has(ref.id);
   cache.forEachResource<IssueDetail>("issue", (resource, id) => {
     if (!id || changed.has(id) || !resource.observed()) return;
-    const links = resource.get().data?.links;
-    if (links && Object.values(links).some((refs) =>
+    const { data, inFlight } = resource.get();
+    // A first GET can predate this frame. Until the edges are known,
+    // invalidate coalesces changes into one trailing detail read.
+    if (!data && inFlight) {
+      pending.add(`issue:${id}`);
+    } else if (data?.links && Object.values(data.links).some((refs) =>
       Array.isArray(refs) ? refs.some(affected) : refs && affected(refs),
-    )) pending.add(`issue:${id}`);
+    )) {
+      pending.add(`issue:${id}`);
+    }
   });
 }
 

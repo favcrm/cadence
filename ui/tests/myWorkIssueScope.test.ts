@@ -15,7 +15,7 @@ const { createRoot } = require<typeof ClientModule>("react-dom/client");
 const { LocaleProvider } = require<typeof LocaleModule>("../src/lib/locale");
 const App = require<typeof AppModule>("../src/App").default;
 const { navigate } = require<typeof LocationModule>("../src/lib/useLocation");
-const { cache } = require<typeof ResourcesModule>("../src/lib/resources");
+const { cache, resources } = require<typeof ResourcesModule>("../src/lib/resources");
 
 const card = {
   id: "CAD-1", project: "cadence", title: "Catalog task", status: "doing", priority: "P2",
@@ -28,9 +28,16 @@ const blockers = JSON.parse(require<{ readFileSync(path: string, encoding: strin
   .readFileSync("tests/fixtures/issue-blockers.contract.json", "utf8"));
 let linked = blockers;
 const movedTarget = createEventSignal();
+const coldStarted = createEventSignal();
+const batchFlushed = createEventSignal();
+const coldRefreshed = createEventSignal();
+const cold = (Promise as unknown as {
+  withResolvers<T>(): { promise: Promise<T>; resolve: (value: T) => void };
+}).withResolvers<Response>();
+let coldReads = 0;
 let targetReads = 0;
 let refuseTarget = false;
-const ticket = (id: string, project: string, blocked_by = []) => ({
+const ticket = (id: string, project: string, blocked_by: unknown[] = []) => ({
   ...card, id, project, title: `Detail ${id}`, body: "Ticket description", path: "issue.md",
   frontmatter: {}, activity: [], comments: [], artifacts: [], notes_chain: [],
   links: { blocked_by, blocks: [], children: [], duplicates: [], relates: [] },
@@ -72,6 +79,16 @@ globalThis.fetch = async (input, init) => {
       }
       return json({ issues: project && project !== card.project ? [] : [card] });
     }
+    case "/api/issues/CAD-23":
+      if (++coldReads === 1) {
+        coldStarted.emit();
+        return cold.promise;
+      }
+      coldRefreshed.emit();
+      return json(ticket("CAD-23", "cadence", []));
+    case "/api/issues/LIVE-1":
+      batchFlushed.emit();
+      return Response.json({}, { status: 404 });
     case "/api/issues/CAD-22":
       if (linked[0].project === "reassigned") movedTarget.emit();
       return json(ticket("CAD-22", "cadence", linked));
@@ -261,6 +278,28 @@ async function run() {
     assertEqual(win.location.pathname, destination, "retry opens the target's authoritative project");
     assertEqual(catalog.length, 0, "detail, live, refresh and legacy navigation never load a list");
     linked = blockers;
+
+    // Observe the target as a second pane to know when the real batch has
+    // flushed, without sleeping or invalidating the source in the test.
+    await go("/projects/cadence/issues/CAD-23");
+    await coldStarted.wait(React.act, "cold detail GET");
+    const release = resources.issue("LIVE-1").subscribe(() => {});
+    try {
+      await React.act(async () => {
+        stream.enqueue(new TextEncoder().encode('event: issue\ndata: {"op":"delete","id":"LIVE-1"}\n\n'));
+      });
+      await batchFlushed.wait(React.act, "target deletion flushed before the cold response");
+      await React.act(async () => {
+        const stale = [{ id: "LIVE-1", project: "old", missing: false }];
+        cold.resolve(json(ticket("CAD-23", "cadence", stale)));
+      });
+      await coldRefreshed.wait(React.act, "source reconciles after stale detail");
+      assertEqual(coldReads, 2, "one trailing read closes the cold-load gap");
+      assertCondition(!document.querySelector('a[href="/projects/old/issues/LIVE-1"]'), "deleted target cannot persist");
+      assertEqual(catalog.length, 0, "reconciliation needs no list");
+    } finally {
+      release();
+    }
 
     await React.act(async () => root.render(null));
     hosted = true;

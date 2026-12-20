@@ -63,10 +63,16 @@ pub(crate) fn post_report(
     // Ideas file into the viewed board; the project flag always wins
     // in `report::file`. Every other kind is about cadence itself and
     // files into the `cadence` project from wherever it is filed.
-    let project_flag = match kind {
-        report::Kind::Idea => Some(req.project.as_str()),
-        _ => None,
+    let destination = match kind {
+        report::Kind::Idea => req.project.as_str(),
+        _ => "cadence",
     };
+    // Authorize the exact project passed to intake, before filing or notifying
+    // the PM. A scoped reload cannot undo a write into a private project.
+    let spelling = operator::policy_caller(caller);
+    if !super::super::project_policy::readable(&pm, &spelling).contains(destination) {
+        return err_response(404, "unknown project");
+    }
     let text = match req.body.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
         Some(details) => format!("{title}\n\n{details}"),
         None => title.to_string(),
@@ -77,7 +83,7 @@ pub(crate) fn post_report(
     let out = match report::file(
         &pm,
         kind,
-        project_flag,
+        Some(destination),
         None,
         req.priority.as_deref(),
         &text,
@@ -93,7 +99,7 @@ pub(crate) fn post_report(
         Err(e) => return write_err(&e),
     };
     let id = out["id"].as_str().unwrap_or_default().to_string();
-    match issue_payloads(&pm, state_dir, &id, &operator::policy_caller(caller)) {
+    match issue_payloads(&pm, state_dir, &id, &spelling) {
         Ok((card, detail)) => {
             let body = json!({
                 "issue": detail, "card": card,
