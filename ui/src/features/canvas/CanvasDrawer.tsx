@@ -25,7 +25,7 @@ import {
   type ComparableArtifactKind,
   type CompareMode,
 } from "./artifactCompare";
-import { KIND_LABEL, sizeLabel } from "./ArtifactCard";
+import { sizeLabel } from "./ArtifactCard";
 import { makeAskRef } from "./askRefs";
 import AppViewBody from "./AppViewBody";
 import IssueViewBody from "./IssueViewBody";
@@ -49,6 +49,20 @@ import { canvasChrome, setCanvasFull, setChatPeek, useCanvasChrome } from "./can
 import PaneStage from "./PaneStage";
 import ViewHeader from "./ViewHeader";
 import { closeBrowserDrawer, focusBrowser, hideBrowser, isBrowserPanelShown, tabVisible, useBrowserTab } from "./browserStore";
+import { CanvasDrawerHeader } from "./CanvasDrawerHeader";
+import {
+  FOCUS_MODAL,
+  FOOT,
+  HTML_SOURCE_FOOT,
+  KEPT_VERSIONS,
+  appWorkspaceBounds,
+  defaultTemplateSlug,
+  focusFallback,
+  isTextField,
+  minutesArtifactKey,
+  selectedPassage,
+  useViewport,
+} from "./canvasDrawerHelpers";
 import {
   canvasSnapshot,
   clampWidth,
@@ -61,7 +75,6 @@ import {
   openIssueView,
   openWikiView,
   readWidth,
-  selectVersion,
   transcriptViewId,
   openAppViewEditable,
   useCanvas,
@@ -72,78 +85,6 @@ import {
   type Surface,
   type Working,
 } from "./canvasStore";
-
-/** Versions the store keeps per artifact (the daemon prunes older ones). */
-const KEPT_VERSIONS = 20;
-
-const FOOT: Record<string, string[]> = {
-  html: ["sandboxed frame", "no scripts · no network"],
-  md: ["board Markdown renderer", "no raw HTML"],
-  pdf: ["inline PDF"],
-  image: ["inline image"],
-  csv: ["table · first 2,000 rows · 50 columns"],
-  docx: ["Word document"],
-  xlsx: ["Excel workbook"],
-  pptx: ["PowerPoint deck"],
-};
-
-const HTML_SOURCE_FOOT = ["source", "read-only"];
-const HTML_VIEWS: readonly [HtmlView, string][] = [
-  ["rendered", "Rendered"],
-  ["source", "HTML"],
-];
-const FOCUS_MODAL = "dialog:modal, [aria-modal='true']";
-
-function useViewport(): number {
-  const [w, setW] = useState(() => window.innerWidth);
-  useEffect(() => {
-    const on = () => setW(window.innerWidth);
-    window.addEventListener("resize", on);
-    return () => window.removeEventListener("resize", on);
-  }, []);
-  return w;
-}
-
-/** The stable app workspace box; the assistant lives beyond its right edge. */
-function appWorkspaceBounds(): { left: number; right: number; top: number } | null {
-  const pane = document.querySelector<HTMLElement>("#app-shell-workspace");
-  const bounds = pane?.getBoundingClientRect();
-  return bounds && bounds.width > 0 ? { left: bounds.left, right: bounds.right, top: bounds.top } : null;
-}
-
-/** The passage the operator selected inside the document, or "". */
-function selectedPassage(root: HTMLElement | null): string {
-  const sel = window.getSelection();
-  if (!root || !sel || sel.isCollapsed || !sel.anchorNode || !root.contains(sel.anchorNode)) return "";
-  return sel.toString().trim().slice(0, 1200);
-}
-
-function cssEscape(value: string): string {
-  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(value);
-  return value.replace(/(["\\])/g, "\\$1");
-}
-
-function defaultTemplateSlug(title: string): string {
-  const slug = title
-    .toLowerCase()
-    .replace(/\.[a-z0-9]+$/i, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
-  return slug || "quotation-draft";
-}
-
-function focusFallback(fallbackArtifactId?: string | null): void {
-  const target = document.querySelector<HTMLElement>("#app-shell-chat-box, [data-composer] textarea")
-    ?? (fallbackArtifactId ? document.querySelector<HTMLElement>(`[data-artifact="${cssEscape(fallbackArtifactId)}"]`) : null)
-    ?? document.querySelector<HTMLElement>("main button, main a, main input, nav a, button");
-  target?.focus();
-}
-
-/** A control that takes typed text: Esc leaves it before it leaves anything else. */
-function isTextField(el: Element | null): boolean {
-  return el instanceof HTMLElement && (el.isContentEditable || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || el instanceof HTMLInputElement);
-}
 
 function Body({ conversation, tab, composerKey, working, sheet, expanded, canExpand, onExpand, onClose, onPaneClose, htmlView, onHtmlView, hosted, templateReviewEnabled, transcriptIds, onLinkMinutes, onJumpTimestamp, onOpenTranscript }: {
   conversation: string;
@@ -408,128 +349,31 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
   ) : null;
   return (
     <>
-      <header className="cv-head">
-        {sheet ? (
-          <button type="button" className="cv-iconbtn cv-back" onClick={onClose} aria-label={t("Back to chat")}>
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <path d="m15 18-6-6 6-6" />
-            </svg>
-          </button>
-        ) : null}
-        <span className="arttype">{KIND_LABEL[tab.kind] ?? "FILE"}</span>
-        {tab.sourceIssue ? (
-          <button
-            type="button"
-            className="cv-art-back"
-            data-artifact-back-issue={tab.sourceIssue.issue}
-            onClick={() =>
-              openIssueView({
-                issue: tab.sourceIssue!.issue,
-                project: tab.sourceIssue!.project ?? null,
-                title: tab.sourceIssue!.title,
-              })
-            }
-          >
-            ← {tab.sourceIssue.issue}
-          </button>
-        ) : null}
-        <span className="cv-title">
-          <b>{tab.title}</b>
-          <span>
-            <span className={`artbadge ${changing ? "" : "ok"}`} role="status">{changing ? t("drafting") : t("ready")}</span>
-            {updating ? <span className="artbadge">{updating}</span> : null}
-            {tab.kind} · v{tab.selected}
-          </span>
-        </span>
-        {!sheet ? (
-          <>
-            <button
-              type="button"
-              className="cv-iconbtn"
-              onClick={onExpand}
-              disabled={!canExpand}
-              aria-pressed={expanded}
-              aria-label={t("Expand canvas")}
-              title={t("Expand canvas")}
-            >
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                {expanded ? <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /> : <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />}
-              </svg>
-            </button>
-            <button type="button" className="cv-iconbtn" onClick={onPaneClose ?? onClose} aria-label={t(onPaneClose ? "Close pane" : "Close canvas")} title={onPaneClose ? t("Close pane — the view stays in the tabs") : undefined}>
-              <IconClose size={12} />
-            </button>
-          </>
-        ) : null}
-        {showTools ? (
-        <span className="cv-tools">
-          <span className="cv-pick">
-            <span className="vers" role="group" aria-label={t("Version")}>
-              {versions.map((v) => (
-                <button key={v} type="button" aria-pressed={v === tab.selected} onClick={() => selectVersion(tab.id, v)}>
-                  v{v}
-                </button>
-              ))}
-            </span>
-            {comparable ? (
-              <button
-                type="button"
-                className="btn btn-ghost cv-compare-toggle"
-                data-canvas-compare-toggle
-                aria-pressed={comparing}
-                onClick={() => setComparing((prev) => !prev)}
-              >
-                {t("Compare")}
-              </button>
-            ) : null}
-            {tab.kind === "html" ? (
-              <span className="vers cv-view" role="group" aria-label={t("View")}>
-                {HTML_VIEWS.map(([view, label]) => (
-                  <button
-                    key={view}
-                    type="button"
-                    aria-pressed={view === htmlView}
-                    disabled={state.status !== "ready"}
-                    onClick={() => onHtmlView(view)}
-                  >
-                    {t(label)}
-                  </button>
-                ))}
-              </span>
-            ) : null}
-          </span>
-          {!sheet && !image ? (
-            <>
-              {openTranscriptButton}
-              <button type="button" className="btn btn-ghost" disabled={!composerKey || changing} onClick={askToChange}>
-                {t("Ask to change")}
-              </button>
-              {saveAsTemplateButton}
-              <button type="button" className="btn" disabled={changing} onClick={download}>
-                {t("Download")}
-              </button>
-            </>
-          ) : null}
-        </span>
-        ) : null}
-        {sheet && !image ? (
-          <span className="cv-tools">
-            {openTranscriptButton}
-            <button type="button" className="btn btn-ghost" disabled={!composerKey || changing} onClick={askToChange}>
-              {t("Ask to change")}
-            </button>
-            {saveAsTemplateButton}
-            <button type="button" className="btn" disabled={changing} onClick={download}>
-              {t("Download")}
-            </button>
-          </span>
-        ) : null}
-        {changing ? (
-          <div className="cv-bar" aria-hidden data-canvas-working>
-            <i className="cv-bar-run" />
-          </div>
-        ) : null}
-      </header>
+      <CanvasDrawerHeader
+        tab={tab}
+        sheet={sheet}
+        expanded={expanded}
+        canExpand={canExpand}
+        changing={changing}
+        updating={updating}
+        showTools={showTools}
+        versions={versions}
+        comparable={comparable}
+        comparing={comparing}
+        htmlView={htmlView}
+        htmlViewDisabled={state.status !== "ready"}
+        image={image}
+        composerKey={composerKey}
+        openTranscriptButton={openTranscriptButton}
+        saveAsTemplateButton={saveAsTemplateButton}
+        onExpand={onExpand}
+        onClose={onClose}
+        onPaneClose={onPaneClose}
+        onToggleCompare={() => setComparing((prev) => !prev)}
+        onHtmlView={onHtmlView}
+        onAskToChange={askToChange}
+        onDownload={download}
+      />
       {comparing && comparable && effectiveBase !== null ? (
         <div className="cv-compare-strip" data-canvas-compare-strip>
           <div className="cv-compare-versions">
@@ -678,10 +522,6 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
       )}
     </>
   );
-}
-
-function minutesArtifactKey(conversation: string, tab: ArtifactTab): string {
-  return JSON.stringify([conversation, tab.id, tab.selected]);
 }
 
 /**
