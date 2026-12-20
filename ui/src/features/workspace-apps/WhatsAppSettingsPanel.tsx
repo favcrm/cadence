@@ -28,208 +28,30 @@ import {
   sendLinkedResetCode,
   shouldShowLinkedIdleNudge,
   type LinkedResetOtpChallenge,
-  type LinkedWhatsAppFailureReason,
   type LinkedWhatsAppSnapshot,
   type LinkedWhatsAppState,
   type OfficialWhatsAppActionName,
-  type OfficialWhatsAppSnapshot,
   type WhatsAppProvider,
   type WhatsAppSettingsSnapshot,
 } from "./whatsappSettings";
 import WhatsAppAiControlSection, { type WhatsAppSettingsTab } from "./WhatsAppAiControlSection";
+import WhatsAppLinkedDangerZone from "./WhatsAppLinkedDangerZone";
+import {
+  chooseInitialMode,
+  chooseInitialTab,
+  effectiveLinkedState,
+  formatError,
+  isDebugParamEnabled,
+  linkedBadgeMeta,
+  linkedFailureHint,
+  normalizeEpochMs,
+  officialBadgeMeta,
+  resetSuccessNotice,
+  type LinkedConfirmKind,
+  type OfficialConfirmKind,
+  type StatusNoticeState,
+} from "./whatsAppSettingsModel";
 import "./whatsappSettings.css";
-
-function isDebugParamEnabled(): boolean {
-  if (typeof window === "undefined") return false;
-  try {
-    return new URLSearchParams(window.location.search).get("debug") === "1";
-  } catch {
-    return false;
-  }
-}
-
-function chooseInitialTab(snapshot: WhatsAppSettingsSnapshot): WhatsAppSettingsTab {
-  if (snapshot.viewer_role === "owner" && isDebugParamEnabled()) return "debug";
-  const linkedConnected =
-    snapshot.active_provider === "linked" &&
-    snapshot.linked.available &&
-    effectiveLinkedState(snapshot.linked) === "connected";
-  const officialConnected =
-    snapshot.active_provider === "official" &&
-    snapshot.official.available &&
-    snapshot.official.connected;
-  return linkedConnected || officialConnected ? "ai" : "connection";
-}
-
-type LinkedConfirmKind = "pause" | "disconnect" | "relink" | "reset_conversations" | null;
-type OfficialConfirmKind = "pause" | "disconnect" | null;
-type BadgeTone = "ok" | "warn" | "bad" | "accent" | "muted";
-type StatusNoticeState = { text: string; actionHref?: string; actionLabel?: string } | null;
-
-function normalizeEpochMs(ts: number): number {
-  return ts < 1e12 ? ts * 1000 : ts;
-}
-
-function formatCountdown(seconds: number): string {
-  const safe = Math.max(0, Math.floor(seconds));
-  const m = Math.floor(safe / 60);
-  const s = safe % 60;
-  return `${m}:${String(s).padStart(2, "0")}`;
-}
-
-function resetSuccessNotice(
-  count: number,
-  inboxHref: string | null,
-  t: (english: string) => string,
-): StatusNoticeState {
-  const text =
-    count === 0
-      ? t(
-          "Inbox is already empty (0 synced conversations). New messages from your linked phone will appear automatically.",
-        )
-      : count === 1
-        ? t(
-            "Cleared 1 Linked WhatsApp conversation. New messages from your linked phone will appear automatically; older phone history won’t be re-imported.",
-          )
-        : t(
-            "Cleared {n} Linked WhatsApp conversations. New messages from your linked phone will appear automatically; older phone history won’t be re-imported.",
-          ).replace("{n}", () => String(count));
-  return {
-    text,
-    actionHref: inboxHref ?? undefined,
-    actionLabel: inboxHref ? t("Open Inbox") : undefined,
-  };
-}
-
-function effectiveLinkedState(linked: LinkedWhatsAppSnapshot): LinkedWhatsAppState {
-  if (!linked.available) return "idle";
-  if (linked.state === "stopped" && linked.has_credentials === false) return "idle";
-  return linked.state;
-}
-
-function chooseInitialMode(
-  snapshot: WhatsAppSettingsSnapshot,
-  initialMode: WhatsAppProvider | null | undefined,
-): WhatsAppProvider {
-  if (initialMode === "linked" || initialMode === "official") return initialMode;
-  if (snapshot.active_provider === "linked" || snapshot.active_provider === "official") {
-    return snapshot.active_provider;
-  }
-  if (snapshot.official.available && snapshot.official.connected && (!snapshot.linked.available || !snapshot.linked.connected)) {
-    return "official";
-  }
-  return "linked";
-}
-
-function linkedBadgeMeta(
-  linked: LinkedWhatsAppSnapshot,
-  uncertain: boolean,
-): { dot: "ok" | "warn" | "bad" | "muted"; tone: BadgeTone; tileLabel: string; cardLabel: string } {
-  if (uncertain) {
-    return { dot: "warn", tone: "warn", tileLabel: "Unconfirmed", cardLabel: "Unconfirmed" };
-  }
-  if (!linked.available) {
-    return { dot: "warn", tone: "warn", tileLabel: "Unavailable", cardLabel: "Unavailable" };
-  }
-  switch (effectiveLinkedState(linked)) {
-    case "connected":
-      return { dot: "ok", tone: "ok", tileLabel: "Connected", cardLabel: "Connected" };
-    case "connecting":
-      return { dot: "warn", tone: "warn", tileLabel: "Starting…", cardLabel: "Starting…" };
-    case "pairing":
-      return { dot: "warn", tone: "accent", tileLabel: "Pairing…", cardLabel: "Waiting to scan" };
-    case "stopped":
-      return { dot: "warn", tone: "warn", tileLabel: "Paused", cardLabel: "Paused ($0/mo)" };
-    case "disconnected":
-      return { dot: "warn", tone: "warn", tileLabel: "Reconnecting…", cardLabel: "Reconnecting…" };
-    case "reauthorization_required":
-      return { dot: "bad", tone: "bad", tileLabel: "Expired", cardLabel: "Session expired" };
-    case "not_granted":
-      return { dot: "muted", tone: "muted", tileLabel: "Disabled", cardLabel: "Disabled" };
-    default:
-      return { dot: "muted", tone: "muted", tileLabel: "Not set up", cardLabel: "Not connected" };
-  }
-}
-
-function officialBadgeMeta(official: OfficialWhatsAppSnapshot): {
-  dot: "ok" | "warn" | "bad" | "muted";
-  tone: BadgeTone;
-  tileLabel: string;
-  cardLabel: string;
-} {
-  if (!official.available) {
-    return { dot: "warn", tone: "warn", tileLabel: "Unavailable", cardLabel: "Unavailable" };
-  }
-  if (official.paused) {
-    return { dot: "warn", tone: "warn", tileLabel: "Paused", cardLabel: "Paused" };
-  }
-  if (official.connected) {
-    return { dot: "ok", tone: "ok", tileLabel: "Connected", cardLabel: "Connected" };
-  }
-  if (official.binding_status === "active") {
-    return { dot: "warn", tone: "warn", tileLabel: "Pending setup", cardLabel: "Pending setup" };
-  }
-  return { dot: "muted", tone: "muted", tileLabel: "Not set up", cardLabel: "Not connected" };
-}
-
-function formatError(err: unknown, t: (english: string) => string, fallback: string): string {
-  if (err instanceof ApiError) {
-    switch (err.code) {
-      case "owner_required":
-        return t("Only a workspace owner may change WhatsApp settings.");
-      case "revision_conflict":
-        return t("Settings changed elsewhere. Reloaded the latest status — please try again.");
-      case "not_granted":
-        return t("Linked device pairing is not enabled for this workspace.");
-      case "door_disabled":
-        return t("Official WhatsApp is currently disabled for this workspace.");
-      case "favcrm_not_bound":
-        return t("Connect your FavCRM workspace first before linking a Business number.");
-      case "grant_revoked":
-        return t("The FavCRM authorization was revoked. Reconnect via FavCRM.");
-      case "module_disabled":
-        return t("WhatsApp is not enabled on this FavCRM company.");
-      case "otp_invalid":
-        return t("That 6-digit code did not match. Check your email and try again.");
-      case "challenge_expired":
-        return t("Verification code expired. Send a new 6-digit code.");
-      case "challenge_invalid":
-        return t("Verification challenge expired or missing. Send a new 6-digit code.");
-      case "too_many_attempts":
-        return t("Too many incorrect codes. Send a new 6-digit code.");
-      case "rate_limited":
-        return t("Please wait a minute before requesting another 6-digit code.");
-      case "email_delivery_unavailable":
-        return t("Could not send verification email. Try again shortly.");
-      case "board_session_required":
-        return t("Sign in again before resetting conversations.");
-      default:
-        return err.message || t(fallback);
-    }
-  }
-  if (err instanceof Error && err.message) return err.message;
-  return t(fallback);
-}
-
-function linkedFailureHint(
-  reason: LinkedWhatsAppFailureReason | null | undefined,
-  t: (english: string) => string,
-): string | null {
-  switch (reason) {
-    case "pair_error":
-      return t("WhatsApp rejected the pairing attempt. Generating a fresh QR code…");
-    case "qr_timeout":
-      return t("QR code timed out waiting for scan. Refresh or generate a new QR code.");
-    case "rate_limited":
-      return t("WhatsApp temporarily rate-limited pairing. Retrying automatically…");
-    case "client_outdated":
-      return t("WhatsApp requested a client version refresh. Retrying automatically…");
-    case "no_multidevice":
-      return t("Enable Linked Devices in WhatsApp on your phone and scan again.");
-    default:
-      return null;
-  }
-}
 
 /**
  * Host-owned WhatsApp Business connection settings (`CAD-2718`).
@@ -254,7 +76,6 @@ export default function WhatsAppSettingsPanel({
   const t = useTranslate();
   const titleId = useId();
   const cardHeadingId = useId();
-  const dangerHeadingId = useId();
 
   const [snapshot, setSnapshot] = useState<WhatsAppSettingsSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1774,230 +1595,32 @@ export default function WhatsAppSettingsPanel({
           )}
         </section>
         {showLinkedDangerZone ? (
-          <div className="wa-accordion" data-open={effectiveDangerOpen ? "true" : "false"}>
-            <button
-              type="button"
-              className="wa-accordion-trigger"
-              aria-expanded={effectiveDangerOpen}
-              onClick={() => setDangerOpen((open) => !open)}
-            >
-              <span className="wa-accordion-left">
-                <span className="wa-accordion-chevron" aria-hidden="true">▸</span>
-                <span id={dangerHeadingId}>{t("Danger zone")}</span>
-              </span>
-              <span className="wa-accordion-meta">{t("Reset conversations or disconnect device")}</span>
-            </button>
-            {effectiveDangerOpen && (
-            <div className="wa-accordion-body">
-            <div className="wa-danger-rows">
-              <div className="wa-danger-row">
-                <div className="wa-danger-row-head">
-                  <div className="wa-danger-row-copy">
-                    <strong>{t("Reset all conversations")}</strong>
-                    <p>
-                      {t(
-                        "Deletes synced Linked WhatsApp chats, messages, media previews, and AI pauses in Cadence. Keeps your phone linked and never deletes messages on your phone.",
-                      )}
-                    </p>
-                  </div>
-                  {linkedConfirm !== "reset_conversations" ? (
-                    <div className="wa-danger-row-action">
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        disabled={busy}
-                        onClick={() => setLinkedConfirm("reset_conversations")}
-                      >
-                        {t("Reset all conversations")}
-                      </Button>
-                    </div>
-                  ) : null}
-                </div>
-                {linkedConfirm === "reset_conversations" ? (
-                  <div
-                    className="wa-inline-confirm danger"
-                    role="region"
-                    aria-label={t("Reset all conversations?")}
-                  >
-                    <strong>{t("Reset all conversations?")}</strong>
-                    <p>
-                      {t(
-                        "Requires a 6-digit verification code emailed to your workspace owner account.",
-                      )}
-                    </p>
-                    {!resetChallenge ? (
-                      <div className="wa-actions-row">
-                        <Button
-                          variant="danger"
-                          loading={busyAction === "linked:reset_otp"}
-                          disabled={busy}
-                          onClick={() => void handleSendResetCode()}
-                        >
-                          {t("Send 6-digit code")}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          disabled={busy}
-                          onClick={closeResetConversationsConfirm}
-                        >
-                          {t("Cancel")}
-                        </Button>
-                      </div>
-                    ) : (
-                      <>
-                        <p className="wa-otp-meta">
-                          <span>
-                            {resetChallenge.email_hint
-                              ? `${t("Verification code sent to")} ${resetChallenge.email_hint}`
-                              : t("Verification code sent to your owner email.")}
-                          </span>
-                          <span aria-hidden="true"> · </span>
-                          <span>
-                            {otpExpired
-                              ? t("Code expired — send a new code.")
-                              : t("Expires in {time}").replace("{time}", () =>
-                                  formatCountdown(otpRemainingSec),
-                                )}
-                          </span>
-                        </p>
-                        <div className="wa-otp-row">
-                          <input
-                            ref={resetOtpInputRef}
-                            type="text"
-                            inputMode="numeric"
-                            autoComplete="one-time-code"
-                            maxLength={6}
-                            pattern="[0-9]{6}"
-                            className="field wa-otp-input"
-                            aria-label={t("6-digit verification code")}
-                            placeholder="000000"
-                            disabled={busy}
-                            value={resetOtpCode}
-                            onChange={(e) =>
-                              setResetOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))
-                            }
-                            onPaste={(e) => {
-                              const pasted = e.clipboardData?.getData("text") ?? "";
-                              const digits = pasted.replace(/\D/g, "").slice(0, 6);
-                              if (!digits) return;
-                              e.preventDefault();
-                              setResetOtpCode(digits);
-                            }}
-                            onKeyDown={(e) => {
-                              if (
-                                e.key === "Enter" &&
-                                !otpExpired &&
-                                /^\d{6}$/.test(resetOtpCode.trim()) &&
-                                !busy
-                              ) {
-                                e.preventDefault();
-                                void handleConfirmResetConversations();
-                              }
-                            }}
-                          />
-                          <Button
-                            variant="danger"
-                            loading={busyAction === "linked:reset_conversations"}
-                            disabled={
-                              busy || otpExpired || !/^\d{6}$/.test(resetOtpCode.trim())
-                            }
-                            onClick={() => void handleConfirmResetConversations()}
-                          >
-                            {t("Confirm reset")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            loading={busyAction === "linked:reset_otp"}
-                            disabled={busy || resendCooldownSec > 0}
-                            onClick={() => void handleSendResetCode()}
-                          >
-                            {resendCooldownSec > 0
-                              ? t("Resend in {s}s").replace("{s}", () =>
-                                  String(resendCooldownSec),
-                                )
-                              : t("Resend code")}
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            disabled={busy}
-                            onClick={closeResetConversationsConfirm}
-                          >
-                            {t("Cancel")}
-                          </Button>
-                        </div>
-                      </>
-                    )}
-                    {resetOtpError ? (
-                      <p className="wa-inline-error" role="alert">
-                        {resetOtpError}
-                      </p>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-
-              {effectiveState !== "reauthorization_required" ? (
-                <div className="wa-danger-row">
-                  <div className="wa-danger-row-head">
-                    <div className="wa-danger-row-copy">
-                      <strong>{t("Disconnect device")}</strong>
-                      <p>
-                        {t(
-                          "Signs out this Linked WhatsApp session and clears saved device credentials. Reconnecting later requires scanning a new QR code.",
-                        )}
-                      </p>
-                    </div>
-                    {linkedConfirm !== "disconnect" ? (
-                      <div className="wa-danger-row-action">
-                        <Button
-                          size="sm"
-                          variant="danger"
-                          disabled={busy}
-                          onClick={() => setLinkedConfirm("disconnect")}
-                        >
-                          {t("Disconnect device")}
-                        </Button>
-                      </div>
-                    ) : null}
-                  </div>
-                  {linkedConfirm === "disconnect" ? (
-                    <div
-                      className="wa-inline-confirm danger"
-                      role="region"
-                      aria-label={t("Disconnect and unlink this device?")}
-                    >
-                      <strong>{t("Disconnect and unlink this device?")}</strong>
-                      <div className="wa-actions-row">
-                        <Button
-                          variant="danger"
-                          loading={busyAction === "linked:reset"}
-                          disabled={busy}
-                          onClick={() =>
-                            void handleLinkedMutation(
-                              "reset",
-                              t("Session cleared. Scan a new QR code to re-link."),
-                            )
-                          }
-                        >
-                          {t("Disconnect & unlink")}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          disabled={busy}
-                          onClick={() => setLinkedConfirm(null)}
-                        >
-                          {t("Cancel")}
-                        </Button>
-                      </div>
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-            </div>
-            )}
-          </div>
+          <WhatsAppLinkedDangerZone
+            effectiveDangerOpen={effectiveDangerOpen}
+            onToggleOpen={() => setDangerOpen((open) => !open)}
+            effectiveState={effectiveState}
+            linkedConfirm={linkedConfirm}
+            onSetLinkedConfirm={setLinkedConfirm}
+            busy={busy}
+            busyAction={busyAction}
+            resetChallenge={resetChallenge}
+            resetOtpCode={resetOtpCode}
+            onResetOtpCodeChange={setResetOtpCode}
+            resetOtpError={resetOtpError}
+            resetOtpInputRef={resetOtpInputRef}
+            otpRemainingSec={otpRemainingSec}
+            otpExpired={otpExpired}
+            resendCooldownSec={resendCooldownSec}
+            onSendResetCode={() => void handleSendResetCode()}
+            onConfirmResetConversations={() => void handleConfirmResetConversations()}
+            onCloseResetConversationsConfirm={closeResetConversationsConfirm}
+            onDisconnectDevice={() =>
+              void handleLinkedMutation(
+                "reset",
+                t("Session cleared. Scan a new QR code to re-link."),
+              )
+            }
+          />
         ) : null}
         </>
       ) : (
