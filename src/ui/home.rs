@@ -668,7 +668,7 @@ pub(super) fn answer(
             // Best effort: wake the daemon's report router (CAD-339). A
             // daemon without the method, or one that is down, just waits.
             let _ = client::rpc(state_dir, "reports_changed", json!({}));
-            write_reply(&pm, state_dir, &id, out, true)
+            write_reply(&pm, state_dir, &id, out, true, "operator")
         }
         Err(e) => super::write_err(&e),
     }
@@ -1407,7 +1407,7 @@ pub(super) fn post_kickoff(
         Ok(pm) => pm,
         Err(e) => return err_response(503, &e.to_string()),
     };
-    match super::issue_payloads(&pm, state_dir, &id) {
+    match super::issue_payloads(&pm, state_dir, &id, "operator") {
         Ok((card, detail)) => json_response(json!({
             "issue": detail,
             "card": card,

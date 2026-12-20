@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
+import { changesSinceRead, subscribeRelations } from "../../lib/resources";
 import { api } from "../../lib/api";
 import type { IssueDetail } from "../../lib/types";
 import Button from "../../ui/Button";
@@ -6,7 +7,7 @@ import Link from "../../ui/Link";
 import Select from "../../ui/Select";
 import { IconClose } from "../../ui/icons";
 import { useLocale } from "../../lib/locale";
-import { shownLinks } from "./model";
+import { issuePath, shownLinks } from "./model";
 import { type IssuePageProps as Props } from "./issuePageProps";
 
 const LINK_KINDS = [
@@ -18,14 +19,16 @@ const LINK_KINDS = [
 
 export function Links({
   detail,
+  stale,
   readOnly,
-  hrefFor,
+  onOpen,
   onWrite,
   onError,
 }: {
   detail: IssueDetail;
+  stale: boolean;
   readOnly: boolean;
-  hrefFor: (id: string) => string;
+  onOpen: Props["onOpen"];
   onWrite: Props["onWrite"];
   onError: Props["onError"];
 }) {
@@ -34,6 +37,8 @@ export function Links({
   const [target, setTarget] = useState("");
   const [showForm, setShowForm] = useState(false);
   const rows = shownLinks(detail.links, detail.relates);
+  const snapshot = () => changesSinceRead(detail);
+  const changes = useSyncExternalStore(subscribeRelations, snapshot, snapshot);
   const unlink = (unlinkKind: string, targetId: string) => {
     api
       .unlink(detail.id, unlinkKind, targetId, detail.rev)
@@ -79,12 +84,16 @@ export function Links({
                 )}
               </div>
               <div className="text-secondary text-ink-200 min-w-0">
-                {row.missing ? (
+                {row.missing || changes?.get(row.id) === null ? (
                   <span className="num text-ink-500">{row.id}</span>
-                ) : (
-                  <Link className="lnk num font-medium" href={hrefFor(row.id)}>
+                ) : row.project && !stale && changes && !changes.has(row.id) ? (
+                  <Link className="lnk num font-medium" href={issuePath(row.project, row.id)}>
                     {row.id}
                   </Link>
+                ) : (
+                  <button type="button" className="lnk num font-medium" onClick={() => onOpen(row.id)}>
+                    {row.id}
+                  </button>
                 )}
                 {row.title ? (
                   <span className="text-ink-300">{` ${row.title}`}</span>

@@ -675,6 +675,12 @@
         "missing": {
           "type": "boolean"
         },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "status": {
           "type": [
             "string",

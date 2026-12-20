@@ -1,3 +1,5 @@
+import { useLayoutEffect, useRef } from "react";
+import { privateReadsAllowed, privateSessionGeneration } from "../lib/privateSession";
 import {
   kickoffBlock as operatorKickoffBlock,
   policyBlock,
@@ -47,7 +49,7 @@ export interface ProjectRoutesProps {
   meta: Meta;
   project: string;
   projects: Project[];
-  issues: IssueCard[];
+  seedCard: IssueCard | null;
   issuesState: ResourceState<IssueCard[]>;
   archivedProjectsState: ArchivedProjectsSnapshot;
   archivedIssuesState: ResourceState<IssueCard[]>;
@@ -95,7 +97,7 @@ export function ProjectRoutes({
   meta,
   project,
   projects,
-  issues,
+  seedCard,
   issuesState,
   archivedProjectsState,
   archivedIssuesState,
@@ -136,6 +138,33 @@ export function ProjectRoutes({
   say,
 }: ProjectRoutesProps) {
   const { t } = useLocale();
+  // Markdown and older boards give us just an ID. Resolve only the clicked
+  // ticket, and never redirect a later navigation or a different session.
+  const opening = useRef(0);
+  useLayoutEffect(() => () => { opening.current++; }, [loc]);
+  const openById = async (id: string) => {
+    const request = ++opening.current;
+    if (!privateReadsAllowed()) return;
+    if (!/^[\w-]+$/.test(id)) {
+      say("err", t("Issue unavailable"));
+      return;
+    }
+    const generation = privateSessionGeneration();
+    const target = resources.issue(id);
+    await target.refresh();
+    if (request !== opening.current || generation !== privateSessionGeneration() || !privateReadsAllowed()) return;
+    const data = target.settledData();
+    if (data?.id !== id || !data.project) {
+      say("err", `${id}: ${t("Issue unavailable")}`);
+      return;
+    }
+    update((current) => ({
+      ...current,
+      openId: null,
+      project: data.project,
+      route: { screen: "issue", project: data.project, id, tab: "overview" },
+    }));
+  };
   const retryIssues = () => {
     if (viewedProjectArchived) onRetryArchived();
     else void issueList.refresh();
@@ -236,7 +265,7 @@ export function ProjectRoutes({
           tab={route.tab}
           approvalId={route.approvalId ?? null}
           tabHref={(tab) => locationHref({ ...loc, route: { ...route, tab } }, search)}
-          issues={viewedProjectArchived ? (archivedIssuesState.data ?? issues) : issues}
+          seedCard={seedCard}
           agents={agents ?? null}
           readOnly={projectReadOnly}
           writeBlock={projectWriteBlock}
@@ -250,16 +279,7 @@ export function ProjectRoutes({
           stagedActions={stagedActions}
           onWrite={applyWrite}
           onError={writeError}
-          onOpen={(issueId) => {
-            const card = issues.find((i) => i.id === issueId);
-            const nextProject = card?.project ?? route.project;
-            update((c) => ({
-              ...c,
-              openId: null,
-              project: nextProject,
-              route: { screen: "issue", project: nextProject, id: issueId, tab: "overview" },
-            }));
-          }}
+          onOpen={openById}
           planHref={hrefFor({ screen: "home" })}
           onToast={(text) => say("ok", text)}
         />

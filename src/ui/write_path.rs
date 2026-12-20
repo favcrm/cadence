@@ -243,7 +243,7 @@ pub(crate) fn write_route(
             RouteId::Locale => super::locale::post(&mut request, state_dir, opts),
             RouteId::TimeZone => super::time_zone::post(&mut request, state_dir, opts),
             RouteId::Reports => match caller.as_ref() {
-                Some(caller) => post_report(&mut request, state_dir, pm_dir, caller.actor()),
+                Some(caller) => post_report(&mut request, state_dir, pm_dir, caller),
                 None => err_response(500, "unadmitted write"),
             },
             RouteId::AgentRegister => post_agent(&mut request, state_dir),
@@ -292,7 +292,7 @@ pub(crate) fn write_route(
                     state_dir,
                     pm_dir,
                     bound.get("issue").unwrap_or_default(),
-                    caller.actor(),
+                    caller,
                 ),
                 None => err_response(500, "unadmitted write"),
             },
@@ -1362,7 +1362,10 @@ pub(crate) fn write_route(
                         return;
                     }
                 }
-                send(request, write_reply(&pm, state_dir, &new_id, out, true));
+                send(
+                    request,
+                    write_reply(&pm, state_dir, &new_id, out, true, &spelling),
+                );
             }
             Err(e) => send(request, write_err(&e)),
         }
@@ -1419,7 +1422,10 @@ pub(crate) fn write_route(
             }
         };
         match issue_write::attach_bytes(&pm, &id, &name, &bytes, false, &actor) {
-            Ok(out) => send(request, write_reply(&pm, state_dir, &id, out, false)),
+            Ok(out) => send(
+                request,
+                write_reply(&pm, state_dir, &id, out, false, &spelling),
+            ),
             Err(e) => send(request, write_err(&e)),
         }
         return;
@@ -1640,7 +1646,10 @@ pub(crate) fn write_route(
         _ => unreachable!("shape_ok gated"),
     };
     match out {
-        Ok(out) => send(request, write_reply(&pm, state_dir, &id, out, false)),
+        Ok(out) => send(
+            request,
+            write_reply(&pm, state_dir, &id, out, false, &spelling),
+        ),
         Err(e) => send(request, write_err(&e)),
     }
 }

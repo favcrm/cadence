@@ -4,7 +4,7 @@ import type * as LocaleModule from "../src/lib/locale";
 import type * as AppModule from "../src/App";
 import type * as LocationModule from "../src/lib/useLocation";
 import type * as ResourcesModule from "../src/lib/resources";
-import { assertCondition, assertEqual, installHostedDom } from "./hostedDom.fixture";
+import { assertCondition, assertEqual, createEventSignal, installHostedDom } from "./hostedDom.fixture";
 import { streamFixture } from "./streamFixture";
 
 declare function require<T>(name: string): T;
@@ -15,7 +15,7 @@ const { createRoot } = require<typeof ClientModule>("react-dom/client");
 const { LocaleProvider } = require<typeof LocaleModule>("../src/lib/locale");
 const App = require<typeof AppModule>("../src/App").default;
 const { navigate } = require<typeof LocationModule>("../src/lib/useLocation");
-const { cache } = require<typeof ResourcesModule>("../src/lib/resources");
+const { applyIssueReceipt, cache, resources } = require<typeof ResourcesModule>("../src/lib/resources");
 
 const card = {
   id: "CAD-1", project: "cadence", title: "Catalog task", status: "doing", priority: "P2",
@@ -24,11 +24,32 @@ const card = {
   counts: { comments: 0, artifacts: 0, refs: 0 }, work: { type: "task", type_source: "implicit", weight: 1 },
 };
 const catalog: string[] = [];
+const blockers = JSON.parse(require<{ readFileSync(path: string, encoding: string): string }>("node:fs")
+  .readFileSync("tests/fixtures/issue-blockers.contract.json", "utf8"));
+let linked = blockers;
+const movedTarget = createEventSignal();
+let rejectDetail = false;
+let holdSource = false;
+let finishSource: ((value: Response) => void) | undefined;
+const batchFlushed = createEventSignal();
+const reconciled = createEventSignal();
+let finishDetail: ((value: Response) => void) | undefined;
+let finishLegacy: ((value: Response) => void) | undefined;
+let detailReads = 0;
+let targetReads = 0;
+let refuseTarget = false;
+const ticket = (id: string, project: string, blocked_by: unknown[] = []) => ({
+  ...card, id, project, title: `Detail ${id}`, body: "Ticket description", path: "issue.md",
+  frontmatter: {}, activity: [], comments: [], artifacts: [], notes_chain: [],
+  links: { blocked_by, blocks: [], children: [], duplicates: [], relates: [] },
+});
 let personalTitle = "My task";
 const archived = ["alpha", "beta"].map((key) => ({ key, prefix: key.toUpperCase(), components: [], repos: [], archived: true }));
-const beta = (Promise as unknown as {
+// The test runtime supports withResolvers ahead of the UI's TypeScript lib.
+const Deferred = Promise as unknown as {
   withResolvers<T>(): { promise: Promise<T>; resolve: (value: T) => void };
-}).withResolvers<Response>();
+};
+const beta = Deferred.withResolvers<Response>();
 let holdBeta = true;
 let hosted = false;
 let healthReads = 0;
@@ -61,6 +82,32 @@ globalThis.fetch = async (input, init) => {
       }
       return json({ issues: project && project !== card.project ? [] : [card] });
     }
+    case "/api/issues/CAD-23":
+      if (++detailReads % 2 === 1) return new Promise<Response>((resolve) => { finishDetail = resolve; });
+      const trailing = Deferred.withResolvers<Response>();
+      finishDetail = trailing.resolve;
+      reconciled.emit();
+      return trailing.promise;
+    case "/api/issues/LIVE-1":
+      batchFlushed.emit();
+      return Response.json({}, { status: 404 });
+    case "/api/issues/CAD-22":
+      if (holdSource) {
+        const source = Deferred.withResolvers<Response>();
+        finishSource = source.resolve;
+        movedTarget.emit();
+        return source.promise;
+      }
+      if (rejectDetail) {
+        movedTarget.emit();
+        return Response.json({ error: "unavailable" }, { status: 503 });
+      }
+      return json(ticket("CAD-22", "cadence", linked));
+    case "/api/issues/ALPHA-7": return json(ticket("ALPHA-7", "alpha"));
+    case "/api/issues/OPS-3":
+      targetReads++;
+      if (targetReads === 2) return new Promise<Response>((resolve) => { finishLegacy = resolve; });
+      return refuseTarget ? Response.json({}, { status: 404 }) : json(ticket("OPS-3", "operations"));
     case "/api/issues/BETA-1":
     case "/api/issues/CAD-9":
     case "/api/issues/OTHER-1": return Response.json({ error: "offline" }, { status: 503 });
@@ -214,6 +261,146 @@ async function run() {
     await React.act(async () => cache.invalidate("issues"));
     assertEqual(catalog.length, 0, "restore-only settings need no list");
 
+    await go("/projects/alpha/issues/ALPHA-7");
+    assertCondition(document.body.textContent?.includes("Detail ALPHA-7"), "archived ticket loads by ID");
+    assertEqual(catalog.length, 0, "archive detail needs no list");
+    await go("/projects/cadence/issues/CAD-22");
+    const destination = "/projects/operations/issues/OPS-3";
+    assertCondition(document.querySelector(`a[href="${destination}"]`), "detail supplies the cross-project href");
+    assertCondition(document.body.textContent?.includes("GHOST-9"), "missing blocker is identified");
+    assertCondition(!Array.from(document.querySelectorAll("a,button")).some((el) => el.textContent === "GHOST-9"), "missing blocker is inert");
+    const moveTarget = async (project: string) => {
+      linked = [{ ...blockers[0], project }];
+      await React.act(async () => {
+        const moved = { ...card, id: "OPS-3", project };
+        const event = JSON.stringify({ op: "upsert", id: moved.id, issue: moved });
+        stream.enqueue(new TextEncoder().encode(`event: issue\ndata: ${event}\n\n`));
+      });
+    };
+    await React.act(async () => {
+      stream.enqueue(new TextEncoder().encode('event: hello\ndata: {"entities":true}\n\n'));
+    });
+    holdSource = true;
+    await moveTarget("reassigned");
+    const unresolved = () => Array.from(document.querySelectorAll("button")).some((el) => el.textContent === "OPS-3");
+    assertCondition(unresolved() && !document.querySelector(`a[href="${destination}"]`), "move retires href before the batch");
+    await movedTarget.wait(React.act, "a target-only live frame refreshes the source");
+    assertCondition(unresolved(), "pending source read cannot restore the old href");
+    const settleSource = async () => {
+      const finish = finishSource;
+      assertCondition(finish, "source revalidation started");
+      finishSource = undefined;
+      await React.act(async () => finish(json(ticket("CAD-22", "cadence", linked))));
+    };
+    await settleSource();
+    assertCondition(document.querySelector('a[href="/projects/reassigned/issues/OPS-3"]'), "live detail replaces the link");
+
+    await go("/projects/alpha/issues/ALPHA-7");
+    const unsubscribe = resources.issue("LIVE-1").subscribe(() => {});
+    try {
+      await moveTarget("relocated");
+      await React.act(async () => {
+        stream.enqueue(new TextEncoder().encode('event: issue\ndata: {"op":"delete","id":"LIVE-1"}\n\n'));
+      });
+      await batchFlushed.wait(React.act, "move batch flushed while source is off screen");
+      assertCondition(!finishSource, "retiring a cached href does not fetch a hidden source");
+    } finally {
+      unsubscribe();
+    }
+    await go("/projects/cadence/issues/CAD-22");
+    await movedTarget.wait(React.act, "returning to the cached source starts its own revalidation");
+    assertCondition(unresolved() && !document.querySelector('a[href="/projects/reassigned/issues/OPS-3"]'), "Back cannot expose a moved target during revalidation");
+    await settleSource();
+    holdSource = false;
+    assertCondition(document.querySelector('a[href="/projects/relocated/issues/OPS-3"]'), "returned detail restores the authoritative URL");
+    rejectDetail = true;
+    await moveTarget("operations");
+    await movedTarget.wait(React.act, "failed detail refresh finishes");
+    assertCondition(!document.querySelector('a[href="/projects/relocated/issues/OPS-3"]'), "failed revalidation retires the old project URL");
+    assertCondition(Array.from(document.querySelectorAll("button")).some((el) => el.textContent === "OPS-3"), "stale relation requires a fresh ID lookup");
+    rejectDetail = false;
+    await click('[aria-label="Refresh board"]');
+    assertCondition(document.querySelector(`a[href="${destination}"]`), "recovered detail replaces the link");
+    linked = [{ ...blockers[0], project: undefined }];
+    await click('[aria-label="Refresh board"]');
+    assertEqual(targetReads, 0, "legacy links are not prefetched");
+    const legacy = Array.from(document.querySelectorAll("button")).find((el) => el.textContent === "OPS-3");
+    assertCondition(legacy, "unresolved target has a button instead of a guessed href");
+    refuseTarget = true;
+    await React.act(async () => legacy.click());
+    assertEqual(win.location.pathname, "/projects/cadence/issues/CAD-22", "unavailable target cannot redirect");
+    refuseTarget = false;
+    await React.act(async () => legacy.click());
+    assertCondition(finishLegacy, "legacy lookup is pending");
+    const deletion = (id: string) => `event: issue\ndata: ${JSON.stringify({ op: "delete", id })}\n\n`;
+    const flushDeletion = async (id: string) => {
+      // Observe a second affected ticket as a deterministic batch barrier.
+      const release = resources.issue("LIVE-1").subscribe(() => {});
+      try {
+        await React.act(async () => {
+          stream.enqueue(new TextEncoder().encode(deletion(id) + deletion("LIVE-1")));
+        });
+        await batchFlushed.wait(React.act, "target deletion flushed before the response");
+      } finally {
+        release();
+      }
+    };
+    await flushDeletion("OPS-3");
+    await React.act(async () => finishLegacy!(json(ticket("OPS-3", "old"))));
+    assertEqual(win.location.pathname, "/projects/cadence/issues/CAD-22", "deleted target's late lookup cannot redirect");
+    const retry = Array.from(document.querySelectorAll("button")).find((el) => el.textContent === "OPS-3");
+    assertCondition(retry, "legacy link remains retryable");
+    await React.act(async () => retry.click());
+    assertEqual(win.location.pathname, destination, "retry opens the target's authoritative project");
+    assertEqual(catalog.length, 0, "detail, live, refresh and legacy navigation never load a list");
+    linked = blockers;
+
+    for (const phase of ["cold", "warm"]) {
+      const before = detailReads;
+      if (phase === "cold") await go("/projects/cadence/issues/CAD-23");
+      else await click('[aria-label="Refresh board"]');
+      assertEqual(detailReads, before + 1, `${phase} detail request started`);
+      await flushDeletion("GONE-1");
+      await React.act(async () => {
+        const stale = [{ id: "GONE-1", project: "old", missing: false }];
+        finishDetail!(json(ticket("CAD-23", "cadence", stale)));
+      });
+      await reconciled.wait(React.act, `${phase} source reconciles after stale detail`);
+      assertEqual(detailReads, before + 2, `one trailing read closes the ${phase} gap`);
+      assertCondition(!document.querySelector('a[href="/projects/old/issues/GONE-1"]'), "late GET cannot expose a deleted target while reconciling");
+      await React.act(async () => finishDetail!(json(ticket("CAD-23", "cadence", []))));
+      assertEqual(catalog.length, 0, "reconciliation needs no list");
+    }
+
+    await go("/projects/cadence/issues/CAD-22");
+    const source = resources.issue("CAD-22");
+    const prior = source.get().data;
+    assertCondition(prior, "loaded source is available");
+    const verified = { ...prior, status: "doing" as const, status_source: "job" as const };
+    holdSource = true;
+    await React.act(async () => {
+      source.write(() => verified);
+      const receipt = { ...prior, status: "backlog" as const, status_source: "file" as const };
+      applyIssueReceipt({ issue: receipt, card: { ...receipt, counts: card.counts }, tracker_only: true });
+    });
+    await movedTarget.wait(React.act, "member write revalidates scoped job state without a stream event");
+    assertEqual(source.get().data?.status_source, "job", "partial receipt cannot remove a derived status lock");
+    await React.act(async () => finishSource!(json({ ...verified, priority: "P1" })));
+    holdSource = false;
+    assertEqual(source.get().data?.priority, "P1", "fresh scoped detail reflects the edit");
+    assertEqual(catalog.length, 0, "member writes do not wake an unused catalog");
+    await moveTarget("reassigned");
+    await React.act(async () => source.write(() => ({ ...prior })));
+    assertCondition(unresolved() && !document.querySelector(`a[href="${destination}"]`), "late source write cannot restore an old target URL");
+    await click('[aria-label="Refresh board"]');
+    holdSource = true;
+    await click('[aria-label="Refresh board"]');
+    await movedTarget.wait(React.act, "source access check is pending");
+    await go("/projects/alpha/issues/ALPHA-7");
+    await moveTarget("operations");
+    await React.act(async () => finishSource!(Response.json({}, { status: 403 })));
+    assertCondition(source.get().discarded && !source.get().data, "neighbor move cannot mask an off-screen access refusal");
+    holdSource = false;
     await React.act(async () => root.render(null));
     hosted = true;
     await go("/projects/cadence/timeline");

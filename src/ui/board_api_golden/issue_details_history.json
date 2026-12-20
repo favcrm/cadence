@@ -68,6 +68,7 @@
         {
           "id": "CAD-3",
           "missing": false,
+          "project": "cadence",
           "status": "review",
           "status_source": "notes",
           "title": "CAD-3"
@@ -263,6 +264,7 @@
       "parent": {
         "id": "CAD-1",
         "missing": false,
+        "project": "cadence",
         "status": "doing",
         "status_source": "rollup",
         "title": "CAD-1"

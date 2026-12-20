@@ -693,7 +693,10 @@ fn dispatch_issue_show(ctx: &DispatchCtx<'_>) -> HttpResp {
                     if let Some(resp) = restricted_issue(&pm, &id, ctx.actor) {
                         return resp;
                     }
-                    let read = read_model::get(ctx.state_dir, ctx.pm_dir).board(&pm, None);
+                    let Some(actor) = ctx.actor.policy_actor() else {
+                        return hidden();
+                    };
+                    let read = read_model::get(ctx.state_dir, ctx.pm_dir).reply_board(&pm, &actor);
                     let by_id = read.by_id();
                     match by_id.get(&id) {
                         Some(view) => {
@@ -859,6 +862,13 @@ fn dispatch_master_status(ctx: &DispatchCtx<'_>) -> HttpResp {
     )
 }
 
+fn issue_reply(ctx: &DispatchCtx<'_>, pm: &Pm, id: &str, out: Value, created: bool) -> HttpResp {
+    let Some(actor) = ctx.actor.policy_actor() else {
+        return hidden();
+    };
+    write_reply(pm, ctx.state_dir, id, out, created, &actor)
+}
+
 fn dispatch_issue_new(ctx: &DispatchCtx<'_>) -> HttpResp {
     match pm_at(ctx.pm_dir) {
         Err(resp) => resp,
@@ -919,7 +929,7 @@ fn dispatch_issue_new(ctx: &DispatchCtx<'_>) -> HttpResp {
             ) {
                 Ok(out) => {
                     let id = out["id"].as_str().unwrap_or_default().to_string();
-                    write_reply(&pm, ctx.state_dir, &id, out, true)
+                    issue_reply(ctx, &pm, &id, out, true)
                 }
                 Err(e) => write_err(&e),
             }
@@ -952,7 +962,7 @@ fn dispatch_issue_comment(ctx: &DispatchCtx<'_>) -> HttpResp {
                         if_rev,
                         &ctx.actor.actor,
                     ) {
-                        Ok(out) => write_reply(&pm, ctx.state_dir, &id, out, false),
+                        Ok(out) => issue_reply(ctx, &pm, &id, out, false),
                         Err(e) => write_err(&e),
                     }
                 }
@@ -1023,7 +1033,7 @@ fn dispatch_issue_set(ctx: &DispatchCtx<'_>) -> HttpResp {
                         None,
                         Some(if_rev),
                     ) {
-                        Ok(out) => write_reply(&pm, ctx.state_dir, &ids[0], out, false),
+                        Ok(out) => issue_reply(ctx, &pm, &ids[0], out, false),
                         Err(e) => write_err(&e),
                     }
                 }
@@ -1207,6 +1217,56 @@ mod policy_tests {
         assert_eq!(refusal.status_code(), 404);
         assert!(restricted(&pm, "ghost", &actor("users/mia")).is_some());
         assert!(restricted(&pm, "ghost", &actor("operator")).is_none());
+    }
+
+    #[test]
+    fn issue_detail_replies_only_resolve_readable_neighbors() {
+        let (_dir, pm) =
+            pm_with("policy:\n  version: 1\n  visibility: private\n  members:\n  - users/mia\n");
+        let state = tempfile::tempdir().unwrap();
+        let open = pm.dir.join("open");
+        std::fs::create_dir_all(&open).unwrap();
+        std::fs::write(open.join("project.yaml"), "key: open\nprefix: OPEN\n").unwrap();
+        for (project, id, links) in [
+            ("open", "OPEN-1", "blocked_by: [DEMO-2]\n"),
+            ("demo", "DEMO-2", ""),
+        ] {
+            let dir = pm.dir.join(project).join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("issue.md"),
+                format!(
+                    "---\nid: {id}\ntitle: {id}\nstatus: backlog\npriority: P2\n\
+                     created: 2026-01-01T00:00:00Z\n{links}---\n\nbody\n"
+                ),
+            )
+            .unwrap();
+        }
+        let args = json!({"id": "OPEN-1"});
+        for spelling in ["users/mia", "users/stranger"] {
+            let ctx = DispatchCtx {
+                args: &args,
+                actor: &actor(spelling),
+                envelope: "",
+                state_dir: state.path(),
+                pm_dir: &pm.dir,
+            };
+            for reply in [
+                dispatch_issue_show(&ctx),
+                issue_reply(&ctx, &pm, "OPEN-1", json!({}), false),
+            ] {
+                assert_eq!(reply.status_code().0, 200);
+                let body: Value = serde_json::from_reader(reply.into_reader()).unwrap();
+                let blockers = &body["issue"]["links"]["blocked_by"];
+                if spelling == "users/mia" {
+                    assert_eq!(blockers[0]["project"], "demo");
+                } else {
+                    // Native member views omit even the hidden target's ID.
+                    assert_eq!(blockers, &json!([]));
+                    assert!(!body.to_string().contains("DEMO-2"));
+                }
+            }
+        }
     }
 
     #[test]

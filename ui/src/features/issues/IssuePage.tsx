@@ -48,7 +48,6 @@ import { IssuePageSkeleton, LaneCardSkeleton } from "./IssueSkeleton";
 import {
   acceptanceItems,
   hasCodeDelivery,
-  issuePath,
   kickoffBlock,
   laneFenceBanner,
   nonPrDedupRefs,
@@ -208,12 +207,11 @@ function IssueWorkspace(props: Props) {
         </main>
       );
     }
-    const seedCard = props.issues.find((item) => item.id === props.id) ?? null;
     return (
       <IssuePageSkeleton
         id={props.id}
         project={props.project}
-        card={seedCard}
+        card={props.seedCard ?? null}
         hosted={props.hosted === true}
         tab={props.tab}
       />
@@ -292,7 +290,6 @@ function PageBody({
   tab,
   approvalId = null,
   tabHref,
-  issues,
   agents,
   detail,
   history,
@@ -392,20 +389,6 @@ function PageBody({
     void resources.issue(id).invalidate();
     if (!hosted) void resources.lane(id).invalidate();
   };
-  const epics = useMemo(
-    () =>
-      issues.filter(
-        (i) =>
-          i.project === project &&
-          i.id !== id &&
-          (i.container || i.work?.type === "epic"),
-      ),
-    [issues, project, id],
-  );
-  const hrefFor = (issueId: string) => {
-    const card = issues.find((i) => i.id === issueId);
-    return issuePath(card?.project ?? project, issueId);
-  };
 
   const composeWith = (mode: "ask" | "instruct") => {
     setCompose(mode);
@@ -461,7 +444,6 @@ function PageBody({
       )}
       <Fields
         detail={detail}
-        epics={epics}
         projectPreset={projectPreset}
         readOnly={readOnly}
         hosted={hosted === true}
@@ -484,8 +466,9 @@ function PageBody({
       />
       <Links
         detail={detail}
+        stale={issueState.status === "stale"}
         readOnly={readOnly}
-        hrefFor={hrefFor}
+        onOpen={onOpen}
         onWrite={onWrite}
         onError={onError}
       />

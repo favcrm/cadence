@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::path::Path;
 
 use cadence_core::board_api::{AgentProfileReq, AgentRegisterReq, ReportReq};
@@ -14,7 +13,7 @@ use super::http::{
 };
 use crate::client;
 use crate::error::{Error, Result};
-use crate::issue::{board, report, write as issue_write, Pm};
+use crate::issue::{report, write as issue_write, Pm};
 
 /// CAD-140: `POST /api/reports` — the board's report/idea composer.
 /// This is `cadence report`'s write path (`report::file`), not a bare
@@ -28,7 +27,7 @@ pub(crate) fn post_report(
     request: &mut Request,
     state_dir: &Path,
     pm_dir: &Path,
-    actor: &str,
+    caller: &operator::Caller,
 ) -> HttpResp {
     let bytes = match read_body(request, JSON_CAP) {
         Ok(b) => b,
@@ -64,10 +63,16 @@ pub(crate) fn post_report(
     // Ideas file into the viewed board; the project flag always wins
     // in `report::file`. Every other kind is about cadence itself and
     // files into the `cadence` project from wherever it is filed.
-    let project_flag = match kind {
-        report::Kind::Idea => Some(req.project.as_str()),
-        _ => None,
+    let destination = match kind {
+        report::Kind::Idea => req.project.as_str(),
+        _ => "cadence",
     };
+    // Authorize the exact project passed to intake, before filing or notifying
+    // the PM. A scoped reload cannot undo a write into a private project.
+    let spelling = operator::policy_caller(caller);
+    if !super::super::project_policy::readable(&pm, &spelling).contains(destination) {
+        return err_response(404, "unknown project");
+    }
     let text = match req.body.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
         Some(details) => format!("{title}\n\n{details}"),
         None => title.to_string(),
@@ -78,11 +83,11 @@ pub(crate) fn post_report(
     let out = match report::file(
         &pm,
         kind,
-        project_flag,
+        Some(destination),
         None,
         req.priority.as_deref(),
         &text,
-        actor,
+        caller.actor(),
         state_dir,
         state_dir,
     ) {
@@ -94,13 +99,16 @@ pub(crate) fn post_report(
         Err(e) => return write_err(&e),
     };
     let id = out["id"].as_str().unwrap_or_default().to_string();
-    match issue_payloads(&pm, state_dir, &id) {
+    match issue_payloads(&pm, state_dir, &id, &spelling) {
         Ok((card, detail)) => {
-            let body = json!({
+            let mut body = json!({
                 "issue": detail, "card": card,
                 "warnings": out.get("secret_warnings").cloned().unwrap_or(json!([])),
                 "report": out,
             });
+            if spelling != "operator" {
+                body["tracker_only"] = json!(true);
+            }
             let bytes = serde_json::to_vec_pretty(&body).unwrap_or_default();
             let mut resp = Response::from_data(bytes).with_status_code(StatusCode(201));
             resp.add_header(Header::from_bytes("Content-Type", "application/json").unwrap());
@@ -214,13 +222,14 @@ pub(crate) fn post_agent(request: &mut Request, state_dir: &Path) -> HttpResp {
 }
 
 /// Fresh card + detail payloads for one id after a write.
-pub(crate) fn issue_payloads(pm: &Pm, state_dir: &Path, id: &str) -> Result<(Value, Value)> {
-    let read = read_model::get(state_dir, &pm.dir).board(pm, None);
-    let by_id: HashMap<String, &board::View> = read
-        .views
-        .iter()
-        .map(|v| (v.issue.front.id.clone(), v))
-        .collect();
+pub(crate) fn issue_payloads(
+    pm: &Pm,
+    state_dir: &Path,
+    id: &str,
+    policy_actor: &str,
+) -> Result<(Value, Value)> {
+    let read = read_model::get(state_dir, &pm.dir).reply_board(pm, policy_actor);
+    let by_id = read.by_id();
     let view = by_id
         .get(id)
         .ok_or_else(|| Error::rejected(format!("unknown issue '{id}'")))?;
@@ -600,8 +609,9 @@ pub(super) fn post_deliverable_submit(
     state_dir: &Path,
     pm_dir: &Path,
     id: &str,
-    actor: &str,
+    caller: &operator::Caller,
 ) -> HttpResp {
+    let spelling = operator::policy_caller(caller);
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct DeliverableSubmitReq {
@@ -622,15 +632,21 @@ pub(super) fn post_deliverable_submit(
     };
     match crate::issue::board::find_issue(&pm.dir, id) {
         Ok(issue) => {
-            if super::super::project_policy::refused(&pm, &issue.project, actor) {
+            if super::super::project_policy::refused(&pm, &issue.project, &spelling) {
                 return err_response(404, "unknown issue");
             }
         }
         Err(Error::Rejected(_)) => return err_response(404, "unknown issue"),
         Err(e) => return err_response(503, &e.to_string()),
     }
-    match issue_write::submit_deliverable(&pm, id, &req.summary, req.artifact.as_deref(), actor) {
-        Ok(out) => write_reply(&pm, state_dir, id, out, false),
+    match issue_write::submit_deliverable(
+        &pm,
+        id,
+        &req.summary,
+        req.artifact.as_deref(),
+        caller.actor(),
+    ) {
+        Ok(out) => write_reply(&pm, state_dir, id, out, false, &spelling),
         Err(e) => write_err(&e),
     }
 }
@@ -653,7 +669,7 @@ pub(super) fn post_deliverable_decide(
     map.insert("id".to_string(), json!(id));
     match client::rpc(state_dir, "issue_deliverable_decide", Value::Object(map)) {
         Ok(out) => match Pm::at(pm_dir) {
-            Ok(pm) => write_reply(&pm, state_dir, id, out, false),
+            Ok(pm) => write_reply(&pm, state_dir, id, out, false, "operator"),
             Err(_) => json_response(out),
         },
         Err(err) if matches!(err, Error::Rejected(_)) || err.kind() == "rejected" => {

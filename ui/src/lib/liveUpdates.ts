@@ -17,13 +17,14 @@ type Coverage = "unstipulated" | "stream" | "degraded";
  */
 export class LiveUpdates {
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private readonly pending = new Set<string>();
+  private pending = new Set<string>();
   private live = false;
   private last = 0;
   private entities = false;
   private coverage: Coverage = "unstipulated";
   constructor(private readonly opts: {
     invalidate: (key: string) => void;
+    expandIssueChanges?: (pending: Set<string>) => void;
     patch: (event: SseEvent, data: Record<string, unknown>) => void;
     resync: () => void;
     onDegraded?: (degraded: boolean) => void;
@@ -113,8 +114,9 @@ export class LiveUpdates {
     if (this.timer !== null) return;
     this.timer = (this.opts.schedule ?? ((fn) => setTimeout(fn, 250)))(() => {
       this.timer = null;
-      const keys = [...this.pending];
-      this.pending.clear();
+      const keys = this.pending;
+      this.pending = new Set();
+      if (!keys.has("issue")) this.opts.expandIssueChanges?.(keys);
       for (const key of keys) this.opts.invalidate(key);
     });
   }

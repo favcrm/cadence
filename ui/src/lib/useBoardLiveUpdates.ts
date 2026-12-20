@@ -4,9 +4,36 @@ import { noteThreadsChanged } from "../features/threads/threadsClient";
 import { agentRowForEvent } from "./agentOn";
 import { LiveUpdates, patchRows } from "./liveUpdates";
 import { noteMasterChanged } from "./masterChanged";
-import { applyIssueCollectionChange, cache, resources, type MyWorkList } from "./resources";
+import { applyIssueCollectionChange, cache, noteRelationChange, resources, type MyWorkList } from "./resources";
 import { buildChanged, serverBuild, subscribeSse, UI_BUILD } from "./sse";
-import type { Agent, AgentsPayload, IssueCard } from "./types";
+import type { Agent, AgentsPayload, IssueCard, IssueDetail, LinkRef } from "./types";
+
+// A linked target can move or change title without changing the source card.
+// Expand a burst once, only for open details and only from the original events.
+function expandIssueChanges(pending: Set<string>) {
+  const changed = new Set<string>();
+  for (const key of pending) {
+    if (key.startsWith("issue:")) changed.add(key.slice(6));
+  }
+  if (!changed.size) return;
+  const affected = (ref: LinkRef) => changed.has(ref.id);
+  const linked = (data: IssueDetail | null) => data?.links && Object.values(data.links).some((refs) =>
+    Array.isArray(refs) ? refs.some(affected) : refs && affected(refs),
+  );
+  cache.forEachResource<IssueDetail>("issue", (resource, id) => {
+    if (!id || changed.has(id) || !resource.observed()) return;
+    const { data, inFlight } = resource.get();
+    if (linked(data)) {
+      pending.add(`issue:${id}`);
+    } else if (inFlight) {
+      // An outstanding GET can introduce new links even on a warm refresh.
+      // Join that read; unrelated frames must not keep a slow board polling.
+      void resource.refresh().then(() => {
+        if (resource.observed() && linked(resource.settledData())) void resource.invalidate();
+      });
+    }
+  });
+}
 
 export function useBoardLiveUpdates(
   reconcile: () => void,
@@ -21,6 +48,7 @@ export function useBoardLiveUpdates(
   useEffect(() => {
     const updates = new LiveUpdates({
       resync: reconcile,
+      expandIssueChanges,
       onDegraded: setPartialUpdates,
       invalidate: (key) => {
         // Main refetches the lane store when a frame names issue, agents,
@@ -41,6 +69,10 @@ export function useBoardLiveUpdates(
               (data.op === "upsert" && (card?.id !== data.id || typeof card.project !== "string"))) {
             reconcile(); return;
           }
+          // Fence a pending ID-only navigation immediately, before the batch
+          // invalidates observed details. Do not instantiate an unused store.
+          cache.peek(`issue:${data.id}`)?.markInvalid();
+          noteRelationChange(data.id, data.op === "delete" ? null : card!.project);
           applyIssueCollectionChange(data.op === "delete"
             ? { type: "delete", id: data.id }
             : { type: "upsert", card: card! });

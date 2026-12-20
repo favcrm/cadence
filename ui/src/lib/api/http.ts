@@ -65,6 +65,8 @@ export async function get<T>(path: string, signal?: AbortSignal, operation?: Pri
 export interface WriteResp {
   issue: IssueDetail;
   card: IssueCard;
+  /** The write succeeded, but only a scoped GET can supply runtime state. */
+  tracker_only?: boolean;
   warnings?: string[];
   /** Create only: the idempotency key answered a ticket an earlier call made. */
   replayed?: boolean;

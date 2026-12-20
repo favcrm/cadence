@@ -1,3 +1,6 @@
+mod cad3395_deliverable;
+mod cad3395_report;
+
 use std::io::Read;
 
 use cadence_core::board_api::AgentRegisterReq;

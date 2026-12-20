@@ -2478,6 +2478,7 @@ Object.assign(zhTW, {
   "Blocked.": "受阻。",
   "Comments stay open; kick-off stays on the full issue.": "仍可新增留言；啟動工作請開啟完整議題。",
   "Issue unavailable": "議題無法取得",
+  "Could not load epic choices. Close and reopen to retry.": "無法載入史詩選項。請關閉後重新開啟以重試。",
   "This issue is no longer available to you — private details and any draft were cleared.": "你已無法存取此議題 — 私人詳細資料與草稿已清除。",
 });
 

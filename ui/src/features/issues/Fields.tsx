@@ -1,6 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api";
-import type { IssueCard, IssueDetail, OwnerSource } from "../../lib/types";
+import type { IssueDetail, OwnerSource } from "../../lib/types";
+import { resources } from "../../lib/resources";
+import { useMaybeResource } from "../../lib/useResource";
 import Select from "../../ui/Select";
 import { noDragReason } from "../projects/Card";
 import { presetPresentation, type CustomFieldSpec } from "../projects/presetModel";
@@ -47,7 +49,6 @@ function sameCustomMap(a: Record<string, string>, b: Record<string, string>): bo
 
 export function Fields({
   detail,
-  epics,
   projectPreset = null,
   readOnly,
   hosted = false,
@@ -58,7 +59,6 @@ export function Fields({
   onPatch,
 }: {
   detail: IssueDetail;
-  epics: IssueCard[];
   projectPreset?: string | null;
   readOnly: boolean;
   hosted?: boolean;
@@ -77,6 +77,27 @@ export function Fields({
   );
   const [savingField, setSavingField] = useState<SavingField>(null);
   const [showMoreFields, setShowMoreFields] = useState(false);
+  const [epicOpen, setEpicOpen] = useState(false);
+  const epicResource = useMemo(
+    () => epicOpen && !readOnly ? resources.projectIssues(detail.project) : null,
+    [epicOpen, readOnly, detail.project],
+  );
+  const epicState = useMaybeResource(epicResource);
+  useEffect(() => {
+    if (epicResource) void epicResource.revalidate();
+  }, [epicResource]);
+  const epicChoices = useMemo(() => (epicState?.data ?? [])
+    .filter((issue) => issue.project === detail.project && issue.id !== detail.id &&
+      issue.id !== detail.parent && (issue.container || issue.work?.type === "epic"))
+    .map((issue) => ({ value: issue.id, label: `${issue.id} · ${issue.title}` })),
+    [epicState?.data, detail.project, detail.id, detail.parent]);
+  const parentRef = detail.links?.parent;
+  const currentParent = detail.parent && epicState?.data?.find(
+    (issue) => issue.id === detail.parent && issue.project === detail.project,
+  );
+  const parentLabel = parentRef && !parentRef.missing && parentRef.id === detail.parent && parentRef.title
+    ? `${detail.parent} · ${parentRef.title}`
+    : detail.parent;
   const ownerSavingRef = useRef(false);
   useEffect(() => setOwner(detail.owner ?? ""), [detail.owner, detail.rev]);
   useEffect(() => setCustomDraft(detail.custom_fields ?? {}), [detail.custom_fields, detail.rev]);
@@ -135,6 +156,7 @@ export function Fields({
 
   const setEpic = (next: string) => {
     const prev = detail.parent;
+    if ((prev ?? "") === next) return;
     const chain = prev
       ? api.unlink(detail.id, "parent", prev, detail.rev).then((r) => {
           if (!next) return r;
@@ -307,16 +329,22 @@ export function Fields({
           aria-label={t("Epic")}
           options={[
             { value: "", label: t("None") },
-            ...(detail.parent && !epics.some((e) => e.id === detail.parent)
-              ? [{ value: detail.parent, label: detail.parent }]
-              : []),
-            ...epics.map((e) => ({
-              value: e.id,
-              label: `${e.id} · ${e.title}`,
-            })),
+            // Keep the active option stable when the asynchronous choices arrive.
+            ...(detail.parent ? [{
+              value: detail.parent,
+              label: currentParent ? `${detail.parent} · ${currentParent.title}` : parentLabel ?? detail.parent,
+            }] : []),
+            ...epicChoices,
           ]}
           onChange={setEpic}
+          onOpenChange={setEpicOpen}
         />
+        {epicState?.inFlight && <span role="status" className="text-micro text-ink-400">{t("Loading…")}</span>}
+        {epicState?.error && (
+          <span role="status" className="text-micro text-ink-400">
+            {t("Could not load epic choices. Close and reopen to retry.")}
+          </span>
+        )}
       </label>
       {optionalVisible && (
         <>

@@ -98,6 +98,7 @@ export interface MilestoneRow {
 
 export interface LinkRef {
   id: string;
+  project?: string;
   title?: string;
   status?: string;
   status_source?: StatusSource;

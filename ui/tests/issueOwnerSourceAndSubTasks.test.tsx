@@ -174,7 +174,6 @@ async function main(): Promise<void> {
           null,
           React.createElement(Fields, {
             detail,
-            epics: [],
             readOnly: false,
             hosted: true,
             people: [],
