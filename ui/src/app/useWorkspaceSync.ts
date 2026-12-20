@@ -266,8 +266,10 @@ export function useWorkspaceSync({
       if (Date.now() - bootedAtRef.current < 5000) {
         // The stream starts at its current baseline, not at the boot GET.
         // Don't download the list twice; search uses scoped reads until a
-        // post-subscription list replaces that unconfirmed snapshot.
-        resources.issues.markInvalid();
+        // post-subscription list replaces that unconfirmed snapshot. A
+        // direct lookup on a detail route has no boot catalog to retire.
+        const catalog = resources.issues.get();
+        if (catalog.inFlight || catalog.data !== null) resources.issues.markInvalid();
         return;
       }
     }
