@@ -1257,11 +1257,13 @@ mod policy_tests {
             ] {
                 assert_eq!(reply.status_code().0, 200);
                 let body: Value = serde_json::from_reader(reply.into_reader()).unwrap();
-                let link = &body["issue"]["links"]["blocked_by"][0];
+                let blockers = &body["issue"]["links"]["blocked_by"];
                 if spelling == "users/mia" {
-                    assert_eq!(link["project"], "demo");
+                    assert_eq!(blockers[0]["project"], "demo");
                 } else {
-                    assert_eq!(link, &json!({"id": "DEMO-2", "missing": true}));
+                    // Native member views omit even the hidden target's ID.
+                    assert_eq!(blockers, &json!([]));
+                    assert!(!body.to_string().contains("DEMO-2"));
                 }
             }
         }
