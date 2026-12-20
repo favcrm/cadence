@@ -65,15 +65,18 @@ export function useIssueSearch(catalog: Resource<IssueCard[]>, query: string) {
   const [legacy, setLegacy] = useState(false);
   const tooLong = query.length > 512 || (query.length > 256 && [...query].length > 256);
   const active = !!query && !tooLong && privateReadsAllowed();
-  const snapshot = useSyncExternalStore(
-    !active ? unsubscribe : legacy ? catalog.subscribe : catalog.watch,
-    active ? catalog.get : noSnapshot,
+  const version = useSyncExternalStore(
+    active && !legacy ? catalog.watch : unsubscribe,
+    active && !legacy ? catalog.observationVersion : noSnapshot,
   );
-  const local = snapshot && catalog.observed() ? catalog.settledData(true) : null;
+  const snapshot = useSyncExternalStore(
+    active && legacy ? catalog.subscribe : unsubscribe,
+    active && legacy ? catalog.get : noSnapshot,
+  );
+  const local = active && catalog.observed() ? catalog.settledData(true) : null;
   const ranked = useMemo(() => local ? rankIssues(local, query) : null, [local, query]);
-  // A new snapshot invalidates remote rows synchronously, even if the query didn't change.
-  const request = useMemo(() => snapshot && !local && !legacy ? { query } : null,
-    [snapshot, local, legacy, query]);
+  const request = useMemo(() => version !== null && !local ? { query, version } : null,
+    [version, local, query]);
   const [answer, setAnswer] = useState<{ request: { query: string }; result: Results | null } | null>(null);
 
   useEffect(() => {
@@ -86,14 +89,14 @@ export function useIssueSearch(catalog: Resource<IssueCard[]>, query: string) {
       setAnswer(null);
       return;
     }
-    if (catalog.get() !== snapshot) return;
+    if (catalog.observationVersion() !== request.version) return;
     const controller = new AbortController();
     const { signal } = controller;
     const finish = (result: Results | null) => {
-      if (signal.aborted || catalog.get() !== snapshot) return;
+      if (signal.aborted || catalog.observationVersion() !== request.version) return;
       // The overlapping list was requested first. Its late arrival must not
       // supersede this search (including a refusal) until another list read.
-      if (snapshot?.inFlight) catalog.invalidatePendingSnapshot();
+      catalog.invalidatePendingSnapshot();
       setAnswer({ request, result });
     };
     const run = async () => {
@@ -101,7 +104,7 @@ export function useIssueSearch(catalog: Resource<IssueCard[]>, query: string) {
         const result = await get<Results>(`/api/issue-search?q=${encodeURIComponent(request.query)}`, signal);
         finish(valid(result) ? result : null);
       } catch (error) {
-        if (signal.aborted) return;
+        if (signal.aborted || catalog.observationVersion() !== request.version) return;
         // Only older boards without this route may load the original workspace list.
         if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
           setLegacy(true);
@@ -117,7 +120,7 @@ export function useIssueSearch(catalog: Resource<IssueCard[]>, query: string) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [request, catalog, snapshot]);
+  }, [request, catalog]);
 
   const remote = answer?.request === request ? answer.result : undefined;
   const failed = tooLong || remote === null ||

@@ -50,6 +50,10 @@ export function useBoardLiveUpdates(
       resync: reconcile,
       expandIssueChanges,
       onDegraded: setPartialUpdates,
+      beforeBatch: (key) => {
+        // Retire stale keyboard targets immediately, not after the list batch.
+        if (key === "issues") resources.issues.markInvalid();
+      },
       invalidate: (key) => {
         // Main refetches the lane store when a frame names issue, agents,
         // or jobs. Entity patches queue that through LiveUpdates; legacy

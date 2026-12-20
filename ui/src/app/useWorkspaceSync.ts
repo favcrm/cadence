@@ -264,7 +264,13 @@ export function useWorkspaceSync({
       // Initial mount already kicked off fresh reads for boot resources (`health`,
       // `projects`, `issues`, `agents`, `document-types`, `master`). When SSE
       // opens within 5s of mount, skip the duplicate post-open refetch wave.
-      if (Date.now() - bootedAtRef.current < 5000) return;
+      if (Date.now() - bootedAtRef.current < 5000) {
+        // The stream starts at its current baseline, not at the boot GET.
+        // Don't download the list twice; search uses scoped reads until a
+        // post-subscription list replaces that unconfirmed snapshot.
+        resources.issues.markInvalid();
+        return;
+      }
     }
     // A GET begun before subscription can still be in flight. Invalidate
     // before refresh so it schedules one trailing post-subscription read;

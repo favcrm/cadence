@@ -24,6 +24,7 @@ export class LiveUpdates {
   private coverage: Coverage = "unstipulated";
   constructor(private readonly opts: {
     invalidate: (key: string) => void;
+    beforeBatch?: (key: string) => void;
     expandIssueChanges?: (pending: Set<string>) => void;
     patch: (event: SseEvent, data: Record<string, unknown>) => void;
     resync: () => void;
@@ -110,6 +111,7 @@ export class LiveUpdates {
     }
   };
   private queue(key: ResourceName | string) {
+    this.opts.beforeBatch?.(key);
     this.pending.add(key);
     if (this.timer !== null) return;
     this.timer = (this.opts.schedule ?? ((fn) => setTimeout(fn, 250)))(() => {

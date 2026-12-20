@@ -264,7 +264,9 @@ async function run() {
     await typeQuery(lookup.query);
     assertCondition(result().includes("Verify ticket"), "a pending list does not block bounded search");
     workspaceReply = null;
+    const beforeSettlement = searches.length;
     await React.act(async () => pendingCatalog.resolve(json({ issues: [card] })));
+    assertEqual(searches.length, beforeSettlement, "a superseded list must not repeat a completed lookup");
     assertCondition(result().includes("Verify ticket"), "a late list cannot overwrite newer bounded results");
     await typeQuery("");
     await React.act(async () => resources.issues.refresh());
@@ -544,11 +546,23 @@ async function run() {
     assertCondition(resources.projects.get().data && resources.issues.get().inFlight, "projects arrived first");
     workspaceReply = null;
     await React.act(async () => coldList.resolve(json({ issues: [card] })));
-    const reads = searches.length + catalog.length;
+    omitWorkspaceCard = true;
     await click(".header-search-icon");
     await typeQuery("CAD — 1");
-    assertCondition(result().includes(card.title), "matching cold catalog is reusable");
-    assertEqual(searches.length + catalog.length, reads, "no search or second list after delayed cold boot");
+    assertCondition(result().includes("No issues match"), "pre-subscription list cannot restore a removed ticket");
+    await typeQuery("");
+    omitWorkspaceCard = false;
+    await React.act(async () => resources.issues.refresh());
+    const reads = searches.length + catalog.length;
+    await typeQuery("CAD — 1");
+    assertCondition(result().includes(card.title), "post-subscription list is reusable");
+    assertEqual(searches.length + catalog.length, reads, "no extra reads with a covered catalog");
+    omitWorkspaceCard = true;
+    await React.act(async () => {
+      stream.enqueue(new TextEncoder().encode('event: issues\ndata: {"resources":["issues"]}\n\n'));
+    });
+    assertCondition(!result().includes(card.title), "issue batch removes the old target before the timer fires");
+    omitWorkspaceCard = false;
     await typeQuery("");
     await React.act(async () => resources.issues.markInvalid());
     await typeQuery("CAD-1");
