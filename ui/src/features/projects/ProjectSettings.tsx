@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   CheckListIcon,
@@ -20,7 +20,6 @@ import {
   type WorkspaceAgentProfile,
 } from "../../lib/teamRoster";
 import { objectField } from "../../lib/wire";
-import { IconAgents } from "../../ui/icons";
 import { ResourceGate, StaleChip } from "../../ui/ResourceStatus";
 import "../settings/settings-layout.css";
 import {
@@ -28,9 +27,17 @@ import {
   AddMemberModal,
   EditAgentModal,
   EditMemberModal,
-  memberInitials,
 } from "./ProjectAccessModals";
 import { ProjectDetailsCard } from "./ProjectDetailsCard";
+import {
+  ProjectLifecycleSection,
+  type LifecycleState,
+} from "./ProjectLifecycleSection";
+import {
+  ProjectMembersSection,
+  roleLabelKey,
+  type AccessModalState,
+} from "./ProjectMembersSection";
 import { ProjectReviewWorkflow } from "./ProjectReviewWorkflow";
 import { projectDisplayName } from "./projectCreate";
 import { cliCommand, type PolicyDraft } from "./policyView";
@@ -62,24 +69,6 @@ type Draft = PolicyDraft;
  * Owners as well as Workspace Owners can manage Project Team, Details, and
  * Archive lifecycle, while Viewers see a read-only view.
  */
-type LifecycleState =
-  | { kind: "loading" }
-  | { kind: "unsupported" }
-  | { kind: "error"; message: string }
-  | { kind: "ready"; data: ProjectLifecycle };
-
-function roleLabelKey(role: ProjectMemberRole): string {
-  if (role === "owner") return "Project Owner";
-  if (role === "viewer") return "Viewer";
-  return "Member";
-}
-
-type AccessModalState =
-  | { kind: "add_member" }
-  | { kind: "edit_member"; userId: string }
-  | { kind: "add_agent" }
-  | { kind: "edit_agent"; agentId: string };
-
 function sameMemberSet(
   left: readonly ProjectMemberEntry[],
   right: readonly ProjectMemberEntry[],
@@ -116,7 +105,7 @@ export default function ProjectSettings({
   onToast: (text: string) => void;
   onLifecycleChange?: (lifecycle: ProjectLifecycle) => void;
 }) {
-  const { t, formatNumber } = useLocale();
+  const { t } = useLocale();
   const [activeTab, setActiveTab] = useState<ProjectSettingsTab>(tab ?? "general");
   useEffect(() => {
     if (tab !== undefined) setActiveTab(tab);
@@ -150,7 +139,6 @@ export default function ProjectSettings({
   const [confirmInput, setConfirmInput] = useState("");
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const [lifecycleError, setLifecycleError] = useState<string | null>(null);
-  const confirmId = useId();
 
   const view: PolicyView = useMemo(
     () => readPolicy(state.data, hosted),
@@ -822,252 +810,29 @@ export default function ProjectSettings({
                 )}
 
                 {hosted === true ? (
-                  <>
-                    <div className="ps-section mt-5">
-                      <div className="ps-section-head">
-                        <div>
-                          <div className="ps-section-title-row">
-                            <span className="slabel">{t("Project Team")}</span>
-                            <span className="ps-count-badge">{teamMembers.length}</span>
-                          </div>
-                          <p className="mt-1 text-label text-ink-500 m-0">
-                            {draft.visibility === "private"
-                              ? t("Explicitly granted workspace members and their project roles.")
-                              : t("Members with explicit Project Owner or read-only Viewer overrides.")}
-                          </p>
-                        </div>
-                        {!locked && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={editingLocked || !hostedRosterKnown || ungrantedMembers.length === 0}
-                            onClick={() => {
-                              setModalError(null);
-                              setAccessModal({ kind: "add_member" });
-                            }}
-                          >
-                            + {t("Add member")}
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="settings-rows" role="list" aria-label={t("Project Team")}>
-                        {teamMembers.map((entry) => {
-                          const member = roster?.find((row) => row.userId === entry.userId) ?? null;
-                          const displayLabel =
-                            member?.name.trim() || member?.email || entry.userId;
-                          const subLabel = member?.email || entry.userId;
-                          return (
-                            <div
-                              key={entry.userId}
-                              className={`ps-entity-row${!locked ? " is-interactive" : ""}`}
-                              role="listitem"
-                              tabIndex={!locked ? 0 : undefined}
-                              aria-label={
-                                !locked
-                                  ? `${t("Edit member access")}: ${displayLabel} (${t(roleLabelKey(entry.role))})`
-                                  : undefined
-                              }
-                              onClick={() => {
-                                if (editingLocked) return;
-                                setModalError(null);
-                                setAccessModal({ kind: "edit_member", userId: entry.userId });
-                              }}
-                              onKeyDown={(event) => {
-                                if (editingLocked) return;
-                                if (event.key === "Enter" || event.key === " ") {
-                                  event.preventDefault();
-                                  setModalError(null);
-                                  setAccessModal({ kind: "edit_member", userId: entry.userId });
-                                }
-                              }}
-                            >
-                              <div className="ps-entity-main">
-                                <span className="ps-avatar" aria-hidden="true">
-                                  {memberInitials(displayLabel)}
-                                </span>
-                                <div className="ps-entity-text">
-                                  <div className="ps-entity-title">
-                                    <span className="truncate">{displayLabel}</span>
-                                    {hostedRosterKnown && !member && (
-                                      <span className="chip bg-warn/10 text-warn">
-                                        {t("not a current member")}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="num text-micro text-ink-500 break-all">
-                                    {subLabel}
-                                  </div>
-                                </div>
-                              </div>
-                              <div className="ps-entity-meta">
-                                <span
-                                  className={`ps-role-pill ${entry.role === "owner" ? "is-owner" : entry.role === "viewer" ? "is-viewer" : ""}`}
-                                >
-                                  {t(roleLabelKey(entry.role))}
-                                </span>
-                              </div>
-                            </div>
-                          );
-                        })}
-                        {teamMembers.length === 0 && (
-                          <div className="ps-empty-row">
-                            {draft.visibility === "private"
-                              ? t("No additional project members yet — workspace owners can always open it.")
-                              : t("No project-specific roles assigned — all workspace members can edit.")}
-                          </div>
-                        )}
-                      </div>
-                      {lastOwnerProtected && !locked && (
-                        <p className="mt-2 text-label text-ink-500 m-0">
-                          {t("A project must keep at least one Project Owner.")}
-                        </p>
-                      )}
-                      {rosterError && (
-                        <p className="mt-2 flex flex-wrap items-center gap-2 text-label text-warn m-0" role="status">
-                          <span>
-                            {t("The member roster could not be read, so no member can be resolved to a person. Nothing was added.")}
-                          </span>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => setRosterAttempt((count) => count + 1)}
-                          >
-                            {t("Retry roster")}
-                          </button>
-                        </p>
-                      )}
-                    </div>
-
-                    {agentGrantsSupported && (
-                      <div className="ps-section mt-5">
-                        <div className="ps-section-head">
-                          <div>
-                            <div className="ps-section-title-row">
-                              <span className="slabel">{t("Agent access")}</span>
-                              {(draft.visibility === "private" || agentGrants.length > 0) && (
-                                <span className="ps-count-badge">{agentGrants.length}</span>
-                              )}
-                            </div>
-                            <p className="mt-1 text-label text-ink-500 m-0">
-                              {draft.visibility === "private"
-                                ? t("Only granted workspace agent profiles can view, claim, or review issues here.")
-                                : t("All active workspace agent profiles can access workspace-visible projects.")}
-                            </p>
-                          </div>
-                          {!locked && draft.visibility === "private" && (
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              disabled={
-                                editingLocked || !agentRosterKnown || ungrantedAgents.length === 0
-                              }
-                              onClick={() => {
-                                setModalError(null);
-                                setAccessModal({ kind: "add_agent" });
-                              }}
-                            >
-                              + {t("Add agent")}
-                            </button>
-                          )}
-                        </div>
-
-                        {draft.visibility !== "private" && agentGrants.length > 0 && (
-                          <p className="text-label text-warn m-0">
-                            {t(
-                              "Stored agent grants do not restrict access while this project is workspace-visible. Remove any inactive profiles before saving.",
-                            )}
-                          </p>
-                        )}
-
-                        {(draft.visibility === "private" || agentGrants.length > 0) && (
-                          <div className="settings-rows" role="list" aria-label={t("Agent access")}>
-                            {agentGrants.map((agentId) => {
-                              const prof =
-                                agentRoster?.find((item) => item.id === agentId) ?? null;
-                              const displayName = prof?.name || agentId;
-                              const inactive = agentRosterKnown && !prof;
-                              return (
-                                <div
-                                  key={agentId}
-                                  className={`ps-entity-row${!locked ? " is-interactive" : ""}`}
-                                  role="listitem"
-                                  tabIndex={!locked ? 0 : undefined}
-                                  aria-label={
-                                    !locked
-                                      ? `${t("Agent access details")}: ${displayName}`
-                                      : undefined
-                                  }
-                                  onClick={() => {
-                                    if (editingLocked) return;
-                                    setModalError(null);
-                                    setAccessModal({ kind: "edit_agent", agentId });
-                                  }}
-                                  onKeyDown={(event) => {
-                                    if (editingLocked) return;
-                                    if (event.key === "Enter" || event.key === " ") {
-                                      event.preventDefault();
-                                      setModalError(null);
-                                      setAccessModal({ kind: "edit_agent", agentId });
-                                    }
-                                  }}
-                                >
-                                  <div className="ps-entity-main">
-                                    <span
-                                      className={`ps-agent-badge${inactive ? " is-archived" : ""}`}
-                                      aria-hidden="true"
-                                    >
-                                      <IconAgents size={15} />
-                                    </span>
-                                    <div className="ps-entity-text">
-                                      <div className="ps-entity-title">
-                                        <span className="truncate">{displayName}</span>
-                                        {inactive && (
-                                          <span className="chip bg-warn/10 text-warn">
-                                            {t("not an active profile")}
-                                          </span>
-                                        )}
-                                      </div>
-                                      <div className="num text-micro text-ink-500 break-all">
-                                        {agentId}
-                                      </div>
-                                    </div>
-                                  </div>
-                                  <div className="ps-entity-meta">
-                                    {prof?.role && (
-                                      <span className="ps-role-pill">{prof.role}</span>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                            {agentGrants.length === 0 && (
-                              <div className="ps-empty-row">
-                                {t(
-                                  "No agent profiles granted yet — agents cannot open or review this private project.",
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                        {agentRosterError && draft.visibility === "private" && (
-                          <p className="mt-2 flex flex-wrap items-center gap-2 text-label text-warn m-0" role="status">
-                            <span>
-                              {t("The agent profile roster could not be read.")}
-                            </span>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() => setAgentRosterAttempt((count) => count + 1)}
-                            >
-                              {t("Retry agent roster")}
-                            </button>
-                          </p>
-                        )}
-                      </div>
-                    )}
-                  </>
+                  <ProjectMembersSection
+                    visibility={draft.visibility}
+                    teamMembers={teamMembers}
+                    roster={roster}
+                    hostedRosterKnown={hostedRosterKnown}
+                    rosterError={rosterError}
+                    ungrantedMembersCount={ungrantedMembers.length}
+                    lastOwnerProtected={lastOwnerProtected}
+                    agentGrantsSupported={agentGrantsSupported}
+                    agentGrants={agentGrants}
+                    agentRoster={agentRoster}
+                    agentRosterKnown={agentRosterKnown}
+                    agentRosterError={agentRosterError}
+                    ungrantedAgentsCount={ungrantedAgents.length}
+                    locked={locked}
+                    editingLocked={editingLocked}
+                    onOpenModal={(modal) => {
+                      setModalError(null);
+                      setAccessModal(modal);
+                    }}
+                    onRetryRoster={() => setRosterAttempt((count) => count + 1)}
+                    onRetryAgentRoster={() => setAgentRosterAttempt((count) => count + 1)}
+                  />
                 ) : (
                   (draft.visibility === "private" || draft.grants.length > 0) && (
                     <div className="mt-5">
@@ -1287,223 +1052,29 @@ export default function ProjectSettings({
             </>
           )}
 
-          {effectiveTab === "general" && lifecycle.kind === "error" && (
-            <section className="project-summary-card mt-4 max-w-2xl" aria-label={t("Project lifecycle")}>
-              <div className="slabel">{t("Project lifecycle")}</div>
-              <p className="mt-2 text-label text-fail" role="alert">{lifecycle.message}</p>
-              <button
-                type="button"
-                className="btn btn-sm mt-3"
-                onClick={() => setLifecycleAttempt((n) => n + 1)}
-              >
-                {t("Retry")}
-              </button>
-            </section>
-          )}
-
-          {effectiveTab === "general" && lifecycle.kind === "ready" && (
-            <section className="project-summary-card mt-4 max-w-2xl" aria-label={t("Project lifecycle")}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="slabel">{t("Project lifecycle")}</div>
-                <span className="num text-micro text-ink-500">
-                  {lifecycle.data.archived ? t("Archived") : t("Active")}
-                </span>
-              </div>
-
-              {lifecycle.data.archived ? (
-                <>
-                  <p className="mt-2 text-secondary text-ink-300">
-                    {t(
-                      "This project is archived and hidden from active boards, sidebars, and search. Its issues remain readable via direct link.",
-                    )}
-                  </p>
-                  {lifecycle.data.archived_at && (
-                    <p className="mt-2 text-label text-ink-400">
-                      {t("Archived at")} {lifecycle.data.archived_at}
-                      {lifecycle.data.archived_by ? ` · ${lifecycle.data.archived_by}` : ""}
-                    </p>
-                  )}
-                  <p className="mt-2 text-label text-ink-500">
-                    {t(
-                      "Restoring returns the project to active listings and re-enables writes. Prior runs are not restarted.",
-                    )}
-                  </p>
-                  {lifecycleReadOnlyReason && (
-                    <p className="mt-3 text-label text-ink-400">{lifecycleReadOnlyReason}</p>
-                  )}
-                  {lifecycleError && (
-                    <div className="mt-3 rounded border border-fail/30 bg-fail/5 p-3 text-secondary text-fail" role="alert">
-                      <div>
-                        {t("This project could not be archived right now. Finish any active work or check your permissions, then try again.")}
-                      </div>
-                      <details className="mt-1.5 text-micro text-ink-400">
-                        <summary className="cursor-pointer select-none">{t("Technical details")}</summary>
-                        <pre className="mt-1 whitespace-pre-wrap break-all font-mono">{lifecycleError}</pre>
-                      </details>
-                    </div>
-                  )}
-                  {!lifecycleLocked && (
-                    <div className="mt-4">
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        disabled={lifecycleBusy}
-                        onClick={() => {
-                          setLifecycleBusy(true);
-                          setLifecycleError(null);
-                          api
-                            .restoreProject(project, {
-                              confirmation: project,
-                              expected_revision: lifecycle.data.revision,
-                            })
-                            .then((next) => {
-                              setLifecycle({ kind: "ready", data: next });
-                              onLifecycleChange?.(next);
-                              onToast(`${project} ${t("restored")}`);
-                            })
-                            .catch((e: unknown) => {
-                              setLifecycleError(
-                                e instanceof Error ? e.message : "Could not restore project",
-                              );
-                            })
-                            .finally(() => setLifecycleBusy(false));
-                        }}
-                      >
-                        {lifecycleBusy ? t("Restoring…") : t("Restore project")}
-                      </button>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <>
-                  <p className="mt-2 text-secondary text-ink-300">
-                    {t(
-                      "Archive this project to hide it from active views and freeze writes while keeping existing issues readable.",
-                    )}
-                  </p>
-                  {work && (
-                    <ResourceGate state={work} loading="Reading project work…" failed="Project work could not be loaded" onRetry={retryWork} />
-                  )}
-                  {work?.status === "stale" && (
-                    <div role="status">
-                      <StaleChip state={work} />
-                      <button type="button" className="lnk ml-2" onClick={retryWork}>{t("retry")}</button>
-                    </div>
-                  )}
-                  {openIssuesCount !== undefined && openIssuesCount > 0 && (
-                    <p className="mt-3 text-label text-warn" role="status">
-                      {formatNumber(openIssuesCount)} {t("open issues remain in this project. Idle open issues will stay read-only while archived.")}
-                    </p>
-                  )}
-                  {lifecycle.data.blockers.length > 0 && (
-                    <div className="mt-3 rounded border border-amber-500/30 bg-amber-500/5 p-3 text-label text-warn">
-                      <div className="font-medium">{t("Active work must settle before archiving:")}</div>
-                      <ul className="mt-1 list-disc pl-5">
-                        {lifecycle.data.blockers.map((item) => (
-                          <li key={item} className="num break-all">{item}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                  {lifecycleReadOnlyReason && (
-                    <p className="mt-3 text-label text-ink-400">{lifecycleReadOnlyReason}</p>
-                  )}
-                  {lifecycleError && (
-                    <div className="mt-3 rounded border border-fail/30 bg-fail/5 p-3 text-secondary text-fail" role="alert">
-                      <div>
-                        {t("This project could not be archived right now. Finish any active work or check your permissions, then try again.")}
-                      </div>
-                      <details className="mt-1.5 text-micro text-ink-400">
-                        <summary className="cursor-pointer select-none">{t("Technical details")}</summary>
-                        <pre className="mt-1 whitespace-pre-wrap break-all font-mono">{lifecycleError}</pre>
-                      </details>
-                    </div>
-                  )}
-                  {!lifecycleLocked && !confirmOpen && (
-                    <div className="mt-4">
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={lifecycleBusy || workUnavailable || lifecycle.data.blockers.length > 0}
-                        onClick={() => {
-                          setConfirmOpen(true);
-                          setConfirmInput("");
-                          setLifecycleError(null);
-                        }}
-                      >
-                        {t("Archive project")}
-                      </button>
-                    </div>
-                  )}
-                  {!lifecycleLocked && confirmOpen && (
-                    <div className="mt-4 rounded border border-ink-700 bg-ink-900 p-3">
-                      <label htmlFor={confirmId} className="block text-label text-ink-200">
-                        {t("Type the exact project key to confirm")}:{" "}
-                        <code className="num text-ink-100">{project}</code>
-                      </label>
-                      <input
-                        id={confirmId}
-                        type="text"
-                        className="input mt-2 w-full max-w-xs"
-                        value={confirmInput}
-                        onChange={(e) => setConfirmInput(e.target.value)}
-                        placeholder={project}
-                        autoComplete="off"
-                        disabled={lifecycleBusy}
-                      />
-                      <div className="mt-3 flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          className="btn btn-primary"
-                          disabled={
-                            lifecycleBusy ||
-                            workUnavailable ||
-                            confirmInput.trim() !== project ||
-                            lifecycle.data.blockers.length > 0
-                          }
-                          onClick={() => {
-                            setLifecycleBusy(true);
-                            setLifecycleError(null);
-                            api
-                              .archiveProject(project, {
-                                confirmation: confirmInput.trim(),
-                                expected_revision: lifecycle.data.revision,
-                              })
-                              .then((next) => {
-                                setLifecycle({ kind: "ready", data: next });
-                                setConfirmOpen(false);
-                                setConfirmInput("");
-                                onLifecycleChange?.(next);
-                                onToast(`${project} ${t("archived")}`);
-                              })
-                              .catch((e: unknown) => {
-                                setLifecycleError(
-                                  e instanceof Error ? e.message : "Could not archive project",
-                                );
-                              })
-                              .finally(() => setLifecycleBusy(false));
-                          }}
-                        >
-                          {lifecycleBusy ? t("Archiving…") : t("Confirm archive")}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-ghost"
-                          disabled={lifecycleBusy}
-                          onClick={() => {
-                            setConfirmOpen(false);
-                            setConfirmInput("");
-                            setLifecycleError(null);
-                          }}
-                        >
-                          {t("Cancel")}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-            </section>
+          {effectiveTab === "general" && (
+            <ProjectLifecycleSection
+              project={project}
+              lifecycle={lifecycle}
+              lifecycleLocked={lifecycleLocked}
+              lifecycleReadOnlyReason={lifecycleReadOnlyReason}
+              openIssuesCount={openIssuesCount}
+              work={work}
+              workUnavailable={workUnavailable}
+              onRetryWork={retryWork}
+              confirmOpen={confirmOpen}
+              confirmInput={confirmInput}
+              lifecycleBusy={lifecycleBusy}
+              lifecycleError={lifecycleError}
+              onRetry={() => setLifecycleAttempt((n) => n + 1)}
+              onConfirmOpenChange={setConfirmOpen}
+              onConfirmInputChange={setConfirmInput}
+              onLifecycleBusyChange={setLifecycleBusy}
+              onLifecycleErrorChange={setLifecycleError}
+              onLifecycleReady={(next) => setLifecycle({ kind: "ready", data: next })}
+              onLifecycleChange={onLifecycleChange}
+              onToast={onToast}
+            />
           )}
         </div>
       </div>
