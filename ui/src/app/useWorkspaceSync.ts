@@ -105,41 +105,57 @@ export function useWorkspaceSync({
   // A project-only stream update can archive/restore a whole set of tickets.
   // Changes to counts or other project metadata must not refetch the catalog.
   useEffect(() => {
+    const issues = resources.issues;
     let previous = resources.projects.get().data;
-    return resources.projects.watch(() => {
+    let uncertain = !!resources.projects.get().error;
+    let stopPending: (() => void) | undefined;
+    const stopProjects = resources.projects.watch(() => {
       const { data: next, error, inFlight } = resources.projects.get();
       if (inFlight || !privateReadsAllowed()) return;
       if (error || !next) {
-        previous = null;
-        resources.issues.markInvalid();
+        stopPending?.();
+        uncertain = true;
+        issues.markInvalid();
         return;
       }
-      if (next === previous) return;
+      if (!uncertain && next === previous) return;
       const prior = previous;
       previous = next;
       const keys = new Set(next.map((project) => project.key));
-      if (prior && prior.length === keys.size && prior.every((project) => keys.has(project.key))) return;
+      if (!uncertain && prior && prior.length === keys.size && prior.every((project) => keys.has(project.key))) return;
+      stopPending?.();
+      const initial = !prior && !uncertain;
       const oldKeys = prior && new Set(prior.map((project) => project.key));
+      uncertain = false;
       cache.forEachResource("issues", (list, project) => {
         if (project !== null) {
           if (oldKeys ? keys.has(project) === oldKeys.has(project) : keys.has(project)) return;
-        } else if (!prior) {
-          // A late first scope may omit a project already returned by issues.
-          // Don't restart the normal parallel boot reads just to compare them.
-          const { data, inFlight } = resources.issues.get();
-          if (inFlight || !data) {
-            resources.issues.markInvalid();
-            return;
-          }
-          if (data.every((row) => keys.has(row.project))) {
-            resources.issues.notifyWatchers();
-            return;
-          }
+        } else if (initial) {
+          // Boot reads run in parallel. Compare once both snapshots arrive;
+          // never clear invalidation fences set by a newer search or stream.
+          const reconcile = () => {
+            const { data, inFlight } = issues.get();
+            if (inFlight) return;
+            stopPending?.();
+            stopPending = undefined;
+            if (data?.some((row) => !keys.has(row.project))) {
+              issues.reset();
+              if (issues.observed()) void issues.refresh();
+            }
+          };
+          if (issues.get().inFlight) stopPending = issues.watch(reconcile);
+          else reconcile();
+          issues.notifyWatchers();
+          return;
         }
         list.reset();
         if (list.observed()) void list.refresh();
       });
     });
+    return () => {
+      stopProjects();
+      stopPending?.();
+    };
   }, []);
 
   const runWorkspaceWave = useCallback((generation: number, force: boolean) => {

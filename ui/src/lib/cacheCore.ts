@@ -233,7 +233,9 @@ export class Resource<T> {
       return;
     }
     this.invalid = true;
-    this.notifyWatchers();
+    // Subscribers that derive eligibility from settledData need a new
+    // snapshot even when no passive watcher is mounted.
+    if (this.observed() || this.watchers?.size) this.set({});
   };
 
   /**

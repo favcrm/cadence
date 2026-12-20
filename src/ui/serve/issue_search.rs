@@ -13,7 +13,9 @@ pub(super) fn query(raw: &str) -> Option<String> {
         return None;
     }
     let decoded = pct_decode(&value.replace('+', " "))?;
-    let trimmed = decoded.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    // Match JavaScript trim(): include BOM, but keep NEXT LINE.
+    let trimmed =
+        decoded.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}');
     if trimmed.is_empty() || trimmed.chars().count() > 256 {
         return None;
     }
@@ -166,6 +168,8 @@ mod tests {
     #[test]
     fn issue_search_query_validation() {
         assert_eq!(query("q=%20CAD%2042%20").as_deref(), Some("cad 42"));
+        assert_eq!(query("q=%C2%85CAD-42").as_deref(), Some("\u{85}cad-42"));
+        assert_eq!(query("q=%EF%BB%BF%C2%85").as_deref(), Some("\u{85}"));
         for raw in ["", "q=", "q=+", "q=a&q=b", "q=a&project=x", "q=%FF", "q=%"] {
             assert!(query(raw).is_none(), "{raw}");
         }
