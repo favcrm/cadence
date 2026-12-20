@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ApiError, api } from "../../lib/api";
 import { onPrivateSessionReset, withPrivateOperation } from "../../lib/privateSession";
 import { resources } from "../../lib/resources";
@@ -10,18 +10,15 @@ import { useTranslate } from "../../lib/locale";
 import { displayUiNotice, type UiNotice } from "../../lib/uiNotice";
 import Button from "../../ui/Button";
 import Select from "../../ui/Select";
-import ConfirmDialog from "../app-shell/shared/ConfirmDialog";
 import DrawerShell from "../app-shell/shared/DrawerShell";
 import NewHumanConversation from "./NewHumanConversation";
-import { isShareableAgent } from "../mentions/candidates";
 import Link from "../../ui/Link";
 import PageState from "../../ui/PageState";
-import { issuePath } from "../issues/model";
 import { IssueRefLink, OpenWorkItem } from "./IssueRefLink";
-import WorkContext, { type RosterRead } from "./WorkContext";
-import { canvasFollow, conversationAssignees, sameOutputRead, type OutputRead } from "./threadsContext";
+import { type RosterRead } from "./WorkContext";
+import { canvasFollow, sameOutputRead, type OutputRead } from "./threadsContext";
 import { canvasSnapshot, feedCanvas, resetCanvas } from "../canvas/canvasStore";
-import { IconClose, IconPanelRight, IconRefresh, IconSearch, IconThreads } from "../../ui/icons";
+import { IconPanelRight, IconRefresh, IconSearch, IconThreads } from "../../ui/icons";
 import type { Agent } from "../../lib/types";
 import Composer from "../app-shell/chat/Composer";
 import { attachItems, removeAttach, setComposerContent } from "../app-shell/chat/composerStore";
@@ -29,10 +26,8 @@ import { asEntry, isCloudEntry, newMessageId, pageCloudWithheld, type ThreadEntr
 import AgentAvatar, { lookFor } from "../agents/AgentAvatar";
 import { activeTasks } from "../agents/AgentBlocks";
 import { lifecycleBadge, lifecycleOf } from "../agents/agentView";
-import { StageLabel, ThreadComposerFrame, Turn } from "./ThreadChatParts";
+import { ThreadComposerFrame } from "./ThreadChatParts";
 import {
-  changeSubscriber,
-  createTopic,
   earlierBoundary,
   listWorkConversations,
   postToTopic,
@@ -41,9 +36,6 @@ import {
   requestFromTopic,
   type ConversationListFilter,
   type ConversationRow,
-  type DeliveryState,
-  type Participant,
-  type PostDelivery,
   type ReadPageOptions,
   type ThreadMessage,
   type TopicPost,
@@ -61,11 +53,13 @@ import {
   operatorDmParticipant,
   participantLabel,
   readThreadsUrl,
-  rendersMarkdown,
   replyTarget,
   threadsUrlSearch,
   type ThreadsUrlState,
 } from "./threadsView";
+import { ContextPanel, NewGroup, SheetDialog } from "./ThreadsDialogs";
+import { EntryRow, KIND_LABEL, MessageRow, PostRow, initialOf, issueProjectMap, liveMembers, rowDescriptor, type IssueProjects } from "./ThreadsTimelineRows";
+export { EntryRow, MessageRow } from "./ThreadsTimelineRows";
 import {
   ChannelTimelineSkeleton,
   ChannelsBackButton,
@@ -893,107 +887,6 @@ function draftHref(state: Partial<ThreadsUrlState>, alias: string): string {
   const base = threadsUrlSearch({ ...state, conversation: null });
   return `/threads${base ? `${base}&` : "?"}dm=${encodeURIComponent(alias)}`;
 }
-
-const KIND_LABEL: Record<ConversationRow["kind"], string> = {
-  pair: "Agents",
-  operator: "You ↔ agent",
-  group: "Group",
-  unknown: "Unknown sender",
-};
-
-/** A native modal sheet (the repo's dialog pattern), closed by Escape or its button. Children stay mounted while closed, so form values survive a close and reopen. */
-function SheetDialog({
-  open,
-  title,
-  className,
-  onClose,
-  children,
-  busy = false,
-}: {
-  open: boolean;
-  title: string;
-  className: string;
-  onClose: () => void;
-  children: ReactNode;
-  busy?: boolean;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
-  const t = useTranslate();
-  useEffect(() => {
-    const dialog = ref.current;
-    if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
-    if (!open && dialog.open) dialog.close();
-  }, [open]);
-  return (
-    <dialog
-      ref={ref}
-      className={className}
-      aria-labelledby={titleId}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (busy || document.querySelector(".s-confirm-wrap") !== null) return;
-        onClose();
-      }}
-    >
-      <div className="threads-context-sheet-head">
-        <h2 id={titleId}>{t(title)}</h2>
-        <Button variant="ghost" size="sm" disabled={busy} onClick={onClose} aria-label={t(`Close ${title.toLowerCase()}`)} icon={<IconClose />} />
-      </div>
-      {children}
-    </dialog>
-  );
-}
-
-/** Issue id -> project key, from the board's issue cards (the app's join). */
-type IssueProjects = Map<string, string>;
-/** CAD-2387: the opener and known-id test for issue ids inside a Markdown
- *  turn. It is the refs row's path (OpenWorkItem + issueProjects), so an id
- *  the board has no card for stays plain text. Both are stable wrappers that
- *  read the latest values from refs: a new opener or a refreshed issue map
- *  must not change the Markdown component identity, or the turn would
- *  remount and drop focus, selection and scroll. */
-function useIssueLinks(issueProjects: IssueProjects): {
-  onOpenIssue: ((id: string) => void) | undefined;
-  knownIssue: (id: string) => boolean;
-} {
-  const open = useContext(OpenWorkItem);
-  const latest = useRef({ open, issueProjects });
-  latest.current = { open, issueProjects };
-  const onOpenIssue = useCallback((id: string) => latest.current.open?.(id), []);
-  const knownIssue = useCallback((id: string) => latest.current.open !== null && latest.current.issueProjects.has(id), []);
-  return { onOpenIssue: open ? onOpenIssue : undefined, knownIssue };
-}
-function issueProjectMap(issues: { id: string; project: string }[]): IssueProjects {
-  return new Map(issues.map((i) => [i.id, i.project]));
-}
-
-
-/** A row's second line from real data only: the last preview; else a group's
- *  post and member counts; else a direct thread's label. */
-function rowDescriptor(row: ConversationRow, t: (english: string) => string = (english) => english): string {
-  if (row.last) {
-    // A withheld cloud preview is empty on purpose; say so rather than
-    // rendering a blank second line.
-    return row.last.cloud_withheld
-      ? t("Cloud content unavailable")
-      : row.last.preview;
-  }
-  if (row.kind === "group") {
-    const members = liveMembers(row).length;
-    const parts = [`${members} ${t(members === 1 ? "member" : "members")}`];
-    if (row.posts !== undefined) parts.unshift(`${row.posts} ${t(row.posts === 1 ? "post" : "posts")}`);
-    return parts.join(" · ");
-  }
-  if (row.kind === "operator") return t("Direct thread");
-  return t("No messages");
-}
-
-/** The initial shown in a participant's identity circle. */
-function initialOf(label: string): string {
-  return label.trim().charAt(0).toUpperCase() || "?";
-}
 function Timeline({
   row,
   scope,
@@ -1356,220 +1249,6 @@ function mergeBySeq<T extends { seq: number }>(cur: T[] | null, incoming: T[]): 
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
 }
 
-/** Stages the daemon's `payload.delivery` may carry and the page shows. */
-const STAGES = new Set<string>(["queued", "claimed", "available", "running", "completed", "failed", "unknown", "refused", "interrupted"]);
-
-/** An operator DM entry from the agent's thread. Its stage is the daemon's
- *  `payload.delivery.state`, present only for a message-linked entry; an
- *  unlinked entry or an unknown state shows no stage. `payload.refs` are
- *  the cited subjects the send carried, and a verified `payload.human`
- *  the recorded owner behind an owner write — both shown, never inferred. */
-export function EntryRow({ entry, issueProjects }: { entry: ThreadEntry; issueProjects: IssueProjects }) {
-  const t = useTranslate();
-  const issueLinks = useIssueLinks(issueProjects);
-  const delivery = entry.payload?.delivery as { state?: unknown } | undefined;
-  const stage = typeof delivery?.state === "string" && STAGES.has(delivery.state) ? delivery.state : null;
-  const refs = Array.isArray(entry.payload?.refs)
-    ? (entry.payload.refs as { kind?: unknown; id?: unknown }[]).filter(
-        (r): r is { kind: string; id: string } => typeof r?.kind === "string" && typeof r?.id === "string",
-      )
-    : [];
-  const human = entry.payload?.human as { display?: unknown } | null | undefined;
-  const senderName =
-    entry.role === "operator" && typeof human?.display === "string" && human.display.trim() !== ""
-      ? human.display
-      : null;
-  const who = entry.role === "operator"
-    ? senderName ?? t("Operator (name unknown)")
-    : entry.role === "agent" ? t("Agent") : t("System");
-  return (
-    <article className="threads-msg" data-role={entry.role}>
-      <Turn who={who} at={entry.created ? fmtTime(entry.created) : undefined} me={entry.role === "operator"} showName markdown={rendersMarkdown(entry)} {...issueLinks} state={stage}>
-        {entry.text}
-      </Turn>
-      {refs.length > 0 && (
-        <div className="threads-refs">
-          {refs.map((r) => {
-            const project = issueProjects.get(r.id);
-            if (r.kind === "issue") return <IssueRefLink key={`issue:${r.id}`} id={r.id} project={project} />;
-            return project ? (
-              <Link key={`${r.kind}:${r.id}`} href={issuePath(project, r.id)} className="threads-ref">{r.id}</Link>
-            ) : (
-              <span key={`${r.kind}:${r.id}`} className="threads-ref">{`${r.kind}:${r.id}`}</span>
-            );
-          })}
-        </div>
-      )}
-    </article>
-  );
-}
-
-export function MessageRow({
-  message,
-  issueProjects,
-  writeBlock,
-  onReply,
-}: {
-  message: ThreadMessage;
-  issueProjects: IssueProjects;
-  writeBlock: string | null;
-  /** Set only in a pair timeline: opens the contextual operator reply. */
-  onReply?: () => void;
-}) {
-  const t = useTranslate();
-  const issueLinks = useIssueLinks(issueProjects);
-  const issueProject = message.issue ? issueProjects.get(message.issue) : undefined;
-  const routed = (message.routed ?? []).filter((r) => typeof r.id === "string");
-  const recipient =
-    message.recipient && message.recipient.kind !== "unknown"
-      ? participantLabel(message.recipient, t)
-      : null;
-  // CAD-1591: a contextual reply is offered only where the recorded sender
-  // identity pins a real recipient (agent kind, non-removed, uid + alias).
-  const replyTo = onReply ? replyTarget(message) : null;
-  return (
-    <article className="threads-msg" data-role={message.sender.kind} data-state={message.state}>
-      <Turn
-        who={participantLabel(message.sender, t)}
-        at={fmtTime(message.created)}
-        me={message.sender.kind === "operator"}
-        markdown={message.sender.kind === "agent" || message.sender.kind === "daemon"}
-        {...issueLinks}
-        state={message.state}
-      >
-        {message.cloud_withheld ? (
-          <span className="threads-note" role="status">
-            {t("Cloud content unavailable")}
-          </span>
-        ) : (
-          message.body
-        )}
-      </Turn>
-      {(message.issue || message.task_id || message.origin || routed.length > 0 || recipient) && (
-        <div className="threads-refs">
-          {recipient && (
-            <span className="threads-ref">
-              {t("To {name}").replace("{name}", () => recipient)}
-            </span>
-          )}
-          {message.origin && (
-            <span className="threads-ref">
-              {t("Reply to message {id}").replace("{id}", () => message.origin as string)}
-            </span>
-          )}
-          {message.issue && <IssueRefLink id={message.issue} project={issueProject} />}
-          {message.task_id && <span className="threads-ref">{t("task {task}").replace("{task}", () => String(message.task_id))}</span>}
-          {routed.map((r) => (
-            <span key={r.id} className="threads-ref">
-              {t("Reply routed · {source}").replace("{source}", () => t(SOURCE_LABEL[r.source] ?? r.source))}
-              {" — "}
-              <StageLabel state={receiptState(r.state)} />
-            </span>
-          ))}
-        </div>
-      )}
-      {replyTo && (
-        <div className="threads-msg-actions">
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={writeBlock !== null}
-            title={writeBlock ?? undefined}
-            onClick={onReply}
-          >
-            {t("Reply as you")}
-          </Button>
-        </div>
-      )}
-      {message.error && <p className="threads-msg-error" role="status">{message.error}</p>}
-    </article>
-  );
-}
-
-/** A routed copy's `source` as a readable label; unknown values stay verbatim. */
-const SOURCE_LABEL: Record<string, string> = {
-  worker_result: "worker result",
-  worker_notice: "worker notice",
-  job_event: "job event",
-  nudge: "nudge",
-  topic_notice: "topic notice",
-  kickoff: "kickoff",
-  job_dispatch: "job dispatch",
-};
-
-/** Every delivery state, in display order: attention states first. */
-const RECEIPT_ORDER: DeliveryState[] = ["failed", "refused", "interrupted", "unknown", "pending", "queued", "claimed", "running", "available", "completed"];
-
-/** A receipt's state for display: an unsupported string shows as Unknown, never a guessed stage. */
-function receiptState(state: string): DeliveryState {
-  return (RECEIPT_ORDER as string[]).includes(state) ? (state as DeliveryState) : "unknown";
-}
-
-/** A topic post: its transcript body and each recipient's real receipt. */
-function PostRow({ post }: { post: TopicPost }) {
-  const t = useTranslate();
-  const operator = post.sender.alias === "operator";
-  return (
-    <article className="threads-msg" data-role={operator ? "operator" : "agent"}>
-      <Turn who={operator ? t("You") : post.sender.alias} at={fmtTime(post.created)} me={operator}>
-        {post.body}
-      </Turn>
-      {post.deliveries.length > 0 && <DeliveryFeedback deliveries={post.deliveries} />}
-    </article>
-  );
-}
-
-/** Delivery feedback from the post's real receipts only. One receipt names its
- *  recipient and state. Several show a count summary by actual state, which
- *  expands natively into each recipient's own row. */
-function DeliveryFeedback({ deliveries }: { deliveries: PostDelivery[] }) {
-  const t = useTranslate();
-  const counts = new Map<DeliveryState, number>();
-  for (const d of deliveries) {
-    const s = receiptState(d.state);
-    counts.set(s, (counts.get(s) ?? 0) + 1);
-  }
-  const states = RECEIPT_ORDER.filter((s) => counts.has(s));
-  const name = (d: PostDelivery) => (typeof d.alias === "string" && d.alias.trim() !== "" ? d.alias : t("Unknown recipient"));
-  const removed = (d: PostDelivery) => (d.removed ? ` ${t("(removed)")}` : "");
-
-  if (deliveries.length === 1) {
-    const d = deliveries[0];
-    return (
-      <div className="threads-receipts" aria-label={t("Delivery to members")}>
-        <span className="threads-receipt-name">{`${name(d)}${removed(d)} · `}</span>
-        <StageLabel state={receiptState(d.state)} />
-      </div>
-    );
-  }
-
-  return (
-    <div className="threads-receipts" aria-label={t("Delivery to members")}>
-      <details className="threads-receipt-details">
-        <summary>
-          {states.map((s, i) => (
-            <span key={s}>
-              {i > 0 && " · "}
-              <StageLabel state={s} /> {counts.get(s)}
-            </span>
-          ))}
-        </summary>
-        {states.includes("available") && (
-          <p className="threads-note threads-receipt-note">{t("Available in the recipient’s inbox; not read or seen.")}</p>
-        )}
-        <ul className="threads-receipt-list">
-          {deliveries.map((d) => (
-            <li key={`${d.uid}:${d.message ?? ""}`} data-removed={d.removed || undefined}>
-              <span className="threads-receipt-name">{`${name(d)}${removed(d)}`}</span>
-              <StageLabel state={receiptState(d.state)} />
-            </li>
-          ))}
-        </ul>
-      </details>
-    </div>
-  );
-}
-
 function OperatorComposer({
   alias,
   agent,
@@ -1930,11 +1609,6 @@ function DraftDm({
   );
 }
 
-/** Live members of a group: current subscribers, not removed. */
-function liveMembers(row: ConversationRow): Participant[] {
-  return row.participants.filter((p) => p.kind === "agent" && !p.removed && p.alias);
-}
-
 /** Logical-envelope identity for a group send: the group composer forwards
  *  no refs or attachments, so the key is the mode, the target and the body.
  *  Same key → same client id on retry; a change mints a new id. */
@@ -2005,256 +1679,5 @@ function GroupComposer({
         className="card p-2.5 relative"
       />
     </ThreadComposerFrame>
-  );
-}
-
-/** The participants rail / Context body: the single roster. */
-function ContextPanel({
-  row,
-  writeBlock,
-  onChanged,
-  roster,
-  issueProjects,
-  outputRead,
-  composerKey,
-  onBeforeOpen,
-  onArtifactOpen,
-}: {
-  row: ConversationRow;
-  writeBlock: string | null;
-  onChanged: () => void;
-  roster: RosterRead;
-  issueProjects: IssueProjects;
-  outputRead: OutputRead;
-  composerKey: string | null;
-  onBeforeOpen?: () => void;
-  onArtifactOpen?: () => void;
-}) {
-  const t = useTranslate();
-  const [error, setError] = useState<string | null>(null);
-  const [alias, setAlias] = useState("");
-  const [memberFilter, setMemberFilter] = useState("");
-  const [pendingRemove, setPendingRemove] = useState<string | null>(null);
-  const [removing, setRemoving] = useState(false);
-  const [removeError, setRemoveError] = useState<string | null>(null);
-  const isGroup = row.kind === "group";
-  const act = async (fn: () => Promise<unknown>) => {
-    setError(null);
-    try {
-      await fn();
-      onChanged();
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e));
-    }
-  };
-  const confirmRemove = async () => {
-    if (!pendingRemove) return;
-    setRemoving(true);
-    setRemoveError(null);
-    try {
-      await changeSubscriber(row.id, "unsubscribe", pendingRemove);
-      setPendingRemove(null);
-      onChanged();
-    } catch (e) {
-      setRemoveError(e instanceof ApiError ? e.message : String(e));
-    } finally {
-      setRemoving(false);
-    }
-  };
-  const activeCount = row.participants.filter((p) => !p.removed).length;
-  const query = memberFilter.trim().toLowerCase();
-  const visibleParticipants = query === ""
-    ? row.participants
-    : row.participants.filter((p) => participantLabel(p, t).toLowerCase().includes(query));
-  const subscribedAliases = new Set(
-    row.participants
-      .filter((p) => !p.removed && p.alias)
-      .map((p) => p.alias as string),
-  );
-  const addableAgents = roster.status === "ready"
-    ? (roster.agents ?? [])
-        .filter((a) => isShareableAgent(a) && !subscribedAliases.has(a.alias))
-        .map((a) => ({ value: a.alias, label: `@${a.alias}` }))
-    : [];
-
-  return (
-    <div className="threads-context-body">
-      <div className="threads-context-heading">
-        <h3 className="threads-context-title">{t("Participants")}</h3>
-        <span className="threads-context-count">{activeCount}</span>
-      </div>
-      {row.participants.length >= 5 && (
-        <div className="threads-member-filter-wrap">
-          <input
-            type="search"
-            className="field threads-member-filter"
-            value={memberFilter}
-            onChange={(e) => setMemberFilter(e.target.value)}
-            placeholder={t("Filter members…")}
-            aria-label={t("Filter members")}
-          />
-        </div>
-      )}
-      <ul className="threads-roster">
-        {visibleParticipants.map((p) => (
-          <li key={p.uid ?? p.alias ?? p.kind} data-kind={p.kind} data-removed={p.removed || undefined}>
-            <span className="threads-person">
-              <span aria-hidden className="threads-avatar" data-kind={p.kind}>{initialOf(participantLabel(p, t))}</span>
-              <span>{participantLabel(p, t)}</span>
-            </span>
-            {isGroup && p.kind === "agent" && p.alias && !p.removed && (
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={writeBlock !== null}
-                onClick={() => {
-                  setRemoveError(null);
-                  setPendingRemove(p.alias as string);
-                }}
-              >
-                {t("Remove")}
-              </Button>
-            )}
-          </li>
-        ))}
-        {visibleParticipants.length === 0 && query !== "" && (
-          <li className="threads-note">{t("No members match “{query}”.").replace("{query}", memberFilter.trim())}</li>
-        )}
-      </ul>
-      {isGroup && (
-        <form noValidate
-          className="threads-add"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const value = alias.trim();
-            if (!value) return;
-            void act(async () => {
-              await changeSubscriber(row.id, "subscribe", value);
-              setAlias("");
-            });
-          }}
-        >
-          <div className="threads-form-field">
-            <span className="threads-field-label">{t("Add an agent")}</span>
-            <Select
-              full
-              searchable
-              size="sm"
-              value={alias}
-              onChange={setAlias}
-              disabled={writeBlock !== null || addableAgents.length === 0}
-              placeholder={
-                roster.status === "loading"
-                  ? t("Loading agents…")
-                  : addableAgents.length === 0
-                    ? t("No agents available")
-                    : t("Choose an agent")
-              }
-              aria-label={t("Add an agent")}
-              options={addableAgents}
-            />
-          </div>
-          <Button variant="secondary" size="sm" type="submit" disabled={writeBlock !== null || alias.trim() === ""}>{t("Add")}</Button>
-        </form>
-      )}
-      {error && <p className="threads-note" role="status">{error}</p>}
-      <WorkContext
-        assignees={conversationAssignees(row)}
-        roster={roster}
-        issueProjects={issueProjects}
-        read={outputRead}
-        composerKey={composerKey}
-        conversationId={row.id}
-        onBeforeOpen={onBeforeOpen}
-        onArtifactOpen={onArtifactOpen}
-      />
-      <p className="threads-note">{t("Workspace access applies. Linking work does not grant access.")}</p>
-      {pendingRemove && (
-        <ConfirmDialog
-          title={t("Remove agent")}
-          role="alertdialog"
-          initialFocus="cancel"
-          body={
-            <div className="threads-remove-card">
-              <div className="threads-remove-target">
-                <span aria-hidden className="threads-avatar" data-kind="agent">
-                  {pendingRemove.trim().charAt(0).toUpperCase() || "?"}
-                </span>
-                <span className="threads-remove-target-copy">
-                  <strong>@{pendingRemove}</strong>
-                  <span className="threads-remove-role">{t("Shared agent")}</span>
-                </span>
-              </div>
-              <p className="m-0">
-                {t("Remove @{name} from this channel? They will stop receiving messages here.").replace(
-                  "{name}",
-                  pendingRemove,
-                )}
-              </p>
-            </div>
-          }
-          confirmLabel={t(removing ? "Removing…" : "Remove")}
-          confirmVariant="danger"
-          pending={removing}
-          error={removeError}
-          onConfirm={() => void confirmRemove()}
-          onCancel={() => {
-            if (!removing) {
-              setPendingRemove(null);
-              setRemoveError(null);
-            }
-          }}
-        />
-      )}
-    </div>
-  );
-}
-
-/** Operator creates a `fleet:` or `project:` topic (the CAD-810 allowlist). */
-function NewGroup({ writeBlock, onCreated, onCancel, onBusy }: {
-  writeBlock: string | null;
-  onCreated: (id: string) => void;
-  onCancel: () => void;
-  onBusy: (busy: boolean) => void;
-}) {
-  const t = useTranslate();
-  const id = useId();
-  const [type, setType] = useState<"fleet" | "project">("project");
-  const [source, setSource] = useState("");
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  return (
-    <form noValidate className="threads-create-form" onSubmit={(event) => {
-      event.preventDefault();
-      if (pending || writeBlock !== null || source.trim() === "") return;
-      setError(null);
-      setPending(true);
-      onBusy(true);
-      void createTopic({ type, source: source.trim() })
-        .then((out) => onCreated(out.topic))
-        .catch((failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)))
-        .finally(() => { setPending(false); onBusy(false); });
-    }}>
-      <div className="threads-create-body">
-        <p className="threads-note">{t("Keep agent coordination connected to an existing project or fleet.")}</p>
-        <div className="threads-form-field">
-          <label className="threads-field-label" htmlFor={`${id}-scope`}>{t("Group scope")}</label>
-          <Select id={`${id}-scope`} full value={type} disabled={pending || writeBlock !== null}
-            onChange={(value) => { if (value === "project" || value === "fleet") setType(value); }}
-            options={[{ value: "project", label: t("Project") }, { value: "fleet", label: t("Fleet") }]} />
-        </div>
-        <label className="threads-form-field" htmlFor={`${id}-source`}>
-          <span className="threads-field-label">{type === "project" ? t("Project key") : t("Fleet name")}</span>
-          <input className="field" id={`${id}-source`} value={source} disabled={pending || writeBlock !== null}
-            onChange={(event) => setSource(event.target.value)} placeholder={type === "project" ? t("e.g. cadence") : t("Enter an existing fleet name")} />
-        </label>
-        {writeBlock && <p className="threads-note" role="status">{writeBlock}</p>}
-        {error && <p className="threads-create-error" role="alert">{error}</p>}
-      </div>
-      <div className="threads-create-footer"><span className="threads-note">{t("Workspace access still applies.")}</span>
-        <div><Button variant="secondary" onClick={onCancel} disabled={pending}>{t("Cancel")}</Button>
-          <Button variant="primary" type="submit" disabled={pending || writeBlock !== null || source.trim() === ""}>{pending ? t("Creating…") : t("Create conversation")}</Button></div>
-      </div>
-    </form>
   );
 }
