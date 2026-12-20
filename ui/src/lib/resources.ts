@@ -35,6 +35,7 @@ import type {
   IssueCard,
   IssueDetail,
   IssueHistoryEntry,
+  LinkRef,
   MasterState,
   MilestoneRow,
   OutboxItem,
@@ -46,6 +47,75 @@ import type {
 
 /** The app's one query cache — every screen reads its stores from here. */
 export const cache = new QueryCache();
+
+// Project hints are observations about *other* tickets. A write receipt proves
+// the source was saved, not that its neighbors haven't moved in the meantime.
+// Track only detail GETs. Never mutate the source cache on a neighbor event:
+// doing so would also supersede an outstanding 403/404 for the source.
+type RelationChanges = ReadonlyMap<string, string | null>;
+const relationChanges = new WeakMap<IssueDetail, RelationChanges>();
+const pendingReads = new Set<Map<string, string | null>>();
+const relationListeners = new Set<() => void>();
+const unchanged: RelationChanges = new Map();
+
+function* relations(detail: IssueDetail): Iterable<LinkRef> {
+  if (!detail.links) return;
+  for (const refs of Object.values(detail.links)) {
+    if (Array.isArray(refs)) yield* refs;
+    else if (refs) yield refs;
+  }
+}
+
+async function readIssueDetail(id: string) {
+  const changes = new Map<string, string | null>();
+  pendingReads.add(changes);
+  try {
+    const detail = await api.issue(id);
+    // A slow GET can cross a burst of unrelated changes. Only retain events
+    // about the links in this response, never a second workspace catalog.
+    let relevant: Map<string, string | null> | undefined;
+    if (changes.size) {
+      for (const ref of relations(detail)) {
+        const project = changes.get(ref.id);
+        if (project !== undefined && project !== ref.project) (relevant ??= new Map()).set(ref.id, project);
+      }
+    }
+    relationChanges.set(detail, relevant ?? unchanged);
+    return detail;
+  } finally {
+    pendingReads.delete(changes);
+  }
+}
+
+export function subscribeRelations(listener: () => void) {
+  relationListeners.add(listener);
+  return () => { relationListeners.delete(listener); };
+}
+
+export function changesSinceRead(detail: IssueDetail) {
+  return relationChanges.get(detail);
+}
+
+export function noteRelationChange(id: string, project: string | null) {
+  for (const pending of pendingReads) pending.set(id, project);
+  // Include idle details for Back, without fetching them. Only publish to
+  // mounted readers when a cached relation's destination actually changed.
+  let notify = false;
+  cache.forEachResource<IssueDetail>("issue", (resource) => {
+    const detail = resource.get().data;
+    if (!detail?.links) return;
+    const changes = relationChanges.get(detail);
+    if (!changes || changes.get(id) === project) return;
+    for (const ref of relations(detail)) {
+      if (ref.id !== id || ref.project === project) continue;
+      relationChanges.set(detail, new Map(changes).set(id, project));
+      notify ||= resource.observed();
+      break;
+    }
+  });
+  if (notify) for (const listener of relationListeners) listener();
+}
+
 let connectionsListPartial = false;
 
 const unavailablePrivateRecord = (error: unknown) => error instanceof ApiError &&
@@ -373,7 +443,7 @@ export const resources = {
     },
   ),
   /** `GET /api/issues/<id>` — one drawer's detail (and a plan card's epic). */
-  issue: cache.family<string, IssueDetail>("issue", (id) => api.issue(id), (id) => ({
+  issue: cache.family<string, IssueDetail>("issue", readIssueDetail, (id) => ({
     discardOnError: unavailablePrivateRecord,
     onDiscard: () => retirePersonalIssue(id),
   })),

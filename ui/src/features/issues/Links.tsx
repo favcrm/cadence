@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
+import { changesSinceRead, subscribeRelations } from "../../lib/resources";
 import { api } from "../../lib/api";
 import type { IssueDetail } from "../../lib/types";
 import Button from "../../ui/Button";
@@ -36,6 +37,8 @@ export function Links({
   const [target, setTarget] = useState("");
   const [showForm, setShowForm] = useState(false);
   const rows = shownLinks(detail.links, detail.relates);
+  const snapshot = () => changesSinceRead(detail);
+  const changes = useSyncExternalStore(subscribeRelations, snapshot, snapshot);
   const unlink = (unlinkKind: string, targetId: string) => {
     api
       .unlink(detail.id, unlinkKind, targetId, detail.rev)
@@ -81,9 +84,9 @@ export function Links({
                 )}
               </div>
               <div className="text-secondary text-ink-200 min-w-0">
-                {row.missing ? (
+                {row.missing || changes?.get(row.id) === null ? (
                   <span className="num text-ink-500">{row.id}</span>
-                ) : row.project && !stale ? (
+                ) : row.project && !stale && changes && !changes.has(row.id) ? (
                   <Link className="lnk num font-medium" href={issuePath(row.project, row.id)}>
                     {row.id}
                   </Link>

@@ -4,39 +4,9 @@ import { noteThreadsChanged } from "../features/threads/threadsClient";
 import { agentRowForEvent } from "./agentOn";
 import { LiveUpdates, patchRows } from "./liveUpdates";
 import { noteMasterChanged } from "./masterChanged";
-import { applyIssueCollectionChange, cache, resources, type MyWorkList } from "./resources";
+import { applyIssueCollectionChange, cache, noteRelationChange, resources, type MyWorkList } from "./resources";
 import { buildChanged, serverBuild, subscribeSse, UI_BUILD } from "./sse";
 import type { Agent, AgentsPayload, IssueCard, IssueDetail, LinkRef } from "./types";
-
-// Never leave a known wrong href active until the next batch, including on Back.
-// Keep the source and unrelated links warm. Only detail can confirm visibility
-// in the new project; strip the old project rather than copying it from a card.
-function retireRelationTargets(id: string, project: string | undefined) {
-  const outdated = (ref: LinkRef | undefined) =>
-    ref?.id === id && !ref.missing && (project === undefined || (ref.project && ref.project !== project));
-  const retire = (ref: LinkRef): LinkRef =>
-    project === undefined ? { id, missing: true } : { ...ref, project: undefined };
-  cache.forEachResource<IssueDetail>("issue", (resource) => {
-    const { data, inFlight } = resource.get();
-    if (!data?.links) return;
-    let next: IssueDetail["links"] | undefined;
-    for (const key of ["parent", "duplicate_of"] as const) {
-      const ref = data.links[key];
-      if (ref && outdated(ref)) (next ??= { ...data.links })[key] = retire(ref);
-    }
-    for (const key of ["children", "blocked_by", "blocks", "relates", "duplicates"] as const) {
-      const refs = data.links[key];
-      if (refs?.some(outdated)) {
-        (next ??= { ...data.links })[key] = refs.map((ref) => outdated(ref) ? retire(ref) : ref);
-      }
-    }
-    if (!next) return;
-    // A mutation fences older GETs. Don't schedule a trailing read off screen.
-    if (inFlight && !resource.observed()) resource.pause();
-    const links = next;
-    resource.mutate((detail) => ({ ...detail, links }));
-  });
-}
 
 // A linked target can move or change title without changing the source card.
 // Expand a burst once, only for open details and only from the original events.
@@ -102,7 +72,7 @@ export function useBoardLiveUpdates(
           // Fence a pending ID-only navigation immediately, before the batch
           // invalidates observed details. Do not instantiate an unused store.
           cache.peek(`issue:${data.id}`)?.markInvalid();
-          retireRelationTargets(data.id, data.op === "delete" ? undefined : card!.project);
+          noteRelationChange(data.id, data.op === "delete" ? null : card!.project);
           applyIssueCollectionChange(data.op === "delete"
             ? { type: "delete", id: data.id }
             : { type: "upsert", card: card! });

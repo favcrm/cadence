@@ -84,8 +84,10 @@ globalThis.fetch = async (input, init) => {
     }
     case "/api/issues/CAD-23":
       if (++detailReads % 2 === 1) return new Promise<Response>((resolve) => { finishDetail = resolve; });
+      const trailing = Deferred.withResolvers<Response>();
+      finishDetail = trailing.resolve;
       reconciled.emit();
-      return json(ticket("CAD-23", "cadence", []));
+      return trailing.promise;
     case "/api/issues/LIVE-1":
       batchFlushed.emit();
       return Response.json({}, { status: 404 });
@@ -365,10 +367,27 @@ async function run() {
       });
       await reconciled.wait(React.act, `${phase} source reconciles after stale detail`);
       assertEqual(detailReads, before + 2, `one trailing read closes the ${phase} gap`);
-      assertCondition(!document.querySelector('a[href="/projects/old/issues/GONE-1"]'), "deleted target cannot persist");
+      assertCondition(!document.querySelector('a[href="/projects/old/issues/GONE-1"]'), "late GET cannot expose a deleted target while reconciling");
+      await React.act(async () => finishDetail!(json(ticket("CAD-23", "cadence", []))));
       assertEqual(catalog.length, 0, "reconciliation needs no list");
     }
 
+    await go("/projects/cadence/issues/CAD-22");
+    const source = resources.issue("CAD-22");
+    const prior = source.get().data;
+    assertCondition(prior, "loaded source is available");
+    await moveTarget("reassigned");
+    await React.act(async () => source.write(() => ({ ...prior })));
+    assertCondition(unresolved() && !document.querySelector(`a[href="${destination}"]`), "late source write cannot restore an old target URL");
+    await click('[aria-label="Refresh board"]');
+    holdSource = true;
+    await click('[aria-label="Refresh board"]');
+    await movedTarget.wait(React.act, "source access check is pending");
+    await go("/projects/alpha/issues/ALPHA-7");
+    await moveTarget("operations");
+    await React.act(async () => finishSource!(Response.json({}, { status: 403 })));
+    assertCondition(source.get().discarded && !source.get().data, "neighbor move cannot mask an off-screen access refusal");
+    holdSource = false;
     await React.act(async () => root.render(null));
     hosted = true;
     await go("/projects/cadence/timeline");
