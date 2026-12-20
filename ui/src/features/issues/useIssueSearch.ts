@@ -39,8 +39,8 @@ function rankIssues(cards: IssueCard[], query: string): Results {
   }
   const issues: IssueSearchHit[] = [];
   for (const group of ranks) {
-    for (const { id, project, title, status, container, work } of group) {
-      issues.push({ id, project, title, status, container, type: work?.type });
+    for (const { id, project, title, status, container, work, work_type } of group) {
+      issues.push({ id, project, title, status, container, type: work?.type ?? work_type ?? undefined });
       if (issues.length === SEARCH_LIMIT) break;
     }
     if (issues.length === SEARCH_LIMIT) break;

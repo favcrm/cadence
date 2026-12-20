@@ -218,11 +218,6 @@ async function run() {
       assertCondition(result().includes("Issues could not load."), "refused and malformed searches fail closed");
     }
     assertEqual(catalog.length, 0, "search errors do not fetch a broader list");
-    await typeQuery("PAUSE-1");
-    await React.act(async () => pausePrivateReads());
-    await React.act(async () => paused.resolve(json(lookup.response)));
-    assertCondition(!result().includes("Verify ticket"), "revoked reads cannot restore private results");
-    await React.act(async () => allowPrivateReads());
     await typeQuery("CAD-1");
     assertCondition(result().includes(card.title), "a board missing search can still use its workspace catalog");
     assertEqual(catalog[0], "", "legacy fallback is workspace-wide");
@@ -489,6 +484,14 @@ async function run() {
       assertEqual(catalog.length, 0, `${path} on a hosted board without milestones or channels needs no list`);
       assertCondition(document.body.textContent?.includes(label), `${path} renders ${label}`);
     }
+    // Pausing private reads also retires the live stream. Exercise revocation last.
+    await click(".header-search-icon");
+    await typeQuery("PAUSE-1");
+    assertEqual(searches.at(-1), "PAUSE-1", "private search is in flight");
+    await React.act(async () => pausePrivateReads());
+    await React.act(async () => paused.resolve(json(lookup.response)));
+    assertCondition(!result().includes("Verify ticket"), "revoked reads cannot restore private results");
+    await React.act(async () => allowPrivateReads());
   } finally {
     await React.act(async () => root.unmount());
     await win.happyDOM.close();
