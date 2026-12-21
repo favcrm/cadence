@@ -77,11 +77,15 @@ import "./threads.css";
 export default function ThreadsPage({
   operator,
   onOpenWorkItem,
+  drawerId,
+  onDrawerTarget,
   workConversationsEnabled = true,
   humanThreadsEnabled = true,
 }: {
   operator: boolean;
-  onOpenWorkItem?: (id: string, project: string) => void;
+  onOpenWorkItem?: (id: string) => void;
+  drawerId?: string | null;
+  onDrawerTarget?: (target: { id: string; project: string } | null) => void;
   workConversationsEnabled?: boolean;
   humanThreadsEnabled?: boolean;
 }) {
@@ -93,7 +97,7 @@ export default function ThreadsPage({
   const writeBlock = useWriteBlock(!operator);
   const t = useTranslate();
   const agentsState = useResource(resources.agents);
-  const { observe, issueProjects } = useThreadIssueProjects(resources.issues);
+  const { observe, issueProjects } = useThreadIssueProjects(resources.issues, drawerId, onDrawerTarget);
 
   const [list, setList] = useState<{ rows: ConversationRow[] | null; scope: string | null; error: string | null; legacy: boolean }>({
     rows: null,

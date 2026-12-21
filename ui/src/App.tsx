@@ -298,18 +298,16 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const membershipState = useMaybeResource(screen === "myWork" && myWorkOn && openId ? resources.myWorkIssue(openId) : null);
   const personalWanted = useRef(screen === "myWork" && myWorkOn);
   personalWanted.current = screen === "myWork" && myWorkOn;
-  // Explicit openers know the project before detail arrives. A pasted
-  // ?issue= has no such provenance, even on a project page.
-  const [rowSelection, setRowSelection] = useState<{ id: string; project: string } | null>(null);
+  const [threadTarget, setThreadTarget] = useState<{ id: string; project: string } | null>(null);
   const [personalDrafts] = useState(() => new Map<string, MyWorkDraft>());
   const [, notifyPersonalDrafts] = useState(0);
   useEffect(() => onPrivateSessionReset(() => {
     personalDrafts.clear();
-    setRowSelection(null);
+    setThreadTarget(null);
     setMountedAppSectionQueries([]);
   }), [personalDrafts]);
   useEffect(() => onIssueUnavailable((id) => {
-    setRowSelection((selection) => selection?.id === id ? null : selection);
+    setThreadTarget((target) => target?.id === id ? null : target);
     const suffix = `:${id}`;
     let changed = false;
     for (const key of personalDrafts.keys()) {
@@ -760,10 +758,9 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     invalidatePersonal,
     say,
   });
-  const openThreadIssue = useCallback((id: string, project: string) => {
-    setRowSelection({ id, project });
-    openThreadsWork(id);
-  }, [openThreadsWork]);
+  // Keep the explicit opener's project through a slow or failed detail read.
+  // A pasted ?issue= has no such provenance, even on a project page.
+  const [rowSelection, setRowSelection] = useState<{ id: string; project: string } | null>(null);
   const openRowIssue = useCallback((id: string, project?: string | null) => {
     setRowSelection(project ? { id, project } : null);
     openIssue(id);
@@ -1273,7 +1270,9 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           retryAccess={retryAccess}
           openAgent={openAgent}
           onWikiSearch={(trigger) => headerSearch.current?.openWiki(trigger)}
-          openThreadsWork={openThreadIssue}
+          openThreadsWork={openThreadsWork}
+          threadDrawerId={detailState?.discarded ? null : openId}
+          onThreadTarget={setThreadTarget}
           hrefFor={hrefFor}
           filterHref={filterHref}
           goRoute={goRoute}
@@ -1337,10 +1336,12 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             const fromDetail = detailState?.data?.id === openId ? detailState.data.project : null;
             const fromDecision = decision && homeNeedIssueId(decision.need) === openId ? decision.need.project : null;
             const fromRow = rowSelection?.id === openId ? rowSelection.project : null;
-            const key = fromDetail ?? fromDecision ?? fromRow
+            const fromThread = screen === "threads" && !detailState?.discarded && threadTarget?.id === openId
+              ? threadTarget.project : null;
+            const key = fromDetail ?? fromDecision ?? (screen === "threads" ? fromThread : fromRow
               ?? personalState?.data?.issues.find((row) => row.id === openId)?.project
               ?? archivedIssuesState.data?.find((card) => card.id === openId)?.project
-              ?? issues.find((card) => card.id === openId)?.project;
+              ?? issues.find((card) => card.id === openId)?.project);
             return {
               href: key ? issuePath(key, openId) : null,
               projectRepos: key ? projects.find((p) => p.key === key)?.repos ?? null : null,

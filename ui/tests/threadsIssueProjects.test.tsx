@@ -39,13 +39,17 @@ let searches = 0;
 let pendingList: Promise<Response> | null = null;
 const catalog = resources.issues;
 const opened: string[] = [];
-function Conversation({ text, refs, query }: { text: string; refs: string[]; query: string }) {
-  const { observe, issueProjects } = useThreadIssueProjects(catalog);
+let destination: string | null = null;
+function reportTarget(target: Pick<IssueCard, "id" | "project"> | null) {
+  destination = target ? `${target.project}/${target.id}` : null;
+}
+function Conversation({ text, refs, query, drawerId }: { text: string; refs: string[]; query: string; drawerId?: string }) {
+  const { observe, issueProjects } = useThreadIssueProjects(catalog, drawerId, reportTarget);
   const { result } = useIssueSearch(catalog, query);
   return (
     <NavigationProvider adapter={hostNavigation}>
       <output>{result.issues[0]?.id}</output>
-      <OpenWorkItem.Provider value={(id, project) => opened.push(`${project}/${id}`)}>
+      <OpenWorkItem.Provider value={(id) => opened.push(id)}>
         <ObserveIssue.Provider value={observe}>
           <EntryRow issueProjects={issueProjects} entry={{ seq: 1, role: "agent", kind: "message", text,
             payload: { refs: refs.map((id) => ({ kind: "issue", id })) } }} />
@@ -58,8 +62,8 @@ function Conversation({ text, refs, query }: { text: string; refs: string[]; que
 async function run() {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
-  const render = (text: string, refs: string[] = [], query = "") =>
-    React.act(async () => root.render(<Conversation text={text} refs={refs} query={query} />));
+  const render = (text: string, refs: string[] = [], query = "", drawerId?: string) =>
+    React.act(async () => root.render(<Conversation text={text} refs={refs} query={query} drawerId={drawerId} />));
   const link = () => host.querySelector("a.threads-ref")?.getAttribute("href");
   const button = () => host.querySelector<HTMLButtonElement>("button.lnk");
   await render("`CODE-8` and [URL-9](https://example.org)");
@@ -72,7 +76,7 @@ async function run() {
   assertCondition(original, "known Markdown id is actionable");
   await React.act(async () => original.click());
   await React.act(async () => host.querySelector<HTMLAnchorElement>("a.threads-ref")!.click());
-  assertEqual(opened.join(), "cad/CAD-1,cad/CAD-1", "Markdown and references carry the drawer destination before detail loads");
+  assertEqual(opened.join(), "CAD-1,CAD-1", "Markdown and references open the same work item");
   await render("CAD-1 SEC-1 [other](issue:OPS-2) NEW-1", ["CAD-1"]);
   assertEqual(batches[1]?.join(), "NEW-1", "appending a turn reuses hits and misses");
   assertEqual(button(), original, "an added reference does not remount known links");
@@ -124,6 +128,18 @@ async function run() {
   assertEqual(batches.length, before, "wait for live batch flush");
   await React.act(async () => catalog.setBatchPending(false));
   assertEqual(link(), "/projects/moved/issues/CAD-1", "live update repairs a moved link");
+  await render("CAD-1", ["CAD-1"], "", "CAD-1");
+  assertEqual(destination, "moved/CAD-1", "deep link borrows the visible placement");
+  response = async () => Response.json({ issues: [{ id: "OPS-7", project: "ops" }] });
+  await render("CAD-1", ["CAD-1"], "", "OPS-7");
+  assertEqual(batches.at(-1)?.join(), "OPS-7", "only the nested drawer target needs a lookup");
+  assertEqual(destination, "ops/OPS-7", "nested selection has a full issue destination");
+  response = async () => Response.json({ issues: [{ id: "OPS-7", project: "new" }] });
+  await React.act(async () => applyIssueCollectionChange({ type: "upsert", card: { id: "OPS-7", project: "new" } as IssueCard }));
+  assertEqual(destination, "new/OPS-7", "drawer follows a live move without another click");
+  response = async () => Response.json({ issues: [] });
+  await React.act(async () => applyIssueCollectionChange({ type: "delete", id: "OPS-7" }));
+  assertEqual(destination, null, "unavailable drawer target retires immediately");
   await render("");
   response = async () => Response.json({ issues: [] });
   batches.length = 0;

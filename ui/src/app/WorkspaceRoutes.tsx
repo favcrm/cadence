@@ -77,7 +77,9 @@ export interface WorkspaceRoutesProps {
   retryAccess: () => void;
   openAgent: (alias: string | null, tab?: AgentTab, profileId?: string) => void;
   onWikiSearch: (trigger: HTMLElement) => void;
-  openThreadsWork: (id: string, project: string) => void;
+  openThreadsWork: (id: string) => void;
+  threadDrawerId: string | null;
+  onThreadTarget: (target: { id: string; project: string } | null) => void;
   hrefFor: (route: Route) => string;
   filterHref: (key: string) => string;
   goRoute: (route: Route) => void;
@@ -133,6 +135,8 @@ export function WorkspaceRoutes({
   openAgent,
   onWikiSearch,
   openThreadsWork,
+  threadDrawerId,
+  onThreadTarget,
   hrefFor,
   filterHref,
   goRoute,
@@ -253,6 +257,8 @@ export function WorkspaceRoutes({
             key={meta.session?.id ?? ""}
             operator={meta.operator === true}
             onOpenWorkItem={openThreadsWork}
+            drawerId={threadDrawerId}
+            onDrawerTarget={onThreadTarget}
             workConversationsEnabled={workConversationsOn}
             humanThreadsEnabled={humanThreadsOn}
           />

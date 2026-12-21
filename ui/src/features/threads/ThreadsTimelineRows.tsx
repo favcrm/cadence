@@ -37,10 +37,7 @@ export function useIssueLinks(issueProjects: IssueProjects): {
   const open = useContext(OpenWorkItem);
   const latest = useRef({ open, issueProjects });
   latest.current = { open, issueProjects };
-  const onOpenIssue = useCallback((id: string) => {
-    const project = latest.current.issueProjects.get(id);
-    if (project) latest.current.open?.(id, project);
-  }, []);
+  const onOpenIssue = useCallback((id: string) => latest.current.open?.(id), []);
   const knownIssue = useCallback((id: string) => latest.current.open !== null && latest.current.issueProjects.has(id), []);
   return { onOpenIssue: open ? onOpenIssue : undefined, knownIssue };
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { get } from "../../lib/api/http";
 import { ApiError } from "../../lib/apiError";
 import type { Resource } from "../../lib/cacheCore";
@@ -44,8 +44,14 @@ function useMountedIds() {
 
 type Answer = { version: number; ids: Set<string>; projects: Map<string, string> | null };
 
-export function useThreadIssueProjects(catalog: Resource<IssueCard[]>) {
+export function useThreadIssueProjects(
+  catalog: Resource<IssueCard[]>,
+  drawerId?: string | null,
+  onDrawerTarget?: (target: Pick<IssueCard, "id" | "project"> | null) => void,
+) {
   const { ids, observe, includes } = useMountedIds();
+  // A deep link or a nested drawer selection may have no message reference.
+  useEffect(() => drawerId ? observe(drawerId) : undefined, [drawerId, observe]);
   const { version, getVersion, local, fallbackToList } = useIssueCatalog(catalog, ids.size > 0 && privateReadsAllowed(), includes);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const current = answer?.version === version ? answer : null;
@@ -119,5 +125,14 @@ export function useThreadIssueProjects(catalog: Resource<IssueCard[]>) {
     return () => controller.abort();
   }, [catalog, version, getVersion, ids, current, fallbackToList]);
 
-  return { observe, issueProjects: borrowed ?? current?.projects ?? empty };
+  const issueProjects = borrowed ?? current?.projects ?? empty;
+  const project = drawerId ? issueProjects.get(drawerId) : undefined;
+  // Publish only the selected placement, not a second copy of the catalog.
+  // Withdraw it before paint on any scope change, denial or unmount.
+  useLayoutEffect(() => {
+    if (!drawerId || !project || !onDrawerTarget) return;
+    onDrawerTarget({ id: drawerId, project });
+    return () => onDrawerTarget(null);
+  }, [drawerId, project, onDrawerTarget]);
+  return { observe, issueProjects };
 }
