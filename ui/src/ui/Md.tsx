@@ -564,7 +564,7 @@ function buildComponents(
             <IssueReference id={issueId}>
               {(ref) => knownIssue(issueId)
                 ? <button ref={ref} className="lnk num" onClick={() => onOpen(issueId)}>{nested}</button>
-                : <span ref={ref} tabIndex={-1} className="num">{children}</span>}
+                : <span ref={ref} className="num">{children}</span>}
             </IssueReference>
           ) : onOpen ? (
             <button className="lnk num" onClick={() => onOpen(issueId)}>{nested}</button>

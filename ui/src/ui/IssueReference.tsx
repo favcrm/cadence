@@ -14,6 +14,7 @@ export function IssueReference({ id, children }: { id: string; children: (ref: R
   const keepFocus = useCallback((node: HTMLElement | null) => {
     if (!node) return;
     if (focused.current === id && document.activeElement === document.body) {
+      if (node.tagName === "SPAN") node.tabIndex = -1;
       node.focus({ preventScroll: true });
     }
     return () => { focused.current = document.activeElement === node ? id : null; };

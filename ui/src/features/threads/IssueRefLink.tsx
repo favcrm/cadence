@@ -29,7 +29,7 @@ export function IssueRefLink({ id, project, kind = "issue" }: { id: string; proj
         >
           {id}
         </Link>
-      ) : <span ref={ref} tabIndex={-1} className="threads-ref">{kind === "issue" ? id : `${kind}:${id}`}</span>}
+      ) : <span ref={ref} className="threads-ref">{kind === "issue" ? id : `${kind}:${id}`}</span>}
     </IssueReference>
   );
 }
