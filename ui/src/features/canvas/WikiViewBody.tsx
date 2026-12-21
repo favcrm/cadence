@@ -1,31 +1,30 @@
-import { useCallback, useContext, useEffect, useMemo, useState, type FormEvent, type MouseEvent } from "react";
+import { useCallback, useContext, useEffect, useState, type MouseEvent } from "react";
 import { fmtBytes } from "../../lib/fmt";
 import { useTranslate } from "../../lib/locale";
 import { onPrivateReadsPaused, privateReadsAllowed } from "../../lib/privateSession";
 import { navigate } from "../../lib/useLocation";
-import { IconCheck, IconClose, IconEdit, IconFolder, IconLock, IconSearch, IconWarning, IconWiki } from "../../ui/icons";
+import { IconCheck, IconClose, IconEdit, IconLock, IconSearch, IconWarning, IconWiki } from "../../ui/icons";
 import { WriteGate } from "../auth/WriteGate";
 import { composerDraftState, requestComposerFocus, setComposerRefs } from "../app-shell/chat/composerStore";
-import { wiki, wikiBlob, WikiError, type WikiEntry, type WikiListing, type WikiPage, type WikiSearchResponse } from "../wiki/api";
+import { wiki, wikiBlob, WikiError, type WikiListing, type WikiPage } from "../wiki/api";
 import { safeWikiPath, wikiRevisionHref } from "../wiki/citations";
 import { relTime } from "../wiki/history";
 import { statusText, whoLabel } from "../wiki/hosted";
 import { readRevision } from "../wiki/knowledge";
-import { baseName, breadcrumbs, encodePath, parentPath } from "../wiki/paths";
+import { baseName, breadcrumbs, encodePath } from "../wiki/paths";
 import { extOf, kindLabel, previewKind, type PreviewKind } from "../wiki/preview";
-import { filterHits, groupHits, snippetParts, TYPE_FILTERS, type SearchResult, type TypeFilter } from "../wiki/search";
-import { KindIcon, useWikiBlobSource } from "../wiki/shared";
+import { useWikiBlobSource } from "../wiki/shared";
 import WikiReader from "../wiki/WikiReader";
 import WikiSourcePreview from "../wiki/WikiSourcePreview";
 import { makeWikiRef } from "./askRefs";
 import { updateWikiView } from "./canvasStore";
 import PdfDocumentView from "./PdfDocumentView";
+import { WikiViewFolderPane } from "./WikiViewFolderPane";
+import { WikiViewSearchPane } from "./WikiViewSearchPane";
 import {
   classifyWikiAccessError,
-  normalizeWikiFilter,
   shortWikiRev,
   type WikiAccessErrorKind,
-  type WikiSearchDrillContext,
   type WikiViewRef,
 } from "./wikiView";
 
@@ -78,16 +77,6 @@ function classifyTextMode(path: string, listing: WikiListing): "md" | "json" | "
   if (listing.kind === "page") return "md";
   return null;
 }
-
-const MAX_STEPPER_HITS = 25;
-
-const FILTER_LABELS: Record<TypeFilter, string> = {
-  all: "All",
-  pages: "Wiki pages",
-  images: "Images",
-  video: "Video",
-  pdf: "PDF",
-};
 
 function fullWikiHrefFor(view: WikiViewRef): string {
   const path = view.path ?? "";
@@ -283,459 +272,13 @@ export default function WikiViewBody({
 
       <div className="cv-body cv-doc-scroll cv-wiki-scroll" data-canvas-body>
         {view.mode === "search" ? (
-          <WikiSearchPane tabId={tabId} view={view} paused={paused} />
+          <WikiViewSearchPane tabId={tabId} view={view} paused={paused} />
         ) : view.mode === "folder" ? (
-          <WikiFolderPane tabId={tabId} view={view} paused={paused} />
+          <WikiViewFolderPane tabId={tabId} view={view} paused={paused} />
         ) : (
           <WikiFilePane tabId={tabId} view={view} paused={paused} />
         )}
       </div>
-    </div>
-  );
-}
-
-function WikiSearchPane({
-  tabId,
-  view,
-  paused,
-}: {
-  tabId: string;
-  view: WikiViewRef;
-  paused: boolean;
-}) {
-  const t = useTranslate();
-  const query = view.query ?? "";
-  const filter = normalizeWikiFilter(view.filter);
-  const [draftQuery, setDraftQuery] = useState(query);
-  const [roots, setRoots] = useState<WikiEntry[]>([]);
-  const [status, setStatus] = useState<"idle" | "paused" | "loading" | "done" | "error">("idle");
-  const [errorMsg, setErrorMsg] = useState("");
-  const [errorAccess, setErrorAccess] = useState<WikiAccessErrorKind | null>(null);
-  const [response, setResponse] = useState<WikiSearchResponse | null>(null);
-
-  useEffect(() => {
-    setDraftQuery(query);
-  }, [query]);
-
-  useEffect(() => {
-    if (paused || !privateReadsAllowed()) return;
-    let alive = true;
-    wiki
-      .ls("")
-      .then((listing) => {
-        if (alive) setRoots((listing.entries ?? []).filter((e) => e.kind === "dir"));
-      })
-      .catch(() => {
-        if (alive) setRoots([]);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [paused]);
-
-  useEffect(() => {
-    const trimmed = query.trim();
-    if (paused || !privateReadsAllowed()) {
-      setStatus("paused");
-      return;
-    }
-    if (!trimmed) {
-      setStatus("idle");
-      setResponse(null);
-      return;
-    }
-    let alive = true;
-    setStatus("loading");
-    setErrorAccess(null);
-    const apiType = filter !== "all" ? filter : undefined;
-    wiki
-      .search(trimmed, apiType, view.scope)
-      .then((res) => {
-        if (!alive) return;
-        setResponse(res);
-        setStatus("done");
-      })
-      .catch((err: unknown) => {
-        if (!alive) return;
-        setErrorAccess(classifyWikiAccessError(err, view.scope ?? ""));
-        setErrorMsg(err instanceof Error ? err.message : String(err));
-        setStatus("error");
-      });
-    return () => {
-      alive = false;
-    };
-  }, [query, filter, view.scope, paused]);
-
-  const grouped = useMemo(() => {
-    const raw = response?.hits ?? response?.results ?? [];
-    return groupHits(filterHits(raw, filter));
-  }, [response, filter]);
-
-  const submitSearch = (e: FormEvent) => {
-    e.preventDefault();
-    const nextQ = draftQuery.trim();
-    updateWikiView(tabId, {
-      mode: "search",
-      query: nextQ,
-      scope: view.scope,
-      filter,
-      title: nextQ ? `“${nextQ}”` : t("Wiki search"),
-    });
-  };
-
-  const openHit = (hit: SearchResult) => {
-    const drill: WikiSearchDrillContext = {
-      query,
-      scope: view.scope,
-      filter,
-      partial: response?.partial,
-      paths: grouped.slice(0, MAX_STEPPER_HITS).map((item) => item.path),
-    };
-    updateWikiView(tabId, {
-      mode: "file",
-      path: hit.path,
-      title: baseName(hit.path),
-      fromSearch: drill,
-    });
-  };
-
-  return (
-    <div className="cv-wiki-searchpane">
-      <form className="cv-wiki-searchform" noValidate onSubmit={submitSearch}>
-        <label className="cv-wiki-searchbox">
-          <IconSearch size={14} />
-          <input
-            type="search"
-            value={draftQuery}
-            onChange={(e) => setDraftQuery(e.target.value)}
-            placeholder={t("Search wiki pages, PDFs, folders…")}
-            aria-label={t("Search wiki")}
-          />
-        </label>
-        <select
-          className="cv-wiki-scopeselect"
-          aria-label={t("Search scope")}
-          value={view.scope ?? ""}
-          onChange={(e) =>
-            updateWikiView(tabId, {
-              mode: "search",
-              query: draftQuery.trim(),
-              scope: e.target.value || undefined,
-              filter,
-              title: draftQuery.trim() ? `“${draftQuery.trim()}”` : t("Wiki search"),
-            })
-          }
-        >
-          <option value="">{t("All Wiki")}</option>
-          {view.scope && !roots.some((r) => r.path === view.scope) ? (
-            <option value={view.scope}>{view.scope}</option>
-          ) : null}
-          {roots.map((r) => (
-            <option key={r.path} value={r.path}>{r.path}</option>
-          ))}
-        </select>
-        <button type="submit" className="btn btn-primary">{t("Search")}</button>
-      </form>
-
-      <div className="cv-wiki-filterrow" role="tablist" aria-label={t("File type filter")}>
-        {TYPE_FILTERS.map((kind) => (
-          <button
-            key={kind}
-            type="button"
-            role="tab"
-            aria-selected={filter === kind}
-            className={`cv-wiki-filterpill${filter === kind ? " is-active" : ""}`}
-            onClick={() =>
-              updateWikiView(tabId, {
-                mode: "search",
-                query,
-                scope: view.scope,
-                filter: kind,
-                title: view.title,
-              })
-            }
-          >
-            {t(FILTER_LABELS[kind])}
-          </button>
-        ))}
-      </div>
-
-      {status === "paused" ? (
-        <div className="cv-wiki-notice">
-          <IconLock size={14} />
-          <span>{t("Sign in to search private wiki content.")}</span>
-        </div>
-      ) : status === "loading" ? (
-        <div className="cv-wiki-loading">{t("Searching wiki…")}</div>
-      ) : status === "error" ? (
-        <div className="cv-wiki-notice" data-warn>
-          <IconWarning size={14} />
-          <span>
-            {errorAccess === "denied"
-              ? t("You don't have read access to search this wiki scope.")
-              : errorMsg}
-          </span>
-        </div>
-      ) : status === "idle" ? (
-        <div className="cv-wiki-roots">
-          <h3 className="cv-wiki-sectionhead">{t("Wiki spaces")}</h3>
-          {roots.length > 0 ? (
-            <ul className="cv-wiki-rootlist">
-              {roots.map((root) => (
-                <li key={root.path}>
-                  <button
-                    type="button"
-                    className="wikihit-row"
-                    onClick={() => updateWikiView(tabId, { mode: "folder", path: root.path, title: root.name })}
-                  >
-                    <span className="cv-wiki-entryleft">
-                      <IconFolder size={14} />
-                      <span className="wikihit-title">{root.name}</span>
-                    </span>
-                    <span className="wikihit-meta mono">{root.path}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="cv-wiki-muted">{t("Enter keywords above to search across accessible wiki files and folders.")}</p>
-          )}
-        </div>
-      ) : (
-        <div className="cv-wiki-results">
-          {response?.partial ? (
-            <div className="cv-wiki-notice" data-warn>
-              <IconWarning size={14} />
-              <span>{t("No file matched every term; showing partial matches.")}</span>
-            </div>
-          ) : null}
-          <div className="cv-wiki-resultmeta num">
-            {grouped.length === 0
-              ? t("No matching files found.")
-              : t("{n} files matched").replace("{n}", String(grouped.length))}
-          </div>
-          <ul className="cv-wiki-hitlist">
-            {grouped.map((hit) => {
-              const first = hit.matches[0];
-              const parts = first ? snippetParts(first.snippet, query) : [];
-              return (
-                <li key={hit.path}>
-                  <button type="button" className="cv-wiki-hitcard" onClick={() => openHit(hit)}>
-                    <div className="wikihit-top">
-                      <KindIcon kind={first?.kind === "file" ? "file" : "page"} size={14} />
-                      <span className="wikihit-title">{hit.name || baseName(hit.path)}</span>
-                      <span className="wikihit-path mono">{hit.path}</span>
-                      {typeof first?.line === "number" ? (
-                        <span className="wikihit-count num">L{first.line}</span>
-                      ) : null}
-                      {hit.matches.length > 1 ? (
-                        <span className="wikihit-count num">
-                          {t("{n} matches").replace("{n}", String(hit.matches.length))}
-                        </span>
-                      ) : null}
-                    </div>
-                    {parts.length > 0 ? (
-                      <p className="wikihit-snippet">
-                        {parts.map((part, idx) =>
-                          part.mark ? <mark key={idx}>{part.text}</mark> : <span key={idx}>{part.text}</span>,
-                        )}
-                      </p>
-                    ) : null}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function WikiFolderPane({
-  tabId,
-  view,
-  paused,
-}: {
-  tabId: string;
-  view: WikiViewRef;
-  paused: boolean;
-}) {
-  const t = useTranslate();
-  const folderPath = view.path ?? "";
-  const [state, setState] = useState<{
-    status: "paused" | "loading" | "ready" | "error";
-    listing?: WikiListing;
-    access?: WikiAccessErrorKind;
-    message?: string;
-  }>({ status: paused ? "paused" : "loading" });
-
-  useEffect(() => {
-    if (paused || !privateReadsAllowed()) {
-      setState({ status: "paused" });
-      return;
-    }
-    let alive = true;
-    setState({ status: "loading" });
-    wiki
-      .ls(folderPath)
-      .then((listing) => {
-        if (!alive) return;
-        if (listing.kind && listing.kind !== "dir") {
-          updateWikiView(tabId, { mode: "file", path: folderPath, title: baseName(folderPath) });
-          return;
-        }
-        setState({ status: "ready", listing });
-      })
-      .catch((err: unknown) => {
-        if (!alive) return;
-        setState({
-          status: "error",
-          access: classifyWikiAccessError(err, folderPath),
-          message: err instanceof Error ? err.message : String(err),
-        });
-      });
-    return () => {
-      alive = false;
-    };
-  }, [tabId, folderPath, paused]);
-
-  if (state.status === "paused") {
-    return (
-      <div className="cv-wiki-notice">
-        <IconLock size={14} />
-        <span>{t("Sign in to browse this wiki folder.")}</span>
-      </div>
-    );
-  }
-  if (state.status === "loading") {
-    return <div className="cv-wiki-loading">{t("Loading folder…")}</div>;
-  }
-  if (state.status === "error") {
-    return (
-      <div className="cv-wiki-notice" data-warn>
-        <IconWarning size={14} />
-        <div className="cv-wiki-errorstack">
-          <p>
-            {state.access === "denied"
-              ? t("You don't have read access to this folder.")
-              : state.access === "missing"
-                ? t("This wiki folder does not exist or was removed.")
-                : state.message}
-          </p>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={() => updateWikiView(tabId, { mode: "search", query: baseName(folderPath), title: t("Wiki search") })}
-          >
-            {t("Search similar in Wiki")}
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  const listing = state.listing!;
-  const entries = listing.entries ?? [];
-  const upPath = folderPath ? parentPath(folderPath) : null;
-
-  return (
-    <div className="cv-wiki-folderpane">
-      <div className="cv-wiki-folderbar">
-        <span className="cv-wiki-badge">
-          {listing.locked || listing.writable === false ? (
-            <><IconLock size={11} /> {t("Read-only")}</>
-          ) : (
-            t("Writable")
-          )}
-        </span>
-        <span className="cv-wiki-muted num">{t("{n} items").replace("{n}", String(entries.length))}</span>
-        <span className="cv-gap" />
-        <button
-          type="button"
-          className="btn btn-ghost"
-          onClick={() =>
-            updateWikiView(tabId, {
-              mode: "search",
-              query: "",
-              scope: folderPath || undefined,
-              title: folderPath ? `Search ${baseName(folderPath)}` : t("Wiki search"),
-            })
-          }
-        >
-          <IconSearch size={13} /> {folderPath ? t("Search this folder") : t("Search wiki")}
-        </button>
-      </div>
-
-      {upPath !== null || entries.length > 0 ? (
-        <ul className="cv-wiki-entrylist" aria-label={t("Folder contents")}>
-          {upPath !== null ? (
-            <li key="..">
-              <button
-                type="button"
-                className="cv-wiki-entryrow cv-wiki-uprow"
-                data-wiki-up=""
-                aria-label={upPath ? t("Up to {path}").replace("{path}", upPath) : t("Up to Wiki")}
-                onClick={() =>
-                  updateWikiView(tabId, {
-                    mode: "folder",
-                    path: upPath,
-                    title: upPath ? `${baseName(upPath)}/` : t("Wiki"),
-                  })
-                }
-              >
-                <span className="cv-wiki-entryleft">
-                  <svg
-                    viewBox="0 0 16 16"
-                    width="14"
-                    height="14"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.6"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden
-                  >
-                    <path d="M6.5 3.5 3 7l3.5 3.5" />
-                    <path d="M3 7h6.5a3.5 3.5 0 0 1 3.5 3.5V12" />
-                  </svg>
-                  <span className="cv-wiki-entryname">..</span>
-                </span>
-                <span className="cv-wiki-entrymeta">{upPath || t("Wiki")}</span>
-              </button>
-            </li>
-          ) : null}
-          {entries.map((entry) => (
-            <li key={entry.path}>
-              <button
-                type="button"
-                className="cv-wiki-entryrow"
-                onClick={() =>
-                  updateWikiView(tabId, {
-                    mode: entry.kind === "dir" ? "folder" : "file",
-                    path: entry.path,
-                    title: entry.kind === "dir" ? `${entry.name}/` : entry.name,
-                  })
-                }
-              >
-                <span className="cv-wiki-entryleft">
-                  <KindIcon kind={entry.kind} size={14} />
-                  <span className="cv-wiki-entryname">{entry.name}</span>
-                  {entry.locked ? <IconLock size={11} /> : null}
-                </span>
-                <span className="cv-wiki-entrymeta num">
-                  {typeof entry.size === "number" ? <span>{fmtBytes(entry.size)}</span> : null}
-                  {entry.mtime ? <span>{relTime(entry.mtime)}</span> : null}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-
-      {entries.length === 0 ? (
-        <p className="cv-wiki-empty">{t("This folder is empty.")}</p>
-      ) : null}
     </div>
   );
 }
@@ -1032,7 +575,7 @@ function WikiFilePane({
       ) : fileLoad.state === "loading" ? (
         <div className="cv-wiki-loading">{t("Loading wiki file…")}</div>
       ) : fileLoad.state === "folder" ? (
-        <WikiFolderPane tabId={tabId} view={{ ...view, mode: "folder", path: filePath }} paused={paused} />
+        <WikiViewFolderPane tabId={tabId} view={{ ...view, mode: "folder", path: filePath }} paused={paused} />
       ) : fileLoad.state === "error" ? (
         <div className="cv-wiki-notice" data-warn>
           <IconWarning size={14} />
