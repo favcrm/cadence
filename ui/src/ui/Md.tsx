@@ -7,6 +7,7 @@ import { useTranslate } from "../lib/localeText";
 import Link from "./Link";
 import SafeLink from "./SafeLink";
 import IdToken from "./IdToken";
+import { IssueReference } from "./IssueReference";
 import StagedChip, { StagedSourceContext } from "./StagedChip";
 import { stagedRefKey } from "../features/decisions/stagedRef";
 import { isIdToken, splitIds } from "../features/home/turnText";
@@ -559,13 +560,15 @@ function buildComponents(
         <>{children}</>
       ) : issueId !== null ? (
         WHOLE_ISSUE_ID.test(issueId) ? (
-          onOpen && (!knownIssue || knownIssue(issueId)) ? (
-            <button className="lnk num" onClick={() => onOpen(issueId)}>
-              {nested}
-            </button>
-          ) : (
-            <span className="num">{children}</span>
-          )
+          onOpen && knownIssue ? (
+            <IssueReference id={issueId}>
+              {(ref) => knownIssue(issueId)
+                ? <button ref={ref} className="lnk num" onClick={() => onOpen(issueId)}>{nested}</button>
+                : <span ref={ref} className="num">{children}</span>}
+            </IssueReference>
+          ) : onOpen ? (
+            <button className="lnk num" onClick={() => onOpen(issueId)}>{nested}</button>
+          ) : <span className="num">{children}</span>
         ) : (
           // A malformed id is shown as text: no button, no anchor.
           <>{children}</>

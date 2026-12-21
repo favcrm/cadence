@@ -1,7 +1,7 @@
-import type { AnchorHTMLAttributes, MouseEvent } from "react";
+import type { ComponentPropsWithRef, MouseEvent } from "react";
 import { activateNavigation, useNavigation } from "../../screen-ui/src/navigation";
 
-export type LinkProps = AnchorHTMLAttributes<HTMLAnchorElement> & { href: string; replace?: boolean };
+export type LinkProps = ComponentPropsWithRef<"a"> & { href: string; replace?: boolean };
 
 /**
  * An in-app link: a real `<a href>` (so it can be opened in a new tab or

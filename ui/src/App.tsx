@@ -164,9 +164,8 @@ export default function App() {
 
 // Contextual consumers (search, Home cards, canvas and the archive warning)
 // subscribe independently. Workspace refresh follows actual subscribers.
-function routeIssueScope(route: Route, threadsOn: boolean, milestonesOn: boolean): "none" | "project" | "workspace" {
+function routeIssueScope(route: Route, milestonesOn: boolean): "none" | "project" | "workspace" {
   if (route.screen === "agents") return "workspace";
-  if (route.screen === "threads") return threadsOn ? "workspace" : "none";
   if (route.screen !== "projects" || route.archived) return "none";
   switch (route.section) {
     case "milestones":
@@ -235,7 +234,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const milestonesOn = boardSupports(meta, "milestones");
   const workConversationsOn = boardSupports(meta, "work_conversations");
   const humanThreadsOn = boardSupports(meta, "human_threads");
-  const issueScope = routeIssueScope(route, workConversationsOn || humanThreadsOn, milestonesOn);
+  const issueScope = routeIssueScope(route, milestonesOn);
   const projectsState = useResource(resources.projects);
   const agentsState = useResource(resources.agents);
   const rawOverviewState = useResource(resources.overview);
@@ -299,13 +298,16 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const membershipState = useMaybeResource(screen === "myWork" && myWorkOn && openId ? resources.myWorkIssue(openId) : null);
   const personalWanted = useRef(screen === "myWork" && myWorkOn);
   personalWanted.current = screen === "myWork" && myWorkOn;
+  const [threadTarget, setThreadTarget] = useState<{ id: string; project: string } | null>(null);
   const [personalDrafts] = useState(() => new Map<string, MyWorkDraft>());
   const [, notifyPersonalDrafts] = useState(0);
   useEffect(() => onPrivateSessionReset(() => {
     personalDrafts.clear();
+    setThreadTarget(null);
     setMountedAppSectionQueries([]);
   }), [personalDrafts]);
   useEffect(() => onIssueUnavailable((id) => {
+    setThreadTarget((target) => target?.id === id ? null : target);
     const suffix = `:${id}`;
     let changed = false;
     for (const key of personalDrafts.keys()) {
@@ -1269,6 +1271,8 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           openAgent={openAgent}
           onWikiSearch={(trigger) => headerSearch.current?.openWiki(trigger)}
           openThreadsWork={openThreadsWork}
+          threadDrawerId={detailState?.discarded ? null : openId}
+          onThreadTarget={setThreadTarget}
           hrefFor={hrefFor}
           filterHref={filterHref}
           goRoute={goRoute}
@@ -1332,10 +1336,12 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             const fromDetail = detailState?.data?.id === openId ? detailState.data.project : null;
             const fromDecision = decision && homeNeedIssueId(decision.need) === openId ? decision.need.project : null;
             const fromRow = rowSelection?.id === openId ? rowSelection.project : null;
-            const key = fromDetail ?? fromDecision ?? fromRow
+            const fromThread = screen === "threads" && !detailState?.discarded && threadTarget?.id === openId
+              ? threadTarget.project : null;
+            const key = fromDetail ?? fromDecision ?? (screen === "threads" ? fromThread : fromRow
               ?? personalState?.data?.issues.find((row) => row.id === openId)?.project
               ?? archivedIssuesState.data?.find((card) => card.id === openId)?.project
-              ?? issues.find((card) => card.id === openId)?.project;
+              ?? issues.find((card) => card.id === openId)?.project);
             return {
               href: key ? issuePath(key, openId) : null,
               projectRepos: key ? projects.find((p) => p.key === key)?.repos ?? null : null,

@@ -41,6 +41,7 @@ use crate::issue::{board, context, history, model, project, Pm};
 
 mod agents;
 mod http;
+mod issue_projects;
 mod issue_search;
 mod member_scope;
 mod read_guard;
@@ -918,8 +919,20 @@ pub(super) fn handle(
             }
             Err(e) => send(request, err_response(503, &e.to_string())),
         },
-        "/api/issues" | "/api/issue-search" => match Pm::at(pm_dir) {
+        "/api/issues" | "/api/issue-search" | "/api/issue-projects" => match Pm::at(pm_dir) {
             Ok(pm) => {
+                let ids = if path == "/api/issue-projects" {
+                    let Some(ids) = issue_projects::query(raw_query) else {
+                        send(
+                            request,
+                            err_response(400, "expected 1 to 64 valid id parameters"),
+                        );
+                        return;
+                    };
+                    Some(ids)
+                } else {
+                    None
+                };
                 let search = if path == "/api/issue-search" {
                     let Some(q) = issue_search::query(raw_query) else {
                         send(
@@ -972,6 +985,24 @@ pub(super) fn handle(
                         return;
                     }
                 };
+                if let Some(ids) = ids {
+                    // This projection has no job or agent fields. Re-prove the
+                    // admitted session and its project grants, not job history.
+                    let result = issue_projects::resolve(&pm, &actor, &ids);
+                    match result {
+                        Ok(payload)
+                            if read_admission
+                                .is_some_and(|mut a| a.still_live_before_frame(state_dir)) =>
+                        {
+                            send(request, json_response(payload))
+                        }
+                        _ => send(
+                            request,
+                            err_response(503, "issue project scope is unavailable"),
+                        ),
+                    }
+                    return;
+                }
                 // AOS-274: filter before the slice and the card, so a
                 // restricted project contributes no row or count.
                 let readable = super::project_policy::readable(&pm, &actor);

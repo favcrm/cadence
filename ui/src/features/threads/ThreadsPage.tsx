@@ -35,7 +35,9 @@ import {
   type ThreadsUrlState,
 } from "./threadsView";
 import { ContextPanel, NewGroup, SheetDialog } from "./ThreadsDialogs";
-import { KIND_LABEL, issueProjectMap, rowDescriptor } from "./ThreadsTimelineRows";
+import { KIND_LABEL, rowDescriptor } from "./ThreadsTimelineRows";
+import { ObserveIssue } from "../../ui/IssueReference";
+import { useThreadIssueProjects } from "./useThreadIssueProjects";
 export { EntryRow, MessageRow } from "./ThreadsTimelineRows";
 import {
   clearScopedDraft,
@@ -75,11 +77,15 @@ import "./threads.css";
 export default function ThreadsPage({
   operator,
   onOpenWorkItem,
+  drawerId,
+  onDrawerTarget,
   workConversationsEnabled = true,
   humanThreadsEnabled = true,
 }: {
   operator: boolean;
   onOpenWorkItem?: (id: string) => void;
+  drawerId?: string | null;
+  onDrawerTarget?: (target: { id: string; project: string } | null) => void;
   workConversationsEnabled?: boolean;
   humanThreadsEnabled?: boolean;
 }) {
@@ -91,8 +97,7 @@ export default function ThreadsPage({
   const writeBlock = useWriteBlock(!operator);
   const t = useTranslate();
   const agentsState = useResource(resources.agents);
-  const issuesState = useResource(resources.issues);
-  const issueProjects = useMemo(() => issueProjectMap(issuesState.data ?? []), [issuesState.data]);
+  const { observe, issueProjects } = useThreadIssueProjects(resources.issues, drawerId, onDrawerTarget);
 
   const [list, setList] = useState<{ rows: ConversationRow[] | null; scope: string | null; error: string | null; legacy: boolean }>({
     rows: null,
@@ -748,7 +753,11 @@ export default function ThreadsPage({
       </SheetDialog>
     </section>
   );
-  return <OpenWorkItem.Provider value={onOpenWorkItem ?? null}>{page}</OpenWorkItem.Provider>;
+  return (
+    <OpenWorkItem.Provider value={onOpenWorkItem ?? null}>
+      <ObserveIssue.Provider value={observe}>{page}</ObserveIssue.Provider>
+    </OpenWorkItem.Provider>
+  );
 }
 
 /** `?h=<room>`: an open human room (CAD-1412). */

@@ -67,6 +67,114 @@ fn cad3412_search_filters_private_matches_before_ranking_and_truncation() {
     }
 }
 
+#[test]
+fn cad3427_issue_projects_contract_and_read_scope() {
+    let rig = start(&[]);
+    let _keys = initialize_queue_keyring(&rig);
+    seed(&rig);
+    for (key, prefix, number, archived) in [
+        ("ops", "OPS", 2, false),
+        ("cad", "CAD", 1, false),
+        ("old", "OLD", 1, true),
+    ] {
+        let project = rig.pm.join(key);
+        let id = format!("{prefix}-{number}");
+        let issue = project.join(&id);
+        std::fs::create_dir_all(&issue).unwrap();
+        std::fs::write(
+            project.join("project.yaml"),
+            format!("key: {key}\nprefix: {prefix}\narchived: {archived}\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            issue.join("issue.md"),
+            format!("---\nid: {id}\ntitle: private data\nstatus: backlog\npriority: P2\ncreated: '2026-01-01T00:00:00Z'\n---\n"),
+        )
+        .unwrap();
+    }
+    let member = login(&rig, MEMBER, "member");
+    let owner = login(&rig, OWNER, "owner");
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../ui/tests/fixtures/issue-projects.contract.json"
+    ))
+    .unwrap();
+    let path = format!("/api/issue-projects?{}", fixture["query"].as_str().unwrap());
+    assert_eq!(get(&rig, &member, &path), fixture["response"]);
+
+    // The resolver must read only the requested real files, not a cached
+    // board snapshot; malformed, mismatched, removed and symlinked rows vanish.
+    let issue_file = rig.pm.join("ops/OPS-2/issue.md");
+    let original = std::fs::read_to_string(&issue_file).unwrap();
+    let one = "/api/issue-projects?id=OPS-2";
+    std::fs::write(&issue_file, original.replace("id: OPS-2", "id: OPS-3")).unwrap();
+    assert_eq!(get(&rig, &member, one), json!({"issues": []}));
+    std::fs::write(&issue_file, "not frontmatter").unwrap();
+    assert_eq!(get(&rig, &member, one), json!({"issues": []}));
+    std::fs::remove_file(&issue_file).unwrap();
+    assert_eq!(get(&rig, &member, one), json!({"issues": []}));
+    let external = rig.pm.join("matching-issue.md");
+    std::fs::write(&external, &original).unwrap();
+    std::os::unix::fs::symlink(&external, &issue_file).unwrap();
+    assert_eq!(get(&rig, &member, one), json!({"issues": []}));
+    std::fs::remove_file(&issue_file).unwrap();
+    std::fs::write(&issue_file, original).unwrap();
+    assert_eq!(
+        get(&rig, &member, one),
+        json!({"issues": [{"id": "OPS-2", "project": "ops"}]})
+    );
+
+    let path = "/api/issue-projects?id=SEC-1&id=OLD-1&id=VIS-1&id=MISS-8";
+    assert_eq!(
+        get(&rig, &member, path),
+        json!({"issues": [{"id": "VIS-1", "project": "visible"}]})
+    );
+    assert_eq!(
+        get(&rig, &owner, path),
+        json!({"issues": [
+            {"id": "SEC-1", "project": "secret"},
+            {"id": "VIS-1", "project": "visible"}
+        ]})
+    );
+
+    for query in [
+        "",
+        "?id=",
+        "?id=VIS-0",
+        "?id=vis-1",
+        "?id=VIS-1&project=visible",
+        "?id=VIS-1&",
+        "?id=VIS-1&id",
+        "?id=VIS-1,SEC-1",
+    ] {
+        let path = format!("/api/issue-projects{query}");
+        assert_eq!(raw_get(&rig, &member, &path).0, 400, "{path}");
+    }
+    let longest = format!("{}-1", "A".repeat(62));
+    let path = format!("/api/issue-projects?id={longest}&id=VIS-1");
+    assert_eq!(
+        get(&rig, &member, &path),
+        json!({"issues": [{"id": "VIS-1", "project": "visible"}]})
+    );
+    let path = format!("/api/issue-projects?id=A{longest}");
+    assert_eq!(raw_get(&rig, &member, &path).0, 400);
+    let query = vec!["id=VIS-1"; 64].join("&");
+    assert_eq!(
+        get(&rig, &member, &format!("/api/issue-projects?{query}")),
+        json!({"issues": [{"id": "VIS-1", "project": "visible"}]})
+    );
+    let query = vec!["id=VIS-1"; 65].join("&");
+    assert_eq!(
+        raw_get(&rig, &member, &format!("/api/issue-projects?{query}")).0,
+        400
+    );
+    let search_status = raw_get(&rig, "", "/api/issue-search?q=VIS-1").0;
+    assert_ne!(search_status, 200);
+    assert_eq!(
+        raw_get(&rig, "", "/api/issue-projects?id=VIS-1").0,
+        search_status
+    );
+}
+
 fn send_json(rig: &Rig, method: &str, cookie: &str, path: &str, body: Value) -> (u16, String) {
     let url = format!("http://127.0.0.1:{}{path}", rig.board_port);
     let mut response = match method {

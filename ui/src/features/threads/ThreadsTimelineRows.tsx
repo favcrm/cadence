@@ -2,8 +2,6 @@ import { useCallback, useContext, useRef } from "react";
 import { fmtTime } from "../../lib/fmt";
 import { useTranslate } from "../../lib/locale";
 import Button from "../../ui/Button";
-import Link from "../../ui/Link";
-import { issuePath } from "../issues/model";
 import type { ThreadEntry } from "../home/thread";
 import { IssueRefLink, OpenWorkItem } from "./IssueRefLink";
 import { StageLabel, Turn } from "./ThreadChatParts";
@@ -24,7 +22,7 @@ export const KIND_LABEL: Record<ConversationRow["kind"], string> = {
   unknown: "Unknown sender",
 };
 
-/** Issue id -> project key, from the board's issue cards (the app's join). */
+/** Active, readable projects for the ticket IDs shown in this thread. */
 export type IssueProjects = Map<string, string>;
 /** CAD-2387: the opener and known-id test for issue ids inside a Markdown
  *  turn. It is the refs row's path (OpenWorkItem + issueProjects), so an id
@@ -42,9 +40,6 @@ export function useIssueLinks(issueProjects: IssueProjects): {
   const onOpenIssue = useCallback((id: string) => latest.current.open?.(id), []);
   const knownIssue = useCallback((id: string) => latest.current.open !== null && latest.current.issueProjects.has(id), []);
   return { onOpenIssue: open ? onOpenIssue : undefined, knownIssue };
-}
-export function issueProjectMap(issues: { id: string; project: string }[]): IssueProjects {
-  return new Map(issues.map((i) => [i.id, i.project]));
 }
 
 /** Live members of a group: current subscribers, not removed. */
@@ -110,15 +105,9 @@ export function EntryRow({ entry, issueProjects }: { entry: ThreadEntry; issuePr
       </Turn>
       {refs.length > 0 && (
         <div className="threads-refs">
-          {refs.map((r) => {
-            const project = issueProjects.get(r.id);
-            if (r.kind === "issue") return <IssueRefLink key={`issue:${r.id}`} id={r.id} project={project} />;
-            return project ? (
-              <Link key={`${r.kind}:${r.id}`} href={issuePath(project, r.id)} className="threads-ref">{r.id}</Link>
-            ) : (
-              <span key={`${r.kind}:${r.id}`} className="threads-ref">{`${r.kind}:${r.id}`}</span>
-            );
-          })}
+          {refs.map((r) => (
+            <IssueRefLink key={`${r.kind}:${r.id}`} kind={r.kind} id={r.id} project={issueProjects.get(r.id)} />
+          ))}
         </div>
       )}
     </article>
