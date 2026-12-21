@@ -14,7 +14,7 @@ const ignore = () => {};
  * one set after all mounts/unmounts in a commit, never from render. */
 function useMountedIds() {
   const [key, setKey] = useState("");
-  const observe = useMemo(() => {
+  const { observe, includes } = useMemo(() => {
     const counts = new Map<string, number>();
     let queued = false;
     function publish() {
@@ -25,8 +25,8 @@ function useMountedIds() {
         setKey([...counts.keys()].sort().join(","));
       });
     }
-    return (id: string) => {
-      if (!/^[A-Z][A-Z0-9]{0,15}-(?!0$)[0-9]{1,9}$/.test(id)) return ignore;
+    const observe = (id: string) => {
+      if (id.length > 64 || !/^[A-Z][A-Z0-9]*-(?!0$)[0-9]+$/.test(id)) return ignore;
       const count = counts.get(id) ?? 0;
       counts.set(id, count + 1);
       if (!count) publish();
@@ -36,16 +36,17 @@ function useMountedIds() {
         else { counts.delete(id); publish(); }
       };
     };
+    return { observe, includes: (id: string) => counts.has(id) };
   }, []);
   const ids = useMemo(() => new Set(key ? key.split(",") : []), [key]);
-  return { ids, observe };
+  return { ids, observe, includes };
 }
 
-type Answer = { version: number; ids: Set<string>; projects: Map<string, string> };
+type Answer = { version: number; ids: Set<string>; projects: Map<string, string> | null };
 
 export function useThreadIssueProjects(catalog: Resource<IssueCard[]>) {
-  const { ids, observe } = useMountedIds();
-  const { version, local, fallbackToList } = useIssueCatalog(catalog, ids.size > 0 && privateReadsAllowed());
+  const { ids, observe, includes } = useMountedIds();
+  const { version, getVersion, local, fallbackToList } = useIssueCatalog(catalog, ids.size > 0 && privateReadsAllowed(), includes);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const current = answer?.version === version ? answer : null;
   const borrowed = useMemo(() => {
@@ -63,18 +64,18 @@ export function useThreadIssueProjects(catalog: Resource<IssueCard[]>) {
       setAnswer(null);
       return;
     }
-    if (current?.ids === ids || catalog.observationVersion() !== version) return;
+    if (current?.ids === ids || getVersion() !== version) return;
     const controller = new AbortController();
     const { signal } = controller;
-    const stale = () => signal.aborted || catalog.observationVersion() !== version;
+    const stale = () => signal.aborted || getVersion() !== version;
     const run = async () => {
       // Retain both hits and misses only while mounted in this read epoch.
       const projects = new Map<string, string>();
       const missing: string[] = [];
       for (const id of ids) {
-        const project = current?.projects.get(id);
+        const project = current?.projects?.get(id);
         if (project) projects.set(id, project);
-        else if (!current?.ids.has(id)) missing.push(id);
+        else if (!current?.projects || !current.ids.has(id)) missing.push(id);
       }
       try {
         for (let i = 0; i < missing.length; i += BATCH) {
@@ -97,7 +98,10 @@ export function useThreadIssueProjects(catalog: Resource<IssueCard[]>) {
           fallbackToList();
           return;
         }
-        projects.clear();
+        // Fail closed, but do not turn a transport failure into proven misses.
+        catalog.invalidatePendingSnapshot();
+        setAnswer({ version, ids, projects: null });
+        return;
       }
       if (stale()) return;
       if (missing.length) catalog.invalidatePendingSnapshot();
@@ -105,7 +109,7 @@ export function useThreadIssueProjects(catalog: Resource<IssueCard[]>) {
     };
     void run();
     return () => controller.abort();
-  }, [catalog, version, ids, current, fallbackToList]);
+  }, [catalog, version, getVersion, ids, current, fallbackToList]);
 
   return { observe, issueProjects: borrowed ?? current?.projects ?? empty };
 }

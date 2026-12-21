@@ -99,7 +99,7 @@ export class Resource<T> {
   /** Server answered 501 Not Implemented: do not retry via invalidate/revalidate. */
   private notImplemented = false;
   private readonly listeners = new Set<() => void>();
-  private watchers?: Set<() => void>;
+  private watchers?: Set<(changedId?: string) => void>;
   private observation = 0;
   /** Dependent reads need not restart when an older successful fetch finishes. */
   observationVersion = (): number => this.observation;
@@ -149,15 +149,15 @@ export class Resource<T> {
   };
 
   /** Follow changes without causing fetches or keeping an unused payload alive. */
-  watch = (listener: () => void): (() => void) => {
+  watch = (listener: (changedId?: string) => void): (() => void) => {
     const watchers = this.watchers ??= new Set();
     watchers.add(listener);
     return () => { watchers.delete(listener); };
   };
 
   /** A dependent read can change even if the current payload doesn't contain the affected row. */
-  notifyWatchers(): void {
-    if (this.watchers?.size) this.set({});
+  notifyWatchers(changedId?: string): void {
+    if (this.watchers?.size) this.set({}, false, changedId);
   }
 
   /** An overlapping, newer read won. The pending snapshot is already
@@ -337,11 +337,11 @@ export class Resource<T> {
     this.set({ data: null, status: "loading", error: null, discarded: false, asOf: null, inFlight: false });
   };
 
-  private set(patch: Partial<ResourceState<T>>, superseded = false): void {
+  private set(patch: Partial<ResourceState<T>>, superseded = false, changedId?: string): void {
     if (!superseded) this.observation++;
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
-    if (this.watchers) for (const listener of this.watchers) listener();
+    if (this.watchers) for (const listener of this.watchers) listener(changedId);
   }
 }
 

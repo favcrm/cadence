@@ -101,6 +101,26 @@ fn cad3427_issue_projects_contract_and_read_scope() {
     let path = format!("/api/issue-projects?{}", fixture["query"].as_str().unwrap());
     assert_eq!(get(&rig, &member, &path), fixture["response"]);
 
+    // The resolver must read only the requested real files, not a cached
+    // board snapshot; malformed, mismatched, removed and symlinked rows vanish.
+    let issue_file = rig.pm.join("ops/OPS-2/issue.md");
+    let original = std::fs::read_to_string(&issue_file).unwrap();
+    let one = "/api/issue-projects?id=OPS-2";
+    std::fs::write(&issue_file, original.replace("id: OPS-2", "id: OPS-3")).unwrap();
+    assert_eq!(get(&rig, &member, one), json!({"issues": []}));
+    std::fs::write(&issue_file, "not frontmatter").unwrap();
+    assert_eq!(get(&rig, &member, one), json!({"issues": []}));
+    std::fs::remove_file(&issue_file).unwrap();
+    assert_eq!(get(&rig, &member, one), json!({"issues": []}));
+    std::os::unix::fs::symlink(rig.pm.join("cad/CAD-1/issue.md"), &issue_file).unwrap();
+    assert_eq!(get(&rig, &member, one), json!({"issues": []}));
+    std::fs::remove_file(&issue_file).unwrap();
+    std::fs::write(&issue_file, original).unwrap();
+    assert_eq!(
+        get(&rig, &member, one),
+        json!({"issues": [{"id": "OPS-2", "project": "ops"}]})
+    );
+
     let path = "/api/issue-projects?id=SEC-1&id=OLD-1&id=VIS-1&id=MISS-8";
     assert_eq!(
         get(&rig, &member, path),
@@ -127,6 +147,14 @@ fn cad3427_issue_projects_contract_and_read_scope() {
         let path = format!("/api/issue-projects{query}");
         assert_eq!(raw_get(&rig, &member, &path).0, 400, "{path}");
     }
+    let longest = format!("{}-1", "A".repeat(62));
+    let path = format!("/api/issue-projects?id={longest}&id=VIS-1");
+    assert_eq!(
+        get(&rig, &member, &path),
+        json!({"issues": [{"id": "VIS-1", "project": "visible"}]})
+    );
+    let path = format!("/api/issue-projects?id=A{longest}");
+    assert_eq!(raw_get(&rig, &member, &path).0, 400);
     let query = vec!["id=VIS-1"; 64].join("&");
     assert_eq!(
         get(&rig, &member, &format!("/api/issue-projects?{query}")),

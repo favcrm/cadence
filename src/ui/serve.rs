@@ -985,6 +985,38 @@ pub(super) fn handle(
                         return;
                     }
                 };
+                if let Some(ids) = ids {
+                    let result = if actor == "operator" {
+                        (|| {
+                            let readable = issue_projects::active_readable(&pm, &actor)?;
+                            let result = issue_projects::resolve(&pm, &readable, &ids)?;
+                            if issue_projects::active_readable(&pm, &actor)? != readable {
+                                return Err(Error::rejected("project read scope changed"));
+                            }
+                            Ok(result)
+                        })()
+                    } else {
+                        let Some(admission) = read_admission.as_ref() else {
+                            send(request, err_response(503, "read admission is missing"));
+                            return;
+                        };
+                        member_scope::readable_issue_projects(
+                            state_dir,
+                            &pm,
+                            &actor,
+                            &admission.relay_proof(),
+                            &ids,
+                        )
+                    };
+                    match result {
+                        Ok(payload) => send(request, json_response(payload)),
+                        Err(_) => send(
+                            request,
+                            err_response(503, "issue project scope is unavailable"),
+                        ),
+                    }
+                    return;
+                }
                 // AOS-274: filter before the slice and the card, so a
                 // restricted project contributes no row or count.
                 let readable = super::project_policy::readable(&pm, &actor);
@@ -1000,7 +1032,7 @@ pub(super) fn handle(
                         return;
                     }
                 };
-                if search.is_some() || ids.is_some() {
+                if let Some(q) = search {
                     let views = if actor == "operator" {
                         read_model::get(state_dir, pm_dir).search_views(&pm, None)
                     } else {
@@ -1028,12 +1060,7 @@ pub(super) fn handle(
                         readable.contains(&v.issue.project)
                             && !archived_keys.contains(&v.issue.project)
                     });
-                    let payload = if let Some(ids) = ids {
-                        issue_projects::resolve(selected, &ids)
-                    } else {
-                        issue_search::search(selected, search.as_deref().unwrap())
-                    };
-                    send(request, json_response(payload));
+                    send(request, json_response(issue_search::search(selected, &q)));
                     return;
                 }
                 // Active project boards slice the same authorized view as the

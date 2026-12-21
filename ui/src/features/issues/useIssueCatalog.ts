@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { Resource } from "../../lib/cacheCore";
 import type { IssueCard } from "../../lib/types";
 
@@ -7,11 +7,28 @@ const noSnapshot = () => null;
 
 /** Borrow only a live, settled workspace list. A scoped read watches invalidations
  * without itself fetching or retaining the list, except on pre-route boards. */
-export function useIssueCatalog(catalog: Resource<IssueCard[]>, active: boolean) {
+export function useIssueCatalog(catalog: Resource<IssueCard[]>, active: boolean, includes?: (id: string) => boolean) {
   const [legacy, setLegacy] = useState(false);
+  // Search depends on every change. A set of known IDs also watches all
+  // scope changes, but an unrelated row cannot supersede its pending proof.
+  const observer = useMemo(() => {
+    if (!includes) return catalog;
+    let revision = catalog.observationVersion();
+    return {
+      observationVersion: () => revision,
+      watch(listener: () => void) {
+        revision = catalog.observationVersion();
+        return catalog.watch((id) => {
+          if (id !== undefined && !includes(id)) return;
+          revision = catalog.observationVersion();
+          listener();
+        });
+      },
+    };
+  }, [catalog, includes]);
   const version = useSyncExternalStore(
-    active && !legacy ? catalog.watch : unsubscribe,
-    active && !legacy ? catalog.observationVersion : noSnapshot,
+    active && !legacy ? observer.watch : unsubscribe,
+    active && !legacy ? observer.observationVersion : noSnapshot,
   );
   const snapshot = useSyncExternalStore(
     active && legacy ? catalog.subscribe : unsubscribe,
@@ -30,5 +47,5 @@ export function useIssueCatalog(catalog: Resource<IssueCard[]>, active: boolean)
     else if (legacy && !pending && !local && !snapshot?.inFlight && !snapshot?.error) void catalog.revalidate();
   }, [active, legacy, catalog, local, pending, snapshot]);
   const listFailed = legacy && !snapshot?.inFlight && !!snapshot?.error;
-  return { version: pending || local ? null : version, local, listFailed, fallbackToList };
+  return { version: pending || local ? null : version, getVersion: observer.observationVersion, local, listFailed, fallbackToList };
 }

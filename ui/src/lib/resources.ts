@@ -636,7 +636,7 @@ export function applyIssueCollectionChange(change: IssueCollectionChange): void 
     const { data } = resource.get();
     if (data === null) {
       if (!removes && resource.observed()) void resource.invalidate();
-      else if (project === null) resource.notifyWatchers();
+      else if (project === null) resource.notifyWatchers(id);
       return;
     }
     const index = data.findIndex((card) => card.id === id);
@@ -645,7 +645,7 @@ export function applyIssueCollectionChange(change: IssueCollectionChange): void 
         const next = data.slice();
         next.splice(index, 1);
         resource.mutate(() => next);
-      } else if (project === null) resource.notifyWatchers();
+      } else if (project === null) resource.notifyWatchers(id);
     } else if (index !== -1) {
       if (data[index] !== change.card) {
         const next = data.slice();

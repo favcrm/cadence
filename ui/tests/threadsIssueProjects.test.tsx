@@ -5,7 +5,7 @@ declare function require<T>(name: string): T;
 installHostedDom("http://localhost/threads");
 const React = require<typeof import("react")>("react");
 const { createRoot } = require<typeof import("react-dom/client")>("react-dom/client");
-const { Resource } = require<typeof import("../src/lib/cache")>("../src/lib/cache");
+const { resources, applyIssueCollectionChange } = require<typeof import("../src/lib/resources")>("../src/lib/resources");
 const { ObserveIssue } = require<typeof import("../src/ui/IssueReference")>("../src/ui/IssueReference");
 const { EntryRow } = require<typeof import("../src/features/threads/ThreadsTimelineRows")>("../src/features/threads/ThreadsTimelineRows");
 const { OpenWorkItem } = require<typeof import("../src/features/threads/IssueRefLink")>("../src/features/threads/IssueRefLink");
@@ -19,16 +19,17 @@ let response: (ids: string[]) => Promise<Response> = async (ids) => Response.jso
 });
 globalThis.fetch = async (path) => {
   const url = new URL(String(path), location.href);
+  if (url.pathname === "/api/issues") {
+    lists++;
+    return Response.json({ issues: [{ id: "CAD-1", project: "cached" }] });
+  }
   assertEqual(url.pathname, "/api/issue-projects", "only scoped reads");
   const ids = url.searchParams.getAll("id");
   batches.push(ids);
   return response(ids);
 };
 let lists = 0;
-const catalog = new Resource<IssueCard[]>(async () => {
-  lists++;
-  return [{ id: "CAD-1", project: "cached" } as IssueCard];
-}, { discardWhenUnused: true });
+const catalog = resources.issues;
 const opened: string[] = [];
 function Conversation({ text, refs }: { text: string; refs: string[] }) {
   const { observe, issueProjects } = useThreadIssueProjects(catalog);
@@ -63,6 +64,20 @@ async function run() {
   await render("CAD-1 SEC-1 [other](issue:OPS-2) NEW-1", ["CAD-1"]);
   assertEqual(batches[1]?.join(), "NEW-1", "appending a turn reuses hits and misses");
   assertEqual(button(), original, "an added reference does not remount known links");
+  original.focus();
+  await React.act(async () => {
+    applyIssueCollectionChange({ type: "upsert", card: { id: "XYZ-9", project: "xyz" } as IssueCard });
+    applyIssueCollectionChange({ type: "delete", id: "XYZ-9" });
+  });
+  assertEqual(document.activeElement, original, "an unrelated edit or tombstone preserves focus");
+  assertEqual(batches.length, 2, "unrelated events do not refetch links");
+  response = async () => Response.json({}, { status: 503 });
+  await render("CAD-1", ["CAD-1", "EXTRA-2"]);
+  assertCondition(!button() && !link(), "failed incremental read closes links");
+  assertEqual(batches.length, 3, "no immediate retry loop");
+  response = async () => Response.json({ issues: [{ id: "CAD-1", project: "recovered" }] });
+  await render("CAD-1", ["CAD-1"]);
+  assertEqual(link(), "/projects/recovered/issues/CAD-1", "removing a related ticket retries an unproven answer");
 
   // The test runtime supports withResolvers ahead of the UI's TypeScript lib.
   const Deferred = Promise as unknown as {
@@ -70,7 +85,10 @@ async function run() {
   };
   const pending = Deferred.withResolvers<Response>();
   response = () => pending.promise;
-  await React.act(async () => catalog.markInvalid());
+  await React.act(async () => applyIssueCollectionChange({ type: "delete", id: "CAD-1" }));
+  const whilePending = batches.length;
+  await React.act(async () => applyIssueCollectionChange({ type: "delete", id: "OTHER-1" }));
+  assertEqual(batches.length, whilePending, "unrelated change does not interrupt pending lookup");
   assertCondition(!link() && !button(), "invalidated grants hide links before refresh");
   response = async () => Response.json({}, { status: 403 });
   await React.act(async () => catalog.markInvalid());
@@ -109,6 +127,38 @@ async function run() {
     assertCondition(!catalog.observed(), "empty conversation releases legacy list");
   }
   assertEqual(lists, 3, "one borrowed read and one per legacy capability miss");
+
+  // Bound traffic rather than wall time. Put one target at the very end of
+  // each live catalog to exercise the worst case for the borrowed-list scan.
+  for (const size of [1_000, 10_000, 50_000]) {
+    const cards = Array.from({ length: size }, (_, i) => ({ id: `LAB-${i + 1}`, project: "lab" } as IssueCard));
+    const refs = [cards[size - 1].id, cards[size / 2].id, "LAB-1"];
+    const index = new Map(cards.map((card) => [card.id, card]));
+    response = async (ids) => Response.json({ issues: ids.map((id) => index.get(id)) });
+    const beforeLists = lists;
+    const beforeBatches = batches.length;
+    await render(`Catalog size ${size}`);
+    assertEqual(batches.length, beforeBatches, `no request with zero references at ${size}`);
+    await render("", refs);
+    assertEqual(batches.length, beforeBatches + 1, `one scoped read at ${size}`);
+    assertEqual(batches[beforeBatches].join(), [...refs].sort().join(), `only three IDs at ${size}`);
+    assertEqual(host.querySelectorAll("a.threads-ref").length, 3, `three links at ${size}`);
+    assertEqual(lists, beforeLists, `no cold workspace list at ${size}`);
+    await render("");
+    catalog.write(() => cards);
+    const release = catalog.subscribe(() => {});
+    await render(`Live catalog size ${size}`);
+    await render("", refs);
+    assertEqual(link(), `/projects/lab/issues/LAB-${size}`, `last card resolved from ${size}`);
+    assertEqual(batches.length, beforeBatches + 1, `no lookup while borrowing ${size}`);
+    assertEqual(lists, beforeLists, `no reload while borrowing ${size}`);
+    await render("");
+    release();
+  }
+  const longest = `${"A".repeat(62)}-1`;
+  response = async (ids) => Response.json({ issues: ids.map((id) => ({ id, project: "lab" })) });
+  await render("", [longest, `A${longest}`, "LAB-1234567890"]);
+  assertEqual(batches.at(-1)?.join(), `${longest},LAB-1234567890`, "accept 64 ASCII characters but not 65");
   await React.act(async () => root.unmount());
 }
 void run();
