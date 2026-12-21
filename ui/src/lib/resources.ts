@@ -266,6 +266,15 @@ export function onIssueUnavailable(listener: (id: string) => void): () => void {
 }
 
 function retirePersonalIssue(id: string): void {
+  // A current detail denial may be the first signal that project access changed.
+  // Retire affected lists before a late read or a header selection can use them.
+  cache.forEachResource<IssueCard[]>("issues", (list, project) => {
+    const { data, inFlight } = list.get();
+    if (inFlight || data?.some((card) => card.id === id)) {
+      list.reset();
+      if (list.observed()) void list.refresh();
+    } else if (project === null) list.notifyWatchers();
+  });
   abortMyWorkRead();
   resources.myWork.pause();
   resources.myWork.mutate((body) => ({ ...body, issues: body.issues.filter((row) => row.id !== id) }));
@@ -627,6 +636,7 @@ export function applyIssueCollectionChange(change: IssueCollectionChange): void 
     const { data } = resource.get();
     if (data === null) {
       if (!removes && resource.observed()) void resource.invalidate();
+      else if (project === null) resource.notifyWatchers();
       return;
     }
     const index = data.findIndex((card) => card.id === id);
@@ -635,7 +645,7 @@ export function applyIssueCollectionChange(change: IssueCollectionChange): void 
         const next = data.slice();
         next.splice(index, 1);
         resource.mutate(() => next);
-      }
+      } else if (project === null) resource.notifyWatchers();
     } else if (index !== -1) {
       if (data[index] !== change.card) {
         const next = data.slice();
@@ -644,6 +654,9 @@ export function applyIssueCollectionChange(change: IssueCollectionChange): void 
       }
     } else {
       resource.mutate((rows) => [...rows, change.card]);
+      // Native and hosted lists use different tie orders. An appended row
+      // is usable for display but not for ranking until the next list read.
+      if (project === null) resource.markInvalid();
     }
   });
 }

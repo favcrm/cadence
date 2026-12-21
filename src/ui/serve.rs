@@ -41,6 +41,7 @@ use crate::issue::{board, context, history, model, project, Pm};
 
 mod agents;
 mod http;
+mod issue_search;
 mod member_scope;
 mod read_guard;
 #[cfg(test)]
@@ -917,8 +918,20 @@ pub(super) fn handle(
             }
             Err(e) => send(request, err_response(503, &e.to_string())),
         },
-        "/api/issues" => match Pm::at(pm_dir) {
+        "/api/issues" | "/api/issue-search" => match Pm::at(pm_dir) {
             Ok(pm) => {
+                let search = if path == "/api/issue-search" {
+                    let Some(q) = issue_search::query(raw_query) else {
+                        send(
+                            request,
+                            err_response(400, "expected one non-empty q of at most 256 characters"),
+                        );
+                        return;
+                    };
+                    Some(q)
+                } else {
+                    None
+                };
                 let filter = query("project");
                 if let Some(p) = &filter {
                     if !model::valid_key(p) {
@@ -974,6 +987,37 @@ pub(super) fn handle(
                         return;
                     }
                 };
+                if let Some(q) = search {
+                    let views = if actor == "operator" {
+                        read_model::get(state_dir, pm_dir).search_views(&pm, None)
+                    } else {
+                        let Some(admission) = read_admission.as_ref() else {
+                            send(request, err_response(503, "read admission is missing"));
+                            return;
+                        };
+                        match member_scope::readable_search_views(
+                            state_dir,
+                            &pm,
+                            &actor,
+                            &admission.relay_proof(),
+                        ) {
+                            Ok(views) => views,
+                            Err(_) => {
+                                send(
+                                    request,
+                                    err_response(503, "member read scope is unavailable"),
+                                );
+                                return;
+                            }
+                        }
+                    };
+                    let selected = views.iter().filter(|v| {
+                        readable.contains(&v.issue.project)
+                            && !archived_keys.contains(&v.issue.project)
+                    });
+                    send(request, json_response(issue_search::search(selected, &q)));
+                    return;
+                }
                 // Active project boards slice the same authorized view as the
                 // workspace board. Deriving from one project first loses
                 // cross-project blockers, parents, and children.

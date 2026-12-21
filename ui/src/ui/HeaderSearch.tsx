@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { wiki } from "../features/wiki/api";
 import { hitKind, type SearchHit } from "../features/wiki/search";
@@ -11,13 +11,11 @@ import { navigate } from "../lib/useLocation";
 import type { Route } from "../lib/router";
 import type { IssueCard } from "../lib/types";
 import type { Resource } from "../lib/cacheCore";
-import { useMaybeResource } from "../lib/useResource";
+import { SEARCH_LIMIT as LIMIT, useIssueSearch, type IssueSearchHit } from "../features/issues/useIssueSearch";
 import Link from "./Link";
 import { IconClose, IconSearch } from "./icons";
 import { useTranslate } from "../lib/locale";
 
-/** Results shown per group; the list discloses when it is cut. */
-const LIMIT = 8;
 /** Quiet time before a Knowledge query, so typing does not query per key. */
 const DEBOUNCE_MS = 250;
 
@@ -40,33 +38,8 @@ interface Row {
   snippet?: string;
 }
 
-/** Rank card-field matches while preserving their original order within a rank. */
-function rankIssues(issues: IssueCard[], query: string): { matches: IssueCard[]; ambiguous: boolean; compactQuery: boolean } {
-  const q = query.trim().toLowerCase();
-  if (!q) return { matches: [], ambiguous: false, compactQuery: false };
-  const separated = /^([a-z][a-z0-9]{0,15})(?:[\t\n\v\f\r ]+|[\t\n\v\f\r ]*[-\u2010-\u2014][\t\n\v\f\r ]*)([0-9]{1,9})$/.exec(q);
-  const candidate = separated ? `${separated[1]}-${separated[2]}` : null;
-  const compact = /^[a-z][a-z0-9]*[0-9]$/.test(q);
-  const scored: [number, IssueCard][] = [];
-  let compactExact = 0;
-  for (const card of issues) {
-    const id = card.id.toLowerCase();
-    const compactId = compact ? id.replace("-", "") : "";
-    if (compact && compactId === q) compactExact++;
-    let rank = 0;
-    if (id === q) rank = 1;
-    else if (id === candidate || (compact && compactId === q)) rank = 2;
-    else if (id.startsWith(q) || (candidate !== null && id.startsWith(candidate)) || (compact && compactId.startsWith(q))) rank = 3;
-    else if (card.title.toLowerCase().includes(q)) rank = 4;
-    else if ([card.owner ?? "", ...(card.tags ?? [])].join(" ").toLowerCase().includes(q)) rank = 5;
-    if (rank) scored.push([rank, card]);
-  }
-  return { matches: scored.sort((a, b) => a[0] - b[0]).map(([, card]) => card), ambiguous: compactExact > 1, compactQuery: compact };
-}
-
-/** The card's real status and type, so finished, dropped and container work reads as itself. */
-function issueMeta(card: IssueCard, t: (english: string) => string): string {
-  const parts = [card.project, t(card.status), card.container ? t("container") : null, card.work?.type ? t(card.work.type) : null];
+function issueMeta(card: IssueSearchHit, t: (english: string) => string): string {
+  const parts = [card.project, t(card.status), card.container ? t("container") : null, card.type ? t(card.type) : null];
   return parts.filter(Boolean).join(" · ");
 }
 export interface HeaderSearchHandle {
@@ -78,7 +51,7 @@ export function searchShortcutHint(): string {
 }
 
 /**
- * Workspace-wide search over loaded issue cards and the existing Wiki search.
+ * Workspace-wide issue and Wiki search.
  * Each group keeps its own loading, error and empty state.
  */
 export default function HeaderSearch({
@@ -112,11 +85,8 @@ export default function HeaderSearch({
   const requestRef = useRef(0);
   const trimmed = query.trim();
   const discovery = useWikiDiscovery(trimmed, open && inWikiMode, DEBOUNCE_MS);
-  const searchIssues = open && !inWikiMode;
-  const issues = useMaybeResource(searchIssues ? issueCatalog : null) ?? issueCatalog.get();
-  useEffect(() => {
-    if (searchIssues) void issueCatalog.revalidate();
-  }, [issueCatalog, searchIssues]);
+  const { result, loading, failed } = useIssueSearch(issueCatalog, open && !inWikiMode ? trimmed : "");
+  const { issues: issueShown, ambiguous } = result;
 
   const openSearch = useCallback((trigger?: HTMLElement) => {
     invokedByRef.current = trigger ?? triggerRef.current;
@@ -200,11 +170,6 @@ export default function HeaderSearch({
     return () => window.clearTimeout(timer);
   }, [open, trimmed, noWiki, inWikiMode]);
 
-  const { matches: issueMatches, ambiguous, compactQuery } = useMemo(
-    () => rankIssues(inWikiMode ? [] : issues.data ?? [], trimmed),
-    [inWikiMode, issues.data, trimmed],
-  );
-  const issueShown = issueMatches.slice(0, LIMIT);
   const knowledge = noWiki || inWikiMode
     ? { status: "idle" as const }
     : wikiState.key === trimmed
@@ -236,7 +201,8 @@ export default function HeaderSearch({
   })) : [];
   const rows = inWikiMode ? discoveryRows : [...issueRows, ...hitRows];
 
-  const requiresExplicit = !inWikiMode && (ambiguous || (compactQuery && issues.data === null && issues.status !== "failed"));
+  // Don't implicitly open a Wiki hit while a higher-priority issue may still arrive.
+  const requiresExplicit = ambiguous || loading;
   const selected = selection && (!requiresExplicit || selection.explicit) ? selection : null;
   const defaultActive = rows.length > 0 && !requiresExplicit ? 0 : -1;
   const active = selected ? rows.findIndex((row) => row.href === selected.href) : defaultActive;
@@ -292,7 +258,7 @@ export default function HeaderSearch({
     }
   };
 
-  const truncated = issueMatches.length > LIMIT || hitCount > LIMIT;
+  const truncated = result.more || hitCount > LIMIT;
 
   return (
     <>
@@ -392,23 +358,14 @@ export default function HeaderSearch({
                 <section aria-labelledby="header-search-issues-h">
                   <h3 id="header-search-issues-h" className="slabel">{t("Issues")}</h3>
                   {ambiguous && <p className="text-label text-ink-400">{t("More than one issue matches this ID. Select a result or type the ID with its hyphen.")}</p>}
-                  {issues.status === "failed" && issues.data === null ? (
-                    <p className="text-label text-fail" role="alert">{issues.error ? fill(t("Issues could not load: {error}"), { error: issues.error }) : t("Issues could not load.")}</p>
-                  ) : issues.data === null ? (
+                  {failed ? (
+                    <p className="text-label text-fail" role="alert">{t("Issues could not load.")}</p>
+                  ) : loading ? (
                     <p className="text-label text-ink-400">{t("Loading issues…")}</p>
+                  ) : issueRows.length === 0 ? (
+                    <p className="text-label text-ink-400">{fill(t("No issues match “{q}”."), { q: trimmed })}</p>
                   ) : (
-                    <>
-                      {issues.error !== null && (
-                        <p className="text-label text-fail" role="alert">
-                          {fill(t("Issue list could not refresh: {error}. Matches below come from the last loaded list."), { error: issues.error })}
-                        </p>
-                      )}
-                      {issueMatches.length === 0 ? (
-                        <p className="text-label text-ink-400">{fill(t("No issues match “{q}”."), { q: trimmed })}</p>
-                      ) : (
-                        <ResultList rows={issueRows} offset={0} active={active} onHover={hoverRow} onFocus={setActive} onPick={choose} />
-                      )}
-                    </>
+                    <ResultList rows={issueRows} offset={0} active={active} onHover={hoverRow} onFocus={setActive} onPick={choose} />
                   )}
                 </section>
 

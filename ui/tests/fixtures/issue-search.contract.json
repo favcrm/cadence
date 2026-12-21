@@ -1,0 +1,17 @@
+{
+  "query": "cad42",
+  "response": {
+    "issues": [
+      {
+        "id": "CAD-42",
+        "project": "cadence",
+        "title": "Verify ticket",
+        "status": "doing",
+        "container": false,
+        "type": "task"
+      }
+    ],
+    "more": false,
+    "ambiguous": false
+  }
+}

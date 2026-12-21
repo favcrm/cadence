@@ -8,6 +8,9 @@ import { applyIssueCollectionChange, cache, noteRelationChange, resources, type 
 import { buildChanged, serverBuild, subscribeSse, UI_BUILD } from "./sse";
 import type { Agent, AgentsPayload, IssueCard, IssueDetail, LinkRef } from "./types";
 
+// Give boot or scope reconciliation at most one interactive response interval.
+const SEARCH_RECONCILE_MS = 100;
+
 // A linked target can move or change title without changing the source card.
 // Expand a burst once, only for open details and only from the original events.
 function expandIssueChanges(pending: Set<string>) {
@@ -46,10 +49,74 @@ export function useBoardLiveUpdates(
 ): RefObject<{ healthy: () => boolean } | null> {
   const liveUpdates = useRef<LiveUpdates | null>(null);
   useEffect(() => {
+    const { issues, projects } = resources;
+    // Give the initial stream a chance to establish its baseline before
+    // starting a lookup. An unavailable feed must never block direct search.
+    let releaseTimer: ReturnType<typeof setTimeout> | undefined;
+    const release = () => {
+      clearTimeout(releaseTimer);
+      releaseTimer = undefined;
+      issues.setBatchPending(false);
+    };
+    issues.setBatchPending(true);
+    const releaseUnconfirmed = () => {
+      issues.markInvalid();
+      release();
+    };
+    releaseTimer = setTimeout(releaseUnconfirmed, SEARCH_RECONCILE_MS);
+
+    // A hosted issues+projects frame already revalidates the catalog. Native
+    // aggregates can change membership alone, including empty -> restored.
+    let previous = projects.get().data;
+    let scopePending = false;
+    let projectOnly = false;
+    let queued = false;
+    let uncertain = !!projects.get().error;
+    const stopScope = projects.watch(() => {
+      const { data, error, inFlight } = projects.get();
+      if (inFlight) return;
+      const prior = previous;
+      previous = error ? null : data;
+      // Even a combined frame uses independent snapshots. A later membership
+      // change invalidates ranking, but must not download the full list again.
+      if (error || !data || uncertain || (!prior && scopePending)) {
+        issues.markInvalid();
+      } else if (prior && prior !== data) {
+        const keys = new Set(data.map((project) => project.key));
+        if (keys.size !== prior.length || prior.some((project) => !keys.has(project.key))) {
+          issues.markInvalid();
+        }
+      } else if (!prior) {
+        const keys = new Set(data.map((project) => project.key));
+        if (issues.get().data?.some((row) => !keys.has(row.project))) issues.markInvalid();
+      }
+      uncertain = !!error || !data;
+      if (scopePending && !queued) release();
+      scopePending = false;
+      projectOnly = false;
+    });
     const updates = new LiveUpdates({
       resync: reconcile,
       expandIssueChanges,
       onDegraded: setPartialUpdates,
+      onIssueBatch: (keys) => {
+        queued = keys === null;
+        if (!keys) {
+          clearTimeout(releaseTimer);
+          issues.setBatchPending(true);
+          return;
+        }
+        if (keys.has("projects")) {
+          scopePending = projects.get().inFlight;
+          projectOnly = !keys.has("issues");
+          if (!keys.has("issues") && !scopePending) issues.markInvalid();
+        }
+        if (scopePending && projectOnly && !keys.has("issues")) {
+          // A fast metadata-only update retains the warm list. If scope is
+          // slow, use the independently authorized endpoint instead.
+          releaseTimer = setTimeout(releaseUnconfirmed, SEARCH_RECONCILE_MS);
+        } else release();
+      },
       invalidate: (key) => {
         // Main refetches the lane store when a frame names issue, agents,
         // or jobs. Entity patches queue that through LiveUpdates; legacy
@@ -121,8 +188,17 @@ export function useBoardLiveUpdates(
         updates.event(event);
         setStreamHealthy(updates.healthy());
       },
-      onOpen: updates.opened,
-      onError: () => {
+      onOpen: () => {
+        issues.streamConnected = true;
+        updates.opened();
+        release();
+      },
+      onError: (state) => {
+        // A revoked project grant can close the stream without an issue frame.
+        if (state === "reconnecting") {
+          issues.streamConnected = false;
+          releaseUnconfirmed();
+        }
         updates.failed();
         setStreamHealthy(false);
       },
@@ -133,6 +209,9 @@ export function useBoardLiveUpdates(
     });
     return () => {
       updates.close();
+      stopScope();
+      issues.streamConnected = false;
+      release();
       sub.close();
       if (liveUpdates.current === updates) liveUpdates.current = null;
       setStreamHealthy(false);

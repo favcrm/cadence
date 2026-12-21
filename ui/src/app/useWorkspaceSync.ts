@@ -115,8 +115,9 @@ export function useWorkspaceSync({
     void resources.projects.refresh();
     // Refresh visible lists, including independently mounted consumers. Unlike
     // invalidation, explicit refresh joins a request that's already in flight.
-    cache.forEachResource("issues", (list) => {
+    cache.forEachResource("issues", (list, project) => {
       if (list.observed()) void list.refresh();
+      else if (project === null && force) list.markInvalid();
     });
     void resources.agents.refresh();
     // A remounted boot effect can follow the route's settled Overview read.
@@ -207,7 +208,14 @@ export function useWorkspaceSync({
       // Initial mount already kicked off fresh reads for boot resources (`health`,
       // `projects`, `issues`, `agents`, `document-types`, `master`). When SSE
       // opens within 5s of mount, skip the duplicate post-open refetch wave.
-      if (Date.now() - bootedAtRef.current < 5000) return;
+      if (Date.now() - bootedAtRef.current < 5000) {
+        // The stream starts at its current baseline, not at the boot GET.
+        // Don't download the list twice; search uses scoped reads until a
+        // post-subscription list replaces that unconfirmed snapshot. The
+        // same gap applies to active queries with no mounted list.
+        resources.issues.markInvalid();
+        return;
+      }
     }
     // A GET begun before subscription can still be in flight. Invalidate
     // before refresh so it schedules one trailing post-subscription read;

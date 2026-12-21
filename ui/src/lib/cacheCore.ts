@@ -99,6 +99,21 @@ export class Resource<T> {
   /** Server answered 501 Not Implemented: do not retry via invalidate/revalidate. */
   private notImplemented = false;
   private readonly listeners = new Set<() => void>();
+  private watchers?: Set<() => void>;
+  private observation = 0;
+  /** Dependent reads need not restart when an older successful fetch finishes. */
+  observationVersion = (): number => this.observation;
+  /** Only a subscribed live feed can keep a borrowed snapshot current. */
+  streamConnected = false;
+  private batching = false;
+  get batchPending(): boolean { return this.batching; }
+
+  /** Hide dependent results immediately, but wait for the coalesced refresh. */
+  setBatchPending(pending: boolean): void {
+    if (this.batching === pending) return;
+    this.batching = pending;
+    if (this.observed() || this.watchers?.size) this.set({});
+  }
   private readonly fetcher: () => Promise<T>;
   private readonly isEmpty: (data: T) => boolean;
   private readonly freshMs: number;
@@ -121,8 +136,9 @@ export class Resource<T> {
   get = (): ResourceState<T> => this.state;
 
   /** Imperative actions must not act on an invalidated or superseded answer. */
-  settledData(): T | null {
-    return !this.invalid && !this.state.inFlight && this.state.status === "ok" ? this.state.data : null;
+  settledData(includeEmpty = false): T | null {
+    if (this.invalid || this.state.inFlight || this.state.error !== null) return null;
+    return this.state.status === "ok" || (includeEmpty && this.state.status === "empty") ? this.state.data : null;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -131,6 +147,24 @@ export class Resource<T> {
       if (this.listeners.delete(listener) && this.discardWhenUnused && !this.observed()) this.reset();
     };
   };
+
+  /** Follow changes without causing fetches or keeping an unused payload alive. */
+  watch = (listener: () => void): (() => void) => {
+    const watchers = this.watchers ??= new Set();
+    watchers.add(listener);
+    return () => { watchers.delete(listener); };
+  };
+
+  /** A dependent read can change even if the current payload doesn't contain the affected row. */
+  notifyWatchers(): void {
+    if (this.watchers?.size) this.set({});
+  }
+
+  /** An overlapping, newer read won. The pending snapshot is already
+   * ineligible; keep it so on settlement without interrupting that reader. */
+  invalidatePendingSnapshot(): void {
+    if (this.state.inFlight) this.invalid = true;
+  }
 
   /** Whether any component is subscribed. */
   observed = (): boolean => this.listeners.size > 0;
@@ -170,7 +204,7 @@ export class Resource<T> {
           error: null,
           discarded: false,
           asOf: this.now(),
-        });
+        }, this.invalid);
       },
       (e: unknown) => {
         if (epoch !== this.epoch) return;
@@ -197,7 +231,7 @@ export class Resource<T> {
         // Any number of invalidations during flight → one more request.
         void this.refresh();
       } else {
-        this.set({ inFlight: false });
+        this.set({ inFlight: false }, this.invalid && this.state.error === null);
       }
     });
     return this.inflight;
@@ -213,6 +247,9 @@ export class Resource<T> {
       return;
     }
     this.invalid = true;
+    // Subscribers that derive eligibility from settledData need a new
+    // snapshot even when no passive watcher is mounted.
+    if (this.observed() || this.watchers?.size) this.set({});
   };
 
   /**
@@ -224,6 +261,7 @@ export class Resource<T> {
     if (this.notImplemented) return Promise.resolve();
     if (this.inflight) {
       this.trailing = true;
+      this.notifyWatchers();
       return this.inflight;
     }
     return this.refresh();
@@ -299,9 +337,11 @@ export class Resource<T> {
     this.set({ data: null, status: "loading", error: null, discarded: false, asOf: null, inFlight: false });
   };
 
-  private set(patch: Partial<ResourceState<T>>): void {
+  private set(patch: Partial<ResourceState<T>>, superseded = false): void {
+    if (!superseded) this.observation++;
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
+    if (this.watchers) for (const listener of this.watchers) listener();
   }
 }
 

@@ -104,6 +104,16 @@ pub(in crate::ui) fn readable_job_state(
     actor: &str,
     proof: &operator::ReadRelayProof,
 ) -> Result<MemberJobState> {
+    readable_job_state_with_bindings(state_dir, pm, actor, proof, true)
+}
+
+fn readable_job_state_with_bindings(
+    state_dir: &Path,
+    pm: &Pm,
+    actor: &str,
+    proof: &operator::ReadRelayProof,
+    include_bindings: bool,
+) -> Result<MemberJobState> {
     crate::issue::write::checked_project_dirs(pm)?;
     let readable = crate::ui::project_policy::readable(pm, actor);
     let mut params = json!({"all": true, "tasks_detail": true});
@@ -155,7 +165,11 @@ pub(in crate::ui) fn readable_job_state(
         return Err(Error::internal("job issue scope changed"));
     }
     Ok(MemberJobState {
-        bindings: task_issue_map_from(state_dir, &list),
+        bindings: if include_bindings {
+            task_issue_map_from(state_dir, &list)
+        } else {
+            HashMap::new()
+        },
         outcomes: board::outcomes_from_jobs(jobs),
         fingerprint: crate::ui::stream::value_fp(&list),
     })
@@ -312,6 +326,28 @@ pub(in crate::ui) fn scope_member_board(
         }
         !rows.is_empty()
     });
+}
+
+/// Preserve the workspace list's scope checks without constructing agent strips.
+pub(super) fn readable_search_views(
+    state_dir: &Path,
+    pm: &Pm,
+    actor: &str,
+    proof: &operator::ReadRelayProof,
+) -> Result<std::sync::Arc<Vec<board::View>>> {
+    let jobs = readable_job_state_with_bindings(state_dir, pm, actor, proof, false)?;
+    let scope = member_agent_scope(state_dir, proof)?;
+    let readable = crate::ui::project_policy::readable(pm, actor);
+    let views = read_model::get(state_dir, &pm.dir)
+        .search_views(pm, Some((&readable, &jobs.outcomes, jobs.fingerprint)));
+    if crate::ui::project_policy::readable(pm, actor) != readable
+        || readable_job_state_with_bindings(state_dir, pm, actor, proof, false)?.fingerprint
+            != jobs.fingerprint
+        || member_agent_scope(state_dir, proof)? != scope
+    {
+        return Err(Error::rejected("member read scope changed"));
+    }
+    Ok(views)
 }
 
 /// Build cards from the current member-visible jobs and agent bindings.
