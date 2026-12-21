@@ -923,7 +923,10 @@ pub(super) fn handle(
             Ok(pm) => {
                 let ids = if path == "/api/issue-projects" {
                     let Some(ids) = issue_projects::query(raw_query) else {
-                        send(request, err_response(400, "expected 1 to 64 valid id parameters"));
+                        send(
+                            request,
+                            err_response(400, "expected 1 to 64 valid id parameters"),
+                        );
                         return;
                     };
                     Some(ids)
