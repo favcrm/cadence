@@ -1,15 +1,8 @@
 import { answeredData, parse, walk } from "./formModel";
 import { surfaceAnswerKnown } from "./surfaceModel";
 import type { PendingMessage, ThreadEntry, ThreadState } from "./threadState";
-import {
-  EMPTY_THREAD,
-  lastSeq,
-  mergePage,
-  pageConversation,
-  resumeSeq,
-  toolApprovalDecisionId,
-} from "./threadState";
-import { unwrapHarnessText } from "./turnText";
+import { toolApprovalDecisionId } from "./threadState";
+import { TOOL_KINDS, planRef } from "./threadStepsModel";
 
 export type {
   PendingAttachment,
@@ -34,6 +27,25 @@ export {
   settlePending,
   toolApprovalDecisionId,
 } from "./threadState";
+export {
+  isArtifactPutCall,
+  openStep,
+  planRef,
+  stepSummary,
+  toolSteps,
+  type ToolStep,
+} from "./threadStepsModel";
+export {
+  applyEarlier,
+  fetchEarlier,
+  loadThread,
+  newMessageId,
+  PAGE,
+  type PageReader,
+  type ThreadPageLike,
+  visibleWindow,
+  WINDOW,
+} from "./threadPaging";
 
 function surfaceReplyKey(ref: unknown, member: boolean): string | undefined {
   if (!ref || typeof ref !== "object" || !("kind" in ref) || ref.kind !== "surface") return;
@@ -139,8 +151,6 @@ function memberFormStatus(entry: ThreadEntry, entries: ThreadEntry[], pending: P
       pending.some((p) => !matches(p.refs))) return { state: "closed" };
   return { state: "open" };
 }
-
-const TOOL_KINDS = new Set(["tool_call", "tool_result"]);
 
 /** The item type of an entry kind that is a card in a turn; null otherwise. */
 const cardType = (kind: string): "artifact" | "image" | "video" | "connect" | "record" | "view" | "project" | "issue" | "wiki" | "business_card" | "meeting_capture" | "app_install" | "share" | "access" | "context_receipt" | "incoming_delivery" | null =>
@@ -561,166 +571,6 @@ export function inFlightTurnKey(items: ThreadItem[], message: string | null, unn
   return runAfter(lastUser + 1).key;
 }
 
-// ---- CAD-551: steps, refusals, and the working row's "what now" ----
-
-/** A tool call that runs `cadence artifact put` (not text that merely names
- *  it), with or without global flags (`cadence --org x artifact put …`). Reads
- *  at most the first words, so its cost does not grow with the text. */
-export function isArtifactPutCall(text: string): boolean {
-  const words = text.slice(0, 1000).replace(/^\s*(?:bash:\s*)?/i, "").split(/\s+/, 24);
-  if (!/^(?:\S*\/)?cadence$/i.test(words[0] ?? "")) return false;
-  let flagValue = false;
-  for (let i = 1; i < words.length; i++) {
-    const w = words[i].toLowerCase();
-    if (w === "artifact" && words[i + 1]?.toLowerCase() === "put") return true;
-    if (w.startsWith("-")) flagValue = !w.includes("=");
-    else if (flagValue) flagValue = false;
-    else return false;
-  }
-  return false;
-}
-
-/** One tool call and the result that answered it (when it has). */
-export interface ToolStep {
-  /** The provider's `tool_use_id` when it sent one — the pair key. */
-  id?: string;
-  call: ThreadEntry;
-  result?: ThreadEntry;
-  /** The provider refused the call (a permission denial), not failed it. */
-  refused: boolean;
-  /** The call's result was an error — including a refusal. */
-  error: boolean;
-  /** One-line call summary, already redacted by the daemon. */
-  summary: string;
-  /** A result landed for the call. */
-  done: boolean;
-}
-
-/** First line of a summary, trimmed — unwrapping `<harness>` blocks so tool
- *  step rows show the underlying diagnostic rather than the tag itself. */
-export function stepSummary(text: string | null | undefined): string {
-  const raw = text ?? "";
-  const candidate = unwrapHarnessText(raw) ?? raw;
-  const line = candidate.split("\n", 1)[0].trim();
-  return line.length > 120 ? `${line.slice(0, 117)}…` : line;
-}
-
-/**
- * Fold a `tools` item's entries into call/result pairs. `tool_use_id`
- * pairs a result with its call; a result carrying NO id (an old daemon)
- * answers the earliest open call, positionally. A result whose id names
- * no call in the window — the call was paged out — stands alone at the
- * end rather than closing an unrelated open call.
- */
-export function toolSteps(entries: readonly ThreadEntry[]): ToolStep[] {
-  const steps: ToolStep[] = [];
-  const byId = new Map<string, ToolStep>();
-  const open: ToolStep[] = [];
-  const lone: ToolStep[] = [];
-  for (const e of entries) {
-    if (e.kind === "tool_call") {
-      const id = typeof e.payload?.tool_use_id === "string" ? e.payload.tool_use_id : undefined;
-      const step: ToolStep = {
-        id,
-        call: e,
-        refused: false,
-        error: false,
-        summary: stepSummary(e.text),
-        done: false,
-      };
-      steps.push(step);
-      if (id) byId.set(id, step);
-      open.push(step);
-      continue;
-    }
-    if (e.kind !== "tool_result") continue;
-    const id = typeof e.payload?.tool_use_id === "string" ? e.payload.tool_use_id : undefined;
-    let step = (id && byId.get(id)) || undefined;
-    if (step?.done) step = undefined;
-    if (!step && !id) step = open.find((s) => !s.done);
-    const refused = e.payload?.refused === true;
-    const error = e.payload?.is_error === true;
-    if (!step) {
-      lone.push({
-        call: e,
-        result: e,
-        refused,
-        error,
-        summary: stepSummary(e.text),
-        done: true,
-      });
-      continue;
-    }
-    step.result = e;
-    step.done = true;
-    step.refused = refused;
-    step.error = error;
-  }
-  return lone.length ? [...steps, ...lone] : steps;
-}
-
-/**
- * The tool call still awaiting its result at the thread's tail — the
- * working row's live "step" line. Results pair with calls in order, so
- * the tail is either an open `tool_call` (returned) or something that
- * ends the tool run — `tool_result`, text, a new message — and there is
- * no step in flight (null).
- */
-export function openStep(entries: ThreadEntry[]): ThreadEntry | null {
-  let i = entries.length - 1;
-  while (i >= 0 && TOOL_KINDS.has(entries[i].kind)) i--;
-  const tail = entries.slice(i + 1);
-  if (!tail.length) return null;
-  const steps = toolSteps(tail);
-  const open = steps.filter((s) => !s.done && s.call.kind === "tool_call");
-  return open.length ? open[open.length - 1].call : null;
-}
-
-const EPIC_ID = /[A-Z][A-Z0-9]{0,9}-\d+/;
-const EPIC_JSON = new RegExp(`"epic"\\s*:\\s*"(${EPIC_ID.source})"`);
-const PLAN_VERB = /\bplan (?:propose[ds]?|show|approve|reject)\b/;
-const EPIC_WORD = new RegExp(`\\b(${EPIC_ID.source})\\b`, "g");
-
-/** The epic a `plan propose|show|approve|reject … X-1` command names: on each
- *  line, the first epic id after the first plan verb. One verb search and one
- *  id search per line, so the cost is linear in the text. */
-function planCommandEpic(text: string): string | null {
-  for (const line of text.split("\n")) {
-    const verb = PLAN_VERB.exec(line);
-    if (!verb) continue;
-    EPIC_WORD.lastIndex = verb.index + verb[0].length;
-    const epic = EPIC_WORD.exec(line);
-    if (epic) return epic[1];
-  }
-  return null;
-}
-const PLAN_TICKETS = /"tickets"\s*:\s*\[/;
-const PLAN_BLOCK = /"plan"\s*:\s*\{/;
-const PLAN_PROSE = new RegExp(`\\b[Pp]lan (${EPIC_ID.source})\\b`);
-
-/**
- * The plan epic an entry points at, if any: a payload `epic`, an
- * `"epic": "X-1"` in a plan-shaped tool result, a `plan propose|show|approve …
- * X-1` command, or "plan X-1" in prose. The thread shows each plan's
- * card once, at its first mention.
- */
-export function planRef(entry: ThreadEntry): string | null {
-  const epic = entry.payload?.epic;
-  if (typeof epic === "string" && new RegExp(`^${EPIC_ID.source}$`).test(epic)) return epic;
-  if (entry.role === "operator") return null;
-  const text = entry.text ?? "";
-  // `"epic"` alone is not a plan (`epic stage` prints `{"epic","stage"}`):
-  // only a plan-shaped payload — `plan propose`'s `tickets` list or
-  // `plan show`'s `plan` block — counts.
-  const planShaped = PLAN_TICKETS.test(text) || PLAN_BLOCK.test(text);
-  return (
-    (planShaped ? EPIC_JSON.exec(text)?.[1] : null) ??
-    (TOOL_KINDS.has(entry.kind) ? planCommandEpic(text) : null) ??
-    PLAN_PROSE.exec(text)?.[1] ??
-    null
-  );
-}
-
 /** item key → epic, for the first mention of each plan. */
 export function planAnchors(items: ThreadItem[]): Map<string, string> {
   const seen = new Set<string>();
@@ -738,213 +588,4 @@ export function planAnchors(items: ThreadItem[]): Map<string, string> {
     }
   }
   return anchors;
-}
-
-/** A fresh client message id. */
-export function newMessageId(rand: () => number = Math.random, now: () => number = Date.now): string {
-  return `ui-${now().toString(36)}-${Math.floor(rand() * 36 ** 6).toString(36)}`;
-}
-
-/** One page of `GET /api/threads/<alias>`. */
-export interface ThreadPageLike {
-  thread?: unknown;
-  entries?: unknown[];
-  /** Backward reads only (CAD-328): older entries remain. Absent on a
-   *  daemon that predates `tail`/`before` — it answered a forward page. */
-  more_before?: boolean;
-  /** CAD-1700: the complete thread's newest visible assistant reply seq
-   *  (0 when none), independent of the page cursor. Absent on a daemon
-   *  that predates it. */
-  reply_seq?: number;
-  /** CAD-1853: the last `seq` this page scanned, past every row the
-   *  projection filtered out. Absent on a daemon that predates it. */
-  cursor?: number;
-  /** CAD-1853: backward reads only — the LOWEST `seq` this page scanned, the
-   *  `before` continuation past every row the projection filtered out. */
-  scanned_before?: number;
-  /** CAD-1853: forward reads only — the scan filled the page, so raw rows may
-   *  remain beyond it. `false` is exhaustion; absent on a daemon that
-   *  predates it. */
-  more_after?: boolean;
-  cloud_withheld?: string;
-}
-
-/** How the store reads pages: forward after a seq, the newest page, or
- *  the page below a seq. */
-export interface PageReader {
-  after: (after: number, limit: number) => Promise<ThreadPageLike>;
-  tail: (limit: number) => Promise<ThreadPageLike>;
-  before: (before: number, limit: number) => Promise<ThreadPageLike>;
-}
-
-/** Entries fetched per page — the newest page on open, each "earlier". */
-export const PAGE = 200;
-/** Forward catch-up pages before giving up and reopening on the tail. */
-const CATCH_UP_PAGES = 2;
-
-function notFound(e: unknown): boolean {
-  return (e as { status?: number }).status === 404;
-}
-
-/**
- * Load the thread for display (CAD-328). With nothing held, read the
- * NEWEST page (`tail`) — never the whole history from the start; the
- * stream then resumes after its last seq. With entries held (a
- * refetch), catch up forward a couple of pages; a longer gap reopens on
- * the tail. Pending messages survive either way. A daemon that ignores
- * `tail` answers a forward page (no `more_before`): that page is kept
- * and `moreBefore` stays unknown. A 404 (no such agent) is the "master
- * not started" state, not a failure.
- */
-export async function loadThread(
-  read: PageReader,
-  current: ThreadState | null,
-  limit = PAGE,
-): Promise<ThreadState> {
-  const held = current ?? EMPTY_THREAD;
-  let state = held;
-  try {
-    const resume = held.cloudRefreshNeeded ? null : resumeSeq(held);
-    if (resume !== null) {
-      let after: number = resume;
-      for (let i = 0; i < CATCH_UP_PAGES; i++) {
-        const page = await read.after(after, limit);
-        // A cursor only belongs to its original conversation. A default Home
-        // switch can return an empty catch-up even when the new tail is full.
-        if (pageConversation(page) !== state.conversation) break;
-        const visible = (page.entries ?? []).length;
-        state = mergePage(state, page);
-        if (state.cloudRefreshNeeded) break;
-        // CAD-1853: resume past every row the daemon scanned, not just the
-        // ones it kept. A page of another source's cloud entries is filtered
-        // out of the projection, shows nothing, and still carries the cursor
-        // beyond them; ignoring it would read the same hidden page forever.
-        const next: number =
-          typeof page.cursor === "number" &&
-          Number.isSafeInteger(page.cursor) &&
-          page.cursor > after
-            ? page.cursor
-            : (lastSeq(state) ?? after);
-        if (next > after) state = { ...state, cursor: next };
-        // Exhaustion is a property of the RAW scan, not of the kept rows: a
-        // projection can hide every row of a FULL page, so a small visible
-        // count no longer proves the thread's end. Prefer the daemon's own
-        // raw-page answer; a daemon that predates it keeps the visible-count
-        // rule.
-        const exhausted =
-          typeof page.more_after === "boolean"
-            ? !page.more_after
-            : visible > 0 && visible < limit;
-        if (exhausted) return state;
-        if (next <= after) return state;
-        after = next;
-      }
-      // Too far behind to replay: reopen on the newest page.
-    }
-    const page = await read.tail(limit);
-    const conversation = pageConversation(page);
-    const switched = conversation !== held.conversation && (held.conversation !== undefined || held.entries.length > 0);
-    // A null tail cannot tell whether Home switched or its first send failed.
-    // Reset the transcript, but leave retry envelopes bound to their original
-    // destination. Home only presents them when that destination is known.
-    const base = switched
-      ? { ...EMPTY_THREAD, pending: conversation === undefined
-        ? held.pending
-        : held.pending.filter((p) => p.conversation === conversation) }
-      : state.cloudRefreshNeeded || state.cloudWithheld != null
-        ? state
-        : { ...EMPTY_THREAD, pending: held.pending, replySeq: state.replySeq };
-    const fresh = mergePage(base, page);
-    const scanned = Math.max(
-      typeof page.cursor === "number" && Number.isSafeInteger(page.cursor)
-        ? page.cursor
-        : 0,
-      resumeSeq(fresh) ?? 0,
-    );
-    // The tail is a BACKWARD read too. Its lowest scanned seq is where
-    // "earlier" continues, even when the projection kept none of the page —
-    // without it a fully filtered tail leaves older history unreachable,
-    // because there is no held entry to page below.
-    const older =
-      typeof page.scanned_before === "number" &&
-      Number.isSafeInteger(page.scanned_before) &&
-      page.scanned_before > 0
-        ? page.scanned_before
-        : null;
-    return {
-      ...fresh,
-      cloudRefreshNeeded: false,
-      ...(scanned > 0 ? { cursor: scanned } : {}),
-      ...(older !== null ? { older } : {}),
-      moreBefore: typeof page.more_before === "boolean" ? page.more_before : null,
-    };
-  } catch (e) {
-    if (notFound(e)) return { ...held, exists: false, missing: true };
-    throw e;
-  }
-}
-
-/** The page older than what `state` holds, or null when none is left. */
-export function fetchEarlier(
-  read: PageReader,
-  state: ThreadState,
-  limit = PAGE,
-): Promise<ThreadPageLike> | null {
-  // Continue below the last BACKWARD SCAN, not below the oldest held entry:
-  // a projection can hide a whole page, so the oldest held seq does not move
-  // and paging from it would re-read the same hidden page forever. The
-  // daemon's `scanned_before` is that boundary; without it (an older daemon)
-  // the first held entry is all we have.
-  const first = state.entries[0]?.seq;
-  const before =
-    first === undefined
-      ? state.older
-      : state.older === undefined
-        ? first
-        : Math.min(first, state.older);
-  if (before === undefined || before <= 1) return null;
-  return read.before(before, limit);
-}
-
-/**
- * Fold an older page into the CURRENT state (stream frames may have
- * landed while it was in flight): merge by seq, and record whether
- * anything older remains.
- */
-export function applyEarlier(state: ThreadState | null, page: ThreadPageLike): ThreadState {
-  if (state && pageConversation(page) !== state.conversation) return state;
-  const merged = mergePage(state, page);
-  // The backward boundary only moves DOWN as pages fold in; keeping the
-  // smallest boundary read so far is what makes repeated "earlier" presses
-  // cross hidden pages instead of asking for the same one again.
-  const scanned =
-    typeof page.scanned_before === "number" &&
-    Number.isSafeInteger(page.scanned_before) &&
-    page.scanned_before > 0
-      ? page.scanned_before
-      : undefined;
-  const older =
-    scanned === undefined
-      ? state?.older
-      : state?.older === undefined
-        ? scanned
-        : Math.min(state.older, scanned);
-  return {
-    ...merged,
-    moreBefore: page.more_before === true,
-    ...(older !== undefined ? { older } : {}),
-  };
-}
-
-/** Items rendered at most, until the operator asks for earlier ones. */
-export const WINDOW = 300;
-
-/**
- * The last `limit` items and how many are hidden above them — the
- * thread view renders a bounded window however long the thread grows
- * (a live stream keeps appending).
- */
-export function visibleWindow<T>(items: T[], limit = WINDOW): { shown: T[]; hidden: number } {
-  const hidden = Math.max(0, items.length - limit);
-  return { shown: hidden ? items.slice(hidden) : items, hidden };
 }
