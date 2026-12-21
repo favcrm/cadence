@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useIssueCatalog } from "./useIssueCatalog";
 import { get } from "../../lib/api/http";
 import { ApiError } from "../../lib/apiError";
 import type { Resource } from "../../lib/cacheCore";
@@ -57,34 +58,13 @@ function valid(result: Results): boolean {
       (hit.type === undefined || typeof hit.type === "string"));
 }
 
-const unsubscribe = () => () => {};
-const noSnapshot = () => null;
-
-/** Passive reads must not keep the full workspace list alive after its last consumer leaves. */
 export function useIssueSearch(catalog: Resource<IssueCard[]>, query: string) {
-  const [legacy, setLegacy] = useState(false);
   const tooLong = query.length > 512 || (query.length > 256 && [...query].length > 256);
   const active = !!query && !tooLong && privateReadsAllowed();
-  const version = useSyncExternalStore(
-    active && !legacy ? catalog.watch : unsubscribe,
-    active && !legacy ? catalog.observationVersion : noSnapshot,
-  );
-  const snapshot = useSyncExternalStore(
-    active && legacy ? catalog.subscribe : unsubscribe,
-    active && legacy ? catalog.get : noSnapshot,
-  );
-  const pending = catalog.batchPending;
-  const local = active && !pending && (legacy || catalog.streamConnected) && catalog.observed()
-    ? catalog.settledData(true) : null;
+  const { version, local, listFailed, fallbackToList } = useIssueCatalog(catalog, active);
   const ranked = useMemo(() => local ? rankIssues(local, query) : null, [local, query]);
-  const request = useMemo(() => version !== null && !pending && !local ? { query, version } : null,
-    [version, pending, local, query]);
+  const request = useMemo(() => version !== null ? { query, version } : null, [version, query]);
   const [answer, setAnswer] = useState<{ request: { query: string }; result: Results | null } | null>(null);
-
-  useEffect(() => {
-    if (!active) setLegacy(false);
-    else if (legacy && !pending && !local && !snapshot?.inFlight && !snapshot?.error) void catalog.revalidate();
-  }, [active, legacy, catalog, local, pending, snapshot]);
 
   useEffect(() => {
     if (!request) {
@@ -109,9 +89,7 @@ export function useIssueSearch(catalog: Resource<IssueCard[]>, query: string) {
         if (signal.aborted || catalog.observationVersion() !== request.version) return;
         // Only older boards without this route may load the original workspace list.
         if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
-          setLegacy(true);
-          // Retry once on entry, even if another screen's last list read failed.
-          void catalog.revalidate();
+          fallbackToList();
         } else finish(null);
       }
     };
@@ -122,10 +100,9 @@ export function useIssueSearch(catalog: Resource<IssueCard[]>, query: string) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [request, catalog]);
+  }, [request, catalog, fallbackToList]);
 
   const remote = answer?.request === request ? answer.result : undefined;
-  const failed = tooLong || remote === null ||
-    (legacy && !snapshot?.inFlight && !!snapshot?.error);
+  const failed = tooLong || remote === null || listFailed;
   return { result: ranked ?? remote ?? idle, failed, loading: active && !ranked && !remote && !failed };
 }

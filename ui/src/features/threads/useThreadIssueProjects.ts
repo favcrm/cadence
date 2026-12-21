@@ -1,0 +1,111 @@
+import { useEffect, useMemo, useState } from "react";
+import { get } from "../../lib/api/http";
+import { ApiError } from "../../lib/apiError";
+import type { Resource } from "../../lib/cacheCore";
+import { privateReadsAllowed } from "../../lib/privateSession";
+import type { IssueCard } from "../../lib/types";
+import { useIssueCatalog } from "../issues/useIssueCatalog";
+
+const BATCH = 64;
+const empty = new Map<string, string>();
+const ignore = () => {};
+
+/** A message may cite the same ticket in its body and its refs row. Publish
+ * one set after all mounts/unmounts in a commit, never from render. */
+function useMountedIds() {
+  const [key, setKey] = useState("");
+  const observe = useMemo(() => {
+    const counts = new Map<string, number>();
+    let queued = false;
+    function publish() {
+      if (queued) return;
+      queued = true;
+      queueMicrotask(() => {
+        queued = false;
+        setKey([...counts.keys()].sort().join(","));
+      });
+    }
+    return (id: string) => {
+      if (!/^[A-Z][A-Z0-9]{0,15}-(?!0$)[0-9]{1,9}$/.test(id)) return ignore;
+      const count = counts.get(id) ?? 0;
+      counts.set(id, count + 1);
+      if (!count) publish();
+      return () => {
+        const left = counts.get(id)! - 1;
+        if (left) counts.set(id, left);
+        else { counts.delete(id); publish(); }
+      };
+    };
+  }, []);
+  const ids = useMemo(() => new Set(key ? key.split(",") : []), [key]);
+  return { ids, observe };
+}
+
+type Answer = { version: number; ids: Set<string>; projects: Map<string, string> };
+
+export function useThreadIssueProjects(catalog: Resource<IssueCard[]>) {
+  const { ids, observe } = useMountedIds();
+  const { version, local, fallbackToList } = useIssueCatalog(catalog, ids.size > 0 && privateReadsAllowed());
+  const [answer, setAnswer] = useState<Answer | null>(null);
+  const current = answer?.version === version ? answer : null;
+  const borrowed = useMemo(() => {
+    if (!local) return null;
+    const projects = new Map<string, string>();
+    for (const card of local) {
+      if (ids.has(card.id)) projects.set(card.id, card.project);
+      if (projects.size === ids.size) break;
+    }
+    return projects;
+  }, [local, ids]);
+
+  useEffect(() => {
+    if (version === null) {
+      setAnswer(null);
+      return;
+    }
+    if (current?.ids === ids || catalog.observationVersion() !== version) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const stale = () => signal.aborted || catalog.observationVersion() !== version;
+    const run = async () => {
+      // Retain both hits and misses only while mounted in this read epoch.
+      const projects = new Map<string, string>();
+      const missing: string[] = [];
+      for (const id of ids) {
+        const project = current?.projects.get(id);
+        if (project) projects.set(id, project);
+        else if (!current?.ids.has(id)) missing.push(id);
+      }
+      try {
+        for (let i = 0; i < missing.length; i += BATCH) {
+          const batch = missing.slice(i, i + BATCH);
+          const result = await get<{ issues: Pick<IssueCard, "id" | "project">[] }>(
+            `/api/issue-projects?id=${batch.join("&id=")}`, signal,
+          );
+          if (stale()) return;
+          if (!Array.isArray(result?.issues) || result.issues.length > batch.length) throw new Error("Invalid issue projects");
+          for (const row of result.issues) {
+            if (!batch.includes(row?.id) || projects.has(row.id) || typeof row.project !== "string" || !row.project.trim()) {
+              throw new Error("Invalid issue project");
+            }
+            projects.set(row.id, row.project);
+          }
+        }
+      } catch (error) {
+        if (stale()) return;
+        if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
+          fallbackToList();
+          return;
+        }
+        projects.clear();
+      }
+      if (stale()) return;
+      if (missing.length) catalog.invalidatePendingSnapshot();
+      setAnswer({ version, ids, projects });
+    };
+    void run();
+    return () => controller.abort();
+  }, [catalog, version, ids, current, fallbackToList]);
+
+  return { observe, issueProjects: borrowed ?? current?.projects ?? empty };
+}

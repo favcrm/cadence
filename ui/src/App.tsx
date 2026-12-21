@@ -164,9 +164,8 @@ export default function App() {
 
 // Contextual consumers (search, Home cards, canvas and the archive warning)
 // subscribe independently. Workspace refresh follows actual subscribers.
-function routeIssueScope(route: Route, threadsOn: boolean, milestonesOn: boolean): "none" | "project" | "workspace" {
+function routeIssueScope(route: Route, milestonesOn: boolean): "none" | "project" | "workspace" {
   if (route.screen === "agents") return "workspace";
-  if (route.screen === "threads") return threadsOn ? "workspace" : "none";
   if (route.screen !== "projects" || route.archived) return "none";
   switch (route.section) {
     case "milestones":
@@ -235,7 +234,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const milestonesOn = boardSupports(meta, "milestones");
   const workConversationsOn = boardSupports(meta, "work_conversations");
   const humanThreadsOn = boardSupports(meta, "human_threads");
-  const issueScope = routeIssueScope(route, workConversationsOn || humanThreadsOn, milestonesOn);
+  const issueScope = routeIssueScope(route, milestonesOn);
   const projectsState = useResource(resources.projects);
   const agentsState = useResource(resources.agents);
   const rawOverviewState = useResource(resources.overview);

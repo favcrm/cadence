@@ -41,6 +41,7 @@ use crate::issue::{board, context, history, model, project, Pm};
 
 mod agents;
 mod http;
+mod issue_projects;
 mod issue_search;
 mod member_scope;
 mod read_guard;
@@ -918,8 +919,17 @@ pub(super) fn handle(
             }
             Err(e) => send(request, err_response(503, &e.to_string())),
         },
-        "/api/issues" | "/api/issue-search" => match Pm::at(pm_dir) {
+        "/api/issues" | "/api/issue-search" | "/api/issue-projects" => match Pm::at(pm_dir) {
             Ok(pm) => {
+                let ids = if path == "/api/issue-projects" {
+                    let Some(ids) = issue_projects::query(raw_query) else {
+                        send(request, err_response(400, "expected 1 to 64 valid id parameters"));
+                        return;
+                    };
+                    Some(ids)
+                } else {
+                    None
+                };
                 let search = if path == "/api/issue-search" {
                     let Some(q) = issue_search::query(raw_query) else {
                         send(
@@ -987,7 +997,7 @@ pub(super) fn handle(
                         return;
                     }
                 };
-                if let Some(q) = search {
+                if search.is_some() || ids.is_some() {
                     let views = if actor == "operator" {
                         read_model::get(state_dir, pm_dir).search_views(&pm, None)
                     } else {
@@ -1015,7 +1025,12 @@ pub(super) fn handle(
                         readable.contains(&v.issue.project)
                             && !archived_keys.contains(&v.issue.project)
                     });
-                    send(request, json_response(issue_search::search(selected, &q)));
+                    let payload = if let Some(ids) = ids {
+                        issue_projects::resolve(selected, &ids)
+                    } else {
+                        issue_search::search(selected, search.as_deref().unwrap())
+                    };
+                    send(request, json_response(payload));
                     return;
                 }
                 // Active project boards slice the same authorized view as the
