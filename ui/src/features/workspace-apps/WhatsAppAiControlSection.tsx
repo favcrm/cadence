@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useState, type MouseEvent } from "react";
 import Button from "../../ui/Button";
-import { IconCheck, IconLock, IconRefresh, IconThreads, IconWarning } from "../../ui/icons";
+import { IconCheck, IconWarning } from "../../ui/icons";
 import { ApiError } from "../../lib/apiError";
 import { useTranslate } from "../../lib/locale";
 import { navigate } from "../../lib/useLocation";
@@ -12,20 +12,21 @@ import {
 import {
   deleteWabaAiRule,
   readWabaAiControlState,
-  readWabaDebugStatus,
   saveWabaAiPolicy,
   setWabaChatPause,
-  triggerWabaDebug,
   upsertWabaAiRule,
   type WabaAiControlState,
   type WabaChatMode,
   type WabaChatRuleView,
-  type WabaDebugStatusView,
-  type WabaDebugTriggerResult,
   type WabaRuleScope,
   type WabaUnknownFallback,
   type WhatsAppProvider,
 } from "./whatsappSettings";
+import WhatsAppAiDebugSection, {
+  formatErr,
+  isProfileRequiredError,
+} from "./WhatsAppAiDebugSection";
+import WhatsAppAiOnboardHero from "./WhatsAppAiOnboardHero";
 
 export type WhatsAppSettingsTab = "ai" | "connection" | "debug";
 
@@ -34,10 +35,6 @@ const HIRE_WHATSAPP_CS_HREF = "/agents?recruit=1&role=whatsapp-cs";
 type AppAgentReadState =
   | { supported: true; selection: AppAgentSelection }
   | { supported: false };
-
-function isProfileRequiredError(err: unknown): boolean {
-  return err instanceof ApiError && err.code === "waba_agent_profile_required";
-}
 
 function handleSpaNavigation(href: string) {
   return (event: MouseEvent<HTMLAnchorElement>) => {
@@ -62,14 +59,6 @@ const MODE_OPTIONS: ReadonlyArray<{ value: WabaChatMode; label: string; hint: st
   { value: "read_only", label: "Read-only", hint: "Reads context without sending." },
   { value: "off", label: "Off", hint: "AI stays silent on inbound chats." },
 ];
-
-const DEFAULT_DEBUG_JID = "debug:00000001@s.whatsapp.net";
-
-function formatErr(err: unknown, fallback: string): string {
-  if (err instanceof ApiError && err.message.trim()) return err.message;
-  if (err instanceof Error && err.message.trim()) return err.message;
-  return fallback;
-}
 
 function defaultRuleMode(rules: readonly WabaChatRuleView[]): WabaChatMode {
   const def = rules.find((r) => r.scope === "default");
@@ -115,7 +104,6 @@ export default function WhatsAppAiControlSection({
 }) {
   const t = useTranslate();
   const headingId = useId();
-  const debugHeadingId = useId();
 
   const [state, setState] = useState<WabaAiControlState | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -133,7 +121,6 @@ export default function WhatsAppAiControlSection({
   const [manualSetupOpen, setManualSetupOpen] = useState(false);
   const [editFallbackOpen, setEditFallbackOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [debugTraceOpen, setDebugTraceOpen] = useState(false);
 
   // Policy draft fields
   const [unknownFallback, setUnknownFallback] = useState<WabaUnknownFallback>("acknowledge");
@@ -144,16 +131,6 @@ export default function WhatsAppAiControlSection({
   const [overrideScope, setOverrideScope] = useState<Exclude<WabaRuleScope, "default">>("chat");
   const [overrideKey, setOverrideKey] = useState("");
   const [overrideMode, setOverrideMode] = useState<WabaChatMode>("off");
-
-  // Debug simulator (owner only)
-  const [debugStatus, setDebugStatus] = useState<WabaDebugStatusView | null>(null);
-  const [debugBusy, setDebugBusy] = useState<string | null>(null);
-  const [debugError, setDebugError] = useState<string | null>(null);
-  const [debugConversationId, setDebugConversationId] = useState(DEFAULT_DEBUG_JID);
-  const [debugPreset, setDebugPreset] = useState<"known" | "unknown" | "takeover" | "custom">("known");
-  const [debugMessage, setDebugMessage] = useState("What are your business hours?");
-  const [debugDryRun, setDebugDryRun] = useState(true);
-  const [debugLastResult, setDebugLastResult] = useState<WabaDebugTriggerResult | null>(null);
 
   const syncPolicyDraft = useCallback((next: WabaAiControlState) => {
     if (!next.policy) return;
@@ -220,22 +197,6 @@ export default function WhatsAppAiControlSection({
     [installId, syncPolicyDraft, t],
   );
 
-  const refreshDebug = useCallback(
-    async (signal?: AbortSignal) => {
-      if (!isOwner) return;
-      try {
-        const next = await readWabaDebugStatus(installId, signal);
-        if (signal?.aborted) return;
-        setDebugStatus(next);
-        setDebugError(null);
-      } catch (err) {
-        if (signal?.aborted) return;
-        setDebugError(formatErr(err, t("Could not load debug status.")));
-      }
-    },
-    [installId, isOwner, t],
-  );
-
   useEffect(() => {
     setLoaded(false);
     setState(null);
@@ -246,20 +207,11 @@ export default function WhatsAppAiControlSection({
     setWabaProfileRequired(false);
     setNotice(null);
     setActionError(null);
-    setDebugStatus(null);
-    setDebugLastResult(null);
     setEditFallbackOpen(false);
     const controller = new AbortController();
     void refreshAiState(controller.signal);
     return () => controller.abort();
   }, [refreshAiState]);
-
-  useEffect(() => {
-    if (!isOwner || view !== "debug" || !loaded || !state) return;
-    const controller = new AbortController();
-    void refreshDebug(controller.signal);
-    return () => controller.abort();
-  }, [isOwner, view, loaded, state, refreshDebug]);
 
   if (!loaded || (!state && !loadError)) {
     return null;
@@ -414,7 +366,6 @@ export default function WhatsAppAiControlSection({
     try {
       await setWabaChatPause(installId, conversationId, { action: "resume" });
       await refreshAiState();
-      if (view === "debug") await refreshDebug();
       setNotice(t("AI auto-reply resumed for chat."));
       onChanged?.();
     } catch (err) {
@@ -466,49 +417,6 @@ export default function WhatsAppAiControlSection({
 
   const launchOnboardingChat = (prompt = "Set up my WhatsApp CS Agent") => {
     onOpenSetupChat?.(prompt);
-  };
-
-  const runDebugTrigger = async () => {
-    if (!isOwner || debugBusy !== null) return;
-    const conv = debugConversationId.trim() || DEFAULT_DEBUG_JID;
-    const actionName = debugPreset === "takeover" ? "takeover" : "inbound";
-    setDebugBusy(actionName);
-    setDebugError(null);
-    try {
-      const payload: Parameters<typeof triggerWabaDebug>[1] =
-        debugPreset === "takeover"
-          ? { action: "simulate_human_reply", conversation_id: conv }
-          : {
-              action: "simulate_inbound",
-              preset: debugPreset,
-              message: debugMessage,
-              conversation_id: conv,
-              provider: activeProvider,
-              dry_run: debugDryRun,
-            };
-      const result = await triggerWabaDebug(installId, payload);
-      setDebugLastResult(result);
-      await Promise.all([refreshAiState(), refreshDebug()]);
-    } catch (err) {
-      reportAiError(err, t("Debug trigger failed."), setDebugError);
-    } finally {
-      setDebugBusy(null);
-    }
-  };
-
-  const handleClearDebug = async () => {
-    if (!isOwner || debugBusy !== null) return;
-    setDebugBusy("clear");
-    setDebugError(null);
-    try {
-      const result = await triggerWabaDebug(installId, { action: "clear" });
-      setDebugLastResult(result);
-      await Promise.all([refreshAiState(), refreshDebug()]);
-    } catch (err) {
-      setDebugError(formatErr(err, t("Could not clear debug data.")));
-    } finally {
-      setDebugBusy(null);
-    }
   };
 
   const fallbackTarget = state.policy?.escalation_channel?.trim() || t("workspace owner");
@@ -835,221 +743,6 @@ export default function WhatsAppAiControlSection({
     );
   };
 
-  if (view === "debug") {
-    if (!isOwner) return null;
-    return (
-      <section className="wa-ai-stack" aria-labelledby={debugHeadingId}>
-        <section className="wa-conn-card wa-debug-card">
-          <div className="wa-conn-head">
-            <div className="wa-conn-identity">
-              <span className="wa-section-icon" aria-hidden="true">
-                <IconLock size={18} />
-              </span>
-              <div className="wa-conn-identity-text">
-                <h2 id={debugHeadingId}>{t("Test & Debug Simulator")}</h2>
-                <p>
-                  {t(
-                    "Runs against synthetic debug:* threads only — simulates inbound messages, knowledge gaps, and human takeover without messaging customers.",
-                  )}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {debugError && (
-            <div className="wa-feedback" data-tone="bad" role="alert">
-              <IconWarning size={15} className="wa-feedback-icon" />
-              <span className="wa-feedback-text">{debugError}</span>
-              {wabaProfileRequired && (
-                <a
-                  className="btn btn-sm"
-                  href={HIRE_WHATSAPP_CS_HREF}
-                  onClick={handleSpaNavigation(HIRE_WHATSAPP_CS_HREF)}
-                >
-                  {t("Add @whatsapp-cs")}
-                </a>
-              )}
-            </div>
-          )}
-
-          <div className="wa-debug-presets" role="group" aria-label={t("Scenario preset")}>
-            {(
-              [
-                { value: "known", label: t("Known FAQ") },
-                { value: "unknown", label: t("Unknown question") },
-                { value: "takeover", label: t("Human takeover") },
-                { value: "custom", label: t("Custom message") },
-              ] as const
-            ).map((preset) => (
-              <button
-                key={preset.value}
-                type="button"
-                className="wa-seg-btn"
-                data-selected={debugPreset === preset.value ? "true" : undefined}
-                onClick={() => {
-                  setDebugPreset(preset.value);
-                  if (preset.value === "known") setDebugMessage("What are your business hours?");
-                  else if (preset.value === "unknown") {
-                    setDebugMessage("Can I get a custom enterprise SLA refund exception?");
-                  }
-                }}
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
-
-          {debugPreset !== "takeover" && (
-            <label className="wa-ai-field wa-ai-field--wide">
-              <span>{t("Simulated customer message")}</span>
-              <input
-                type="text"
-                aria-label={t("Simulated customer message")}
-                value={debugMessage}
-                onChange={(e) => setDebugMessage(e.target.value)}
-              />
-            </label>
-          )}
-
-          <div className="wa-debug-bar">
-            {debugPreset !== "takeover" ? (
-              <label className="wa-debug-checkbox">
-                <input
-                  type="checkbox"
-                  checked={debugDryRun}
-                  onChange={(e) => setDebugDryRun(e.target.checked)}
-                />
-                <span>{t("Dry run (gate check only — uncheck for live synthetic run)")}</span>
-              </label>
-            ) : (
-              <span className="wa-empty-hint">
-                {t("Simulates an operator replying in WhatsApp and activates the 30-minute pause.")}
-              </span>
-            )}
-
-            <div className="wa-actions-row">
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                icon={<IconRefresh size={13} />}
-                disabled={debugBusy !== null}
-                onClick={() => void refreshDebug()}
-              >
-                {t("Refresh Traces")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={debugBusy !== null}
-                onClick={() => void handleClearDebug()}
-              >
-                {t("Clear")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                loading={debugBusy === "inbound" || debugBusy === "takeover"}
-                disabled={debugBusy !== null}
-                onClick={() => void runDebugTrigger()}
-              >
-                {t("Run Test")}
-              </Button>
-            </div>
-          </div>
-
-          {debugLastResult && (
-            <div className="wa-debug-result" role="status">
-              <div className="wa-list-row-top">
-                <strong>
-                  {t("Last Run")}: {debugLastResult.action}
-                  {debugLastResult.dry_run ? " (dry_run)" : " (live synthetic)"}
-                </strong>
-                {!activeRoutine && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="primary"
-                    onClick={() => launchOnboardingChat("Set up my WhatsApp CS Agent")}
-                  >
-                    {t("Start Setup in Chat")}
-                  </Button>
-                )}
-              </div>
-              {debugLastResult.gate && (
-                <div className="wa-debug-meta">
-                  <span>
-                    gate={debugLastResult.gate.action} · reason={debugLastResult.gate.reason} · mode=
-                    {debugLastResult.gate.effectiveMode ?? "none"}
-                  </span>
-                </div>
-              )}
-              {debugLastResult.simulated_outcome && <p>{debugLastResult.simulated_outcome}</p>}
-            </div>
-          )}
-        </section>
-
-        <div className="wa-accordion" data-open={debugTraceOpen ? "true" : "false"}>
-          <button
-            type="button"
-            className="wa-accordion-trigger"
-            aria-expanded={debugTraceOpen}
-            onClick={() => setDebugTraceOpen((open) => !open)}
-          >
-            <span className="wa-accordion-left">
-              <span className="wa-accordion-chevron" aria-hidden="true">▸</span>
-              <span>{t("Inspect trace & raw JSON")}</span>
-            </span>
-            <span className="wa-accordion-meta">
-              {debugConversationId.trim() || DEFAULT_DEBUG_JID}
-              {debugStatus ? ` · ${debugStatus.traces.length} traces` : ""}
-            </span>
-          </button>
-
-          {debugTraceOpen && (
-            <div className="wa-accordion-body">
-              <label className="wa-ai-field wa-ai-field--wide">
-                <span>{t("Synthetic conversation ID")}</span>
-                <input
-                  type="text"
-                  aria-label={t("Synthetic conversation ID")}
-                  value={debugConversationId}
-                  onChange={(e) => setDebugConversationId(e.target.value)}
-                />
-              </label>
-
-              {debugLastResult?.delivery_result && (
-                <pre className="wa-debug-pre">
-                  {JSON.stringify(debugLastResult.delivery_result, null, 2)}
-                </pre>
-              )}
-
-              {debugStatus && debugStatus.traces.length > 0 ? (
-                <ul className="wa-ai-list">
-                  {debugStatus.traces.slice(0, 8).map((trace) => (
-                    <li key={trace.trace_id} className="wa-ai-list-item">
-                      <div className="wa-ai-list-main">
-                        <span className="wa-badge muted">{trace.kind}</span>
-                        <code>{trace.conversation_id}</code>
-                        <span className="wa-debug-trace-payload">
-                          {JSON.stringify(trace.payload)}
-                        </span>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="wa-empty-hint">{t("No debug traces recorded yet.")}</p>
-              )}
-            </div>
-          )}
-        </div>
-      </section>
-    );
-  }
-
   const boundAgent =
     appAgentState?.supported && !appAgentState.selection.stale
       ? appAgentState.selection.agent
@@ -1168,7 +861,28 @@ export default function WhatsAppAiControlSection({
     return null;
   };
 
+  const debugSection = isOwner ? (
+    <WhatsAppAiDebugSection
+      key={installId}
+      installId={installId}
+      active={view === "debug"}
+      isOwner={isOwner}
+      state={state}
+      activeProvider={activeProvider}
+      hasActiveRoutine={activeRoutine !== null}
+      wabaProfileRequired={wabaProfileRequired}
+      onProfileRequired={() => setWabaProfileRequired(true)}
+      refreshAiState={refreshAiState}
+      onStartSetup={() => launchOnboardingChat("Set up my WhatsApp CS Agent")}
+      hireHref={HIRE_WHATSAPP_CS_HREF}
+      onNavigate={handleSpaNavigation}
+    />
+  ) : null;
+
   return (
+    <>
+      {debugSection}
+      {view !== "debug" && (
     <section className="wa-ai-stack" aria-labelledby={headingId}>
       {actionError && (
         <div className="wa-feedback" data-tone="bad" role="alert">
@@ -1198,50 +912,12 @@ export default function WhatsAppAiControlSection({
       {!activeRoutine ? (
         <>
           {!noWabaProfile && (
-            <section className="wa-conn-card wa-onboard-hero">
-              <div className="wa-onboard-hero-copy">
-                <h2 id={headingId}>{t("Set up your WhatsApp CS Agent")}</h2>
-                <p>
-                  {t(
-                    "Start setup in Assistant chat to share your business info, FAQs, and tone using guided A2UI forms. Automatic replies stay paused until you review and activate.",
-                  )}
-                </p>
-              </div>
-              <div className="wa-onboard-actions">
-                {isOwner ? (
-                  <>
-                    <Button
-                      type="button"
-                      variant="primary"
-                      icon={<IconThreads size={14} />}
-                      onClick={() => launchOnboardingChat("Set up my WhatsApp CS Agent")}
-                    >
-                      {t("Start Setup in Chat")}
-                    </Button>
-                    {onSwitchTab && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={() => onSwitchTab("debug")}
-                      >
-                        {t("Test dry-run gate")}
-                      </Button>
-                    )}
-                  </>
-                ) : (
-                  <span className="wa-badge muted">
-                    {t("Ask a workspace owner to run CS Agent setup")}
-                  </span>
-                )}
-              </div>
-              <div className="wa-onboard-foot">
-                <span>{t("Grounded answers only")}</span>
-                <span aria-hidden="true">·</span>
-                <span>{t("Pauses 30m on human takeover")}</span>
-                <span aria-hidden="true">·</span>
-                <span>{t("Escalates unknown questions")}</span>
-              </div>
-            </section>
+            <WhatsAppAiOnboardHero
+              headingId={headingId}
+              isOwner={isOwner}
+              onStartSetup={() => launchOnboardingChat("Set up my WhatsApp CS Agent")}
+              onOpenDebug={onSwitchTab ? () => onSwitchTab("debug") : undefined}
+            />
           )}
           {noWabaProfile && (
             <h2 id={headingId} className="sr-only">
@@ -1314,5 +990,7 @@ export default function WhatsAppAiControlSection({
         </>
       )}
     </section>
+      )}
+    </>
   );
 }
