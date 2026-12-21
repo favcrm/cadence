@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError } from "../../lib/apiError";
-import { fmtTime } from "../../lib/fmt";
 import { useTranslate } from "../../lib/locale";
-import { fmtInZone, useTimeZones } from "../../lib/timeZone";
+import { useTimeZones } from "../../lib/timeZone";
 import type {
   AgentEndpoint,
   AgentEndpointAuthMode,
@@ -15,103 +14,23 @@ import DrawerShell, { type DrawerMenuItem } from "../app-shell/shared/DrawerShel
 import { MASTER } from "../home/master";
 import type { TabContext } from "./AgentTabs";
 import { endpointsApi } from "./endpointsApi";
+import { IncomingEndpointDetailDrawer } from "./IncomingEndpointDetailDrawer";
+import {
+  companyEmailHost,
+  endpointAddress,
+  endpointStatusMeta,
+  formatEndpointEmail,
+  parseSenderAllowlist,
+  validEndpointSlug,
+} from "./incomingEndpointHelpers";
 
-const ENDPOINT_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,18}[a-z0-9])?$/;
-const DEFAULT_WEBHOOK_BASE = "https://hooks.cadencecloud.app/e/";
-
-export function validEndpointSlug(slug: string): boolean {
-  return ENDPOINT_SLUG_RE.test(slug.trim().toLowerCase());
-}
-
-/**
- * Derive `<company>` and mail domain from the board host (`<slug>.cadencecloud.app`
- * or `<slug>-staging.cadencecloud.app`) so email previews match Cloudflare Email
- * Routing (`<endpoint>.<company>@cadencecloud.app`).
- */
-export function companyEmailHost(hostname?: string): { company: string; domain: string } {
-  const host = (hostname ?? (typeof window !== "undefined" ? window.location.hostname : ""))
-    .trim()
-    .toLowerCase();
-  const domain = "cadencecloud.app";
-  if (host.endsWith(`.${domain}`)) {
-    const label = host.slice(0, -(domain.length + 1));
-    if (label && !label.includes(".")) {
-      return { company: label, domain };
-    }
-  }
-  return { company: "company", domain };
-}
-
-export function formatEndpointEmail(slug: string, hostname?: string): string {
-  const { company, domain } = companyEmailHost(hostname);
-  const cleanSlug = slug.trim().toLowerCase() || "endpoint";
-  return `${cleanSlug}.${company}@${domain}`;
-}
-
-export function parseSenderAllowlist(raw: string): string[] {
-  return raw
-    .split(/[\n,]/)
-    .map((entry) => entry.trim().toLowerCase())
-    .filter(Boolean);
-}
-
-export function buildWebhookCurlSnippet(
-  endpoint: AgentEndpoint,
-  revealedSecret: string | null,
-): string {
-  const url = endpoint.webhook_url || `${DEFAULT_WEBHOOK_BASE}${endpoint.id}`;
-  if (endpoint.auth_mode === "hmac_sha256") {
-    const secretValue = revealedSecret ?? "<HMAC_SECRET>";
-    return [
-      `TS=$(date +%s)`,
-      `BODY='{"event":"order.paid","id":"evt_1"}'`,
-      `SIG=$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac '${secretValue}' -hex | sed 's/^.* //')`,
-      `curl -X POST '${url}' \\`,
-      `  -H 'Content-Type: application/json' \\`,
-      `  -H "X-Timestamp: $TS" \\`,
-      `  -H "X-Signature-256: sha256=$SIG" \\`,
-      `  -H 'Idempotency-Key: evt_1' \\`,
-      `  --data "$BODY"`,
-    ].join("\n");
-  }
-  const tokenValue = revealedSecret ?? "<BEARER_TOKEN>";
-  return [
-    `curl -X POST '${url}' \\`,
-    `  -H 'Content-Type: application/json' \\`,
-    `  -H 'Authorization: Bearer ${tokenValue}' \\`,
-    `  -H 'Idempotency-Key: evt_1' \\`,
-    `  --data '{"event":"lead.created","id":"evt_1"}'`,
-  ].join("\n");
-}
-
-function endpointAddress(ep: AgentEndpoint): string {
-  if (ep.kind === "email") return formatEndpointEmail(ep.slug);
-  return ep.webhook_url || `${DEFAULT_WEBHOOK_BASE}${ep.id}`;
-}
-
-function endpointStatusMeta(ep: AgentEndpoint): { label: string; tone: "ok" | "warn" | "ink" } {
-  if (!ep.verified) return { label: "Disabled · Unverified", tone: "warn" };
-  switch (ep.state) {
-    case "enabled":
-      return { label: "Active", tone: "ok" };
-    case "paused":
-      return { label: "Paused", tone: "warn" };
-    default:
-      return { label: "Disabled", tone: "ink" };
-  }
-}
-
-function deliveryOutcomeTone(outcome: EndpointDelivery["outcome"]): "ok" | "warn" | "ink" {
-  switch (outcome) {
-    case "admitted":
-      return "ok";
-    case "held":
-    case "pending":
-      return "warn";
-    default:
-      return "ink";
-  }
-}
+export {
+  buildWebhookCurlSnippet,
+  companyEmailHost,
+  formatEndpointEmail,
+  parseSenderAllowlist,
+  validEndpointSlug,
+} from "./incomingEndpointHelpers";
 
 export function IncomingEndpointsSection({
   c,
@@ -767,368 +686,54 @@ export function IncomingEndpointsSection({
       )}
 
       {activeEndpoint && (
-        <DrawerShell
-          key={activeEndpoint.id}
-          kind="endpoint"
-          scrim="board"
-          modal
-          trapFocus
-          size="md"
-          preventClose={busy}
-          label={endpointAddress(activeEndpoint)}
-          title={
-            activeEndpoint.kind === "email"
-              ? t("Email · {slug}").replace("{slug}", activeEndpoint.slug)
-              : t("Webhook · {slug}").replace("{slug}", activeEndpoint.slug)
-          }
-          subtitle={endpointAddress(activeEndpoint)}
-          pills={
-            <span className="rtn-pill" data-tone={endpointStatusMeta(activeEndpoint).tone}>
-              <span className="rtn-pill-dot" aria-hidden />
-              {t(endpointStatusMeta(activeEndpoint).label)}
-            </span>
-          }
-          warning={
-            !activeEndpoint.verified
-              ? t("Endpoint starts disabled and unverified. External deliveries are rejected at edge until verified and enabled.")
-              : activeEndpoint.state === "paused"
-                ? t("Paused: valid deliveries are held in bounded backlog (up to {cap} items) until re-enabled.").replace(
-                    "{cap}",
-                    String(activeEndpoint.hold_capacity),
-                  )
-                : undefined
-          }
+        <IncomingEndpointDetailDrawer
+          endpoint={activeEndpoint}
+          eventRoutines={eventRoutines}
+          deliveries={deliveries}
+          writable={c.writable}
+          busy={busy}
+          viewerZone={viewerZone}
+          revealedSecret={revealedSecret}
+          overlapExpiresAt={overlapExpiresAt}
+          actionErr={actionErr}
+          menu={detailMenu}
+          editTargetKind={editTargetKind}
+          editRoutineId={editRoutineId}
+          editAllowlist={editAllowlist}
+          editRateLimit={editRateLimit}
+          onEditTargetKind={setEditTargetKind}
+          onEditRoutineId={setEditRoutineId}
+          onEditAllowlist={setEditAllowlist}
+          onEditRateLimit={setEditRateLimit}
           onClose={() => {
             setOpenId(null);
             setDetail(null);
             setRevealedSecret(null);
             setOverlapExpiresAt(null);
           }}
-          menu={detailMenu}
-          secondary={
-            c.writable
-              ? !activeEndpoint.verified
-                ? (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() =>
-                        void runMutation(
-                          () => endpointsApi.verify(activeEndpoint.id),
-                          t("Endpoint verified (still disabled until enabled)."),
-                        )
-                      }
-                      disabled={busy}
-                    >
-                      {t("Verify only")}
-                    </Button>
-                  )
-                : activeEndpoint.state === "enabled"
-                  ? (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() =>
-                          void runMutation(
-                            () => endpointsApi.pause(activeEndpoint.id),
-                            t("Endpoint paused."),
-                          )
-                        }
-                        disabled={busy}
-                      >
-                        {t("Pause")}
-                      </Button>
-                    )
-                  : undefined
-              : undefined
+          onCopy={copyText}
+          onVerifyOnly={() =>
+            void runMutation(
+              () => endpointsApi.verify(activeEndpoint.id),
+              t("Endpoint verified (still disabled until enabled)."),
+            )
           }
-          primary={
-            c.writable
-              ? !activeEndpoint.verified
-                ? (
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onClick={() => void verifyAndEnable(activeEndpoint)}
-                      loading={busy}
-                    >
-                      {t("Verify & enable")}
-                    </Button>
-                  )
-                : activeEndpoint.state !== "enabled"
-                  ? (
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        onClick={() =>
-                          void runMutation(
-                            () => endpointsApi.enable(activeEndpoint.id),
-                            t("Endpoint enabled."),
-                          )
-                        }
-                        loading={busy}
-                      >
-                        {activeEndpoint.state === "paused" ? t("Resume") : t("Enable")}
-                      </Button>
-                    )
-                  : undefined
-              : undefined
+          onPause={() =>
+            void runMutation(
+              () => endpointsApi.pause(activeEndpoint.id),
+              t("Endpoint paused."),
+            )
           }
-          tabs={[
-            {
-              id: "overview",
-              label: t("Overview"),
-              panel: (
-                <div className="rtn-drawer-form">
-                  {actionErr && (
-                    <p className="text-label text-fail" role="alert">
-                      {actionErr}
-                    </p>
-                  )}
-
-                  {revealedSecret && (
-                    <div className="rtn-ep-secret-box" data-secret-reveal>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="slabel text-warn">{t("One-time secret — shown once")}</span>
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          onClick={() => copyText(revealedSecret, t("Copied secret."))}
-                        >
-                          {t("Copy secret")}
-                        </Button>
-                      </div>
-                      <code className="rtn-ep-code num">{revealedSecret}</code>
-                      <p className="text-micro text-ink-400">
-                        {overlapExpiresAt
-                          ? t("Prior secret remains accepted until {at} (15-minute overlap window). Closing clears this reveal.").replace(
-                              "{at}",
-                              fmtInZone(overlapExpiresAt, viewerZone) ?? fmtTime(overlapExpiresAt),
-                            )
-                          : t("Store this secret now — it cannot be read again once you close this drawer.")}
-                      </p>
-                    </div>
-                  )}
-
-                  <div className="rtn-card-box">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="slabel">
-                        {activeEndpoint.kind === "email" ? t("Email address") : t("Webhook URL")}
-                      </span>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() =>
-                          copyText(
-                            endpointAddress(activeEndpoint),
-                            activeEndpoint.kind === "email"
-                              ? t("Copied endpoint email.")
-                              : t("Copied webhook URL."),
-                          )
-                        }
-                      >
-                        {t("Copy")}
-                      </Button>
-                    </div>
-                    <code className="rtn-ep-code num">{endpointAddress(activeEndpoint)}</code>
-                    <dl className="space-y-1">
-                      <div className="rtn-kv">
-                        <dt>{t("Revision")}</dt>
-                        <dd className="num">rev {activeEndpoint.config_revision ?? "—"}</dd>
-                      </div>
-                      <div className="rtn-kv">
-                        <dt>{t("Hold capacity")}</dt>
-                        <dd className="num">{activeEndpoint.hold_capacity}</dd>
-                      </div>
-                      {activeEndpoint.kind === "webhook" && (
-                        <>
-                          <div className="rtn-kv">
-                            <dt>{t("Auth profile")}</dt>
-                            <dd className="num">{activeEndpoint.auth_mode}</dd>
-                          </div>
-                          <div className="rtn-kv">
-                            <dt>{t("Secret hint")}</dt>
-                            <dd className="num">{activeEndpoint.secret_hint ?? t("Hidden")}</dd>
-                          </div>
-                          {activeEndpoint.prev_secret_expires_at &&
-                            activeEndpoint.prev_secret_expires_at > Date.now() && (
-                              <div className="rtn-kv">
-                                <dt>{t("Overlap expires")}</dt>
-                                <dd className="num">
-                                  {fmtInZone(activeEndpoint.prev_secret_expires_at, viewerZone) ??
-                                    fmtTime(activeEndpoint.prev_secret_expires_at)}
-                                </dd>
-                              </div>
-                            )}
-                        </>
-                      )}
-                    </dl>
-                  </div>
-
-                  {activeEndpoint.kind === "webhook" && (
-                    <div className="rtn-card-box">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="slabel">{t("Credentials & curl test")}</span>
-                        <div className="flex flex-wrap gap-1.5">
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() =>
-                              copyText(
-                                buildWebhookCurlSnippet(activeEndpoint, revealedSecret),
-                                t("Copied curl snippet."),
-                              )
-                            }
-                          >
-                            {t("Copy curl")}
-                          </Button>
-                          {c.writable && (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              onClick={() => void rotateWebhookSecret(activeEndpoint)}
-                              disabled={busy}
-                            >
-                              {t("Rotate secret")}
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                      <pre className="rtn-ep-code num">
-                        {buildWebhookCurlSnippet(activeEndpoint, revealedSecret)}
-                      </pre>
-                    </div>
-                  )}
-
-                  {c.writable && (
-                    <div className="rtn-card-box">
-                      <span className="slabel">{t("Routing & limits")}</span>
-                      <div className="rtn-field">
-                        <label htmlFor="ep-edit-target">{t("Delivery target")}</label>
-                        <select
-                          id="ep-edit-target"
-                          className="rtn-input"
-                          value={editTargetKind}
-                          onChange={(e) =>
-                            setEditTargetKind(e.target.value === "routine" ? "routine" : "inbox")
-                          }
-                        >
-                          <option value="inbox">{t("Isolated inbox")}</option>
-                          <option value="routine">{t("Event routine")}</option>
-                        </select>
-                      </div>
-                      {editTargetKind === "routine" && (
-                        <div className="rtn-field">
-                          <label htmlFor="ep-edit-routine">{t("Event routine")}</label>
-                          <select
-                            id="ep-edit-routine"
-                            className="rtn-input"
-                            value={editRoutineId}
-                            onChange={(e) => setEditRoutineId(e.target.value)}
-                          >
-                            <option value="">{t("Choose an event routine…")}</option>
-                            {editRoutineId &&
-                              !eventRoutines.some((r) => r.id === editRoutineId) && (
-                                <option value={editRoutineId}>{editRoutineId}</option>
-                              )}
-                            {eventRoutines.map((r) => (
-                              <option key={r.id} value={r.id}>
-                                {r.name} ({r.status})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-                      {activeEndpoint.kind === "email" ? (
-                        <div className="rtn-field">
-                          <label htmlFor="ep-edit-allowlist">{t("Sender allowlist")}</label>
-                          <textarea
-                            id="ep-edit-allowlist"
-                            rows={2}
-                            className="rtn-input num"
-                            value={editAllowlist}
-                            onChange={(e) => setEditAllowlist(e.target.value)}
-                            placeholder="billing@supplier.com, *@partner.com"
-                          />
-                        </div>
-                      ) : (
-                        <div className="rtn-field">
-                          <label htmlFor="ep-edit-rpm">{t("Rate limit (req/min, 1–600)")}</label>
-                          <input
-                            id="ep-edit-rpm"
-                            type="number"
-                            min={1}
-                            max={600}
-                            className="rtn-input num"
-                            value={editRateLimit}
-                            onChange={(e) => setEditRateLimit(e.target.value)}
-                          />
-                        </div>
-                      )}
-                      <div className="flex justify-end">
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => void saveSettings(activeEndpoint)}
-                          disabled={busy}
-                        >
-                          {t("Save settings")}
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ),
-            },
-            {
-              id: "deliveries",
-              label: t("Recent deliveries"),
-              badge: deliveries.length > 0 ? <span className="num">{deliveries.length}</span> : undefined,
-              panel: (
-                <div className="rtn-drawer-form">
-                  <div className="flex justify-end">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => void refreshDeliveries(activeEndpoint)}
-                      disabled={busy}
-                    >
-                      {t("Refresh")}
-                    </Button>
-                  </div>
-                  {deliveries.length === 0 ? (
-                    <p className="text-label text-ink-500">{t("No deliveries recorded yet.")}</p>
-                  ) : (
-                    <div className="ap-rows">
-                      {deliveries.map((d) => (
-                        <div key={d.id} className="ap-row flex-wrap gap-2">
-                          <span className="min-w-0 flex-1">
-                            <b className="text-ink-200">{d.subject || d.event_id}</b>
-                            <small className="block text-micro text-ink-400">
-                              {d.sender}
-                              {d.refusal_code ? ` · ${d.refusal_code}` : ""}
-                              {d.auth_withheld ? ` · ${t("DKIM/DMARC fail — body withheld")}` : ""}
-                            </small>
-                          </span>
-                          <span className="flex items-center gap-2">
-                            <span className="rtn-pill" data-tone={deliveryOutcomeTone(d.outcome)}>
-                              <span className="rtn-pill-dot" aria-hidden />
-                              {d.outcome}
-                            </span>
-                            <small className="num">
-                              {d.created_at != null
-                                ? (fmtInZone(d.created_at, viewerZone) ?? fmtTime(d.created_at))
-                                : "—"}
-                            </small>
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ),
-            },
-          ]}
+          onVerifyAndEnable={() => void verifyAndEnable(activeEndpoint)}
+          onEnable={() =>
+            void runMutation(
+              () => endpointsApi.enable(activeEndpoint.id),
+              t("Endpoint enabled."),
+            )
+          }
+          onRotateSecret={() => void rotateWebhookSecret(activeEndpoint)}
+          onSaveSettings={() => void saveSettings(activeEndpoint)}
+          onRefreshDeliveries={() => void refreshDeliveries(activeEndpoint)}
         />
       )}
     </section>
