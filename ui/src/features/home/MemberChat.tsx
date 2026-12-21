@@ -1,24 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, ApiError } from "../../lib/api";
+import { api } from "../../lib/api";
 import { resources } from "../../lib/resources";
 import { useQuery, useResource } from "../../lib/useResource";
 import { buildMentionCandidates } from "../mentions/candidates";
 import { useWorkspaceTeammates } from "../mentions/useWorkspacePeople";
 import { useTranslate } from "../../lib/locale";
 import { onThreadReload } from "../../lib/masterChanged";
-import { displayUiNotice } from "../../lib/uiNotice";
 import { subscribeSse } from "../../lib/sse";
 import type { MasterState, ThreadRef } from "../../lib/types";
 import type { HostedTemplateList, HostedTemplateRail } from "../templates/HostedTemplateReview";
-import AssistantComposer from "../app-shell/chat/AssistantComposer";
 import { useAssistantModelState } from "../app-shell/chat/assistantModelState";
 import type { AttachDestination } from "../app-shell/chat/attach";
 import { composerDraftState, requestComposerFocus, setComposerDraft } from "../app-shell/chat/composerStore";
-import Conversation from "../app-shell/chat/Conversation";
 import { appendComposerDraft } from "./composerFill";
-import ConversationIdCopy from "./ConversationIdCopy";
-import { jumpLabel } from "./dock";
-import { fmtCommandResult, helpSummary, SLASH_COMMANDS, WIKI_COMMAND } from "./master";
+import { WIKI_COMMAND } from "./master";
 import NeedsRail, { type DocumentFollowUpState } from "./NeedsRail";
 import { conversationDecisions, homeDecisions } from "../decisions/useDecisions";
 import ConversationDecisions from "../app-shell/chat/ConversationDecisions";
@@ -38,29 +33,20 @@ import {
   sendToAssistant,
 } from "./memberThread";
 import { SurfaceSenderContext } from "./send";
-import { AgentSurfaceScopeContext, useAgentSurfaceScope } from "./surfaceCanvas";
-import { StreamBanner, ThreadTurn } from "./ThreadView";
+import { useAgentSurfaceScope } from "./surfaceCanvas";
 import {
   inFlightTurnKey,
   itemMessage,
   lastSeq,
-  newMessageId,
   threadItems,
   visibleWindow,
   WINDOW,
   type PendingAttachment,
 } from "./thread";
-import { ImageConversation } from "../canvas/imageConversation";
-import { openWikiView } from "../canvas/canvasStore";
 import { useCanvasFeed } from "../canvas/feed";
-import { BrowserCard, BrowserHeaderToggle } from "../canvas/BrowserPanel";
 import { useBrowserFeed } from "../canvas/browserStore";
-import { IconCaret } from "../../ui/icons";
 import {
-  AssistantAboutButton,
   AssistantActorProvider,
-  AssistantBootstrapCard,
-  AssistantFace,
   postPersonalProfile,
   toPersonalStage1Mutation,
   toPersonalUpdateMutation,
@@ -69,16 +55,13 @@ import {
   type PersonalProfileSaveResult,
 } from "../assistant/AssistantIdentity";
 import {
-  displayName,
-  messageLabel,
-  messagePlaceholder,
-  personalAssistantProfileHref,
   readPersonalIdentity,
   type AvatarLook,
   type IdentityRead,
   type PersonalProfileMutation,
   type PersonalProfileOutcome,
 } from "../assistant/identity";
+import MemberChatView, { type MemberLiveTurn, type MemberSurface } from "./MemberChatView";
 
 /**
  * CAD-1485: the member's own private-assistant chat, rendered inside the
@@ -96,23 +79,6 @@ import {
  * `key={scope}` on this component remounts it on any scope change, so
  * no local state, follow ref or scroll position leaks across.
  */
-/** The private surface's one state read: binding alias, conversation,
- *  bootstrap phase and the committed identity projection. */
-interface MemberSurface {
-  ok: boolean;
-  bootstrap: string | null;
-  conversation: string | null;
-  alias: string;
-  identity: IdentityRead;
-}
-
-interface MemberLiveTurn {
-  conversation: string;
-  message: string | null;
-  sendMessage?: string;
-  state: "working" | "reconnecting" | "stopped";
-}
-
 const LOADING_IDENTITY: IdentityRead = { state: "loading" };
 
 
@@ -724,267 +690,65 @@ export default function MemberChat({
     <main className={`home-workspace px-4 lg:px-8 pt-5 pb-3 w-full min-w-0 flex-1 min-h-0 grid gap-5 grid-rows-[minmax(0,1fr)] ${
       hasRail ? "rail:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]" : ""
     }`}>
-      <section className="min-w-0 flex flex-col min-h-0 gap-4" aria-label={t("assistant thread")}>
-        <div className="relative flex-1 min-h-0 flex flex-col" data-chat-panel>
-          <div
-            className="master-heading assistant-heading pb-2.5 border-b border-ink-700/70"
-            data-assistant-identity="personal"
-            data-identity-state={identity.state}
-          >
-            <div className="assistant-heading-text">
-              <div className="assistant-heading-name">
-                <h1 className="text-section font-semibold text-ink-100" data-assistant-name>
-                  <AssistantAboutButton className="assistant-identity-trigger" profileHref={personalAssistantProfileHref(actor.scope, actor.read, roster)}>
-                    <AssistantFace size={30} />
-                    <span className="assistant-identity-name">{displayName(identity, "personal", t)}</span>
-                    <IconCaret size={11} className="assistant-identity-chevron" />
-                  </AssistantAboutButton>
-                </h1>
-                {surface?.ok === false && (
-                  <span className="chip bg-warn/10 text-warn">{t("unavailable")}</span>
-                )}
-                {surface?.bootstrap === "pending" && (
-                  <span className="text-micro text-ink-500">{t("first-time setup")}</span>
-                )}
-              </div>
-            </div>
-            {canOpenReminders && <a className="lnk text-label" href="/agents/assistant?tab=routines#reminders">{t("Reminders")}</a>}
-            <div className="assistant-heading-actions">
-              {available && loaded && conversationId && thread.data?.conversation === conversationId && supportWorkspaceId && (
-                <ConversationIdCopy key={conversationId} id={conversationId} workspaceId={supportWorkspaceId} supportOnly />
-              )}
-              {!readOnly && surface?.bootstrap === "deferred" && identity.state === "ready" && (
-                <button
-                  type="button"
-                  className="lnk text-label"
-                  disabled={resumingBootstrap}
-                  onClick={() => void resumeBootstrap()}
-                >
-                  {t("Finish setup")}
-                </button>
-              )}
-              <BrowserHeaderToggle />
-            </div>
-          </div>
-
-          {history.error?.kind === "failed" && (
-            <div className="card px-3.5 py-3 mt-3 text-label text-fail break-words" role="alert">
-              {t("The thread could not be read —")} {history.error.text}{" "}
-              <button className="lnk" onClick={() => void store.refresh()}>{t("Retry")}</button>
-            </div>
-          )}
-          {history.error?.kind === "stale" && (
-            <div className="card px-3.5 py-3 mt-3 text-label text-warn break-words" role="alert">
-              {t("The latest refresh failed — showing the last history it read.")} {history.error.text}{" "}
-              <button className="lnk" onClick={() => void store.refresh()}>{t("Retry")}</button>
-            </div>
-          )}
-          {!loaded && history.error?.kind !== "failed" && (
-            <p className="text-label text-ink-500 pt-3">{t("Reading the thread…")}</p>
-          )}
-          {interrupted && (
-            <div className="pt-2">
-              <StreamBanner
-                progress={interrupted}
-                onRetry={() => {
-                  if (available) retryActivity.current?.();
-                  else loadSurface();
-                }}
-              />
-            </div>
-          )}
-
-          <div className="chat-scroll-wrap">
-            <div className="chat-scroll min-h-0 flex-1 overflow-y-auto pt-3" ref={scrollRef} onScroll={chatScroll.onScroll} data-chat-scroll>
-              <div className="chat-scroll-content" ref={contentRef} data-scroll-content>
-                {showBootstrapCard && identity.state === "ready" && (
-                  <AssistantBootstrapCard
-                    identity={identity.identity}
-                    onComplete={completeBootstrap}
-                    onDefer={deferBootstrap}
-                  />
-                )}
-                {empty && !showBootstrapCard && (
-                  <div className="chat-empty">
-                    <p className="text-label text-ink-400">
-                      {t("This is your private assistant — say hello to begin.")}
-                    </p>
-                  </div>
-                )}
-                {hidden > 0 || moreBefore ? (
-                  <div className="flex justify-center">
-                    <button className="lnk text-label disabled:opacity-50" disabled={loadingEarlier} onClick={onEarlier}>
-                      {loadingEarlier ? t("Loading…") : t("Load earlier messages")}
-                    </button>
-                  </div>
-                ) : null}
-                <ImageConversation.Provider value={surface?.conversation ?? null}>
-                <AgentSurfaceScopeContext.Provider value={agentSurfaceScope}>
-                <Conversation
-                  mode={{ kind: "home" }}
-                  highlightSkillCommand
-                  items={shown}
-                  running={running}
-                  runningUnnamed={runningUnnamed}
-                  activity={(item) => item === openingItem
-                    ? { kind: "row", position: "after", node: <ThreadTurn items={[]} running /> }
-                    : null}
-                  legacyTranscript={!items.some((item) => item.type === "answer")}
-                  readOnly={readOnly}
-                  liveAfter={liveAfter.current ?? 0}
-                  onOpenIssue={onOpenIssue}
-                  onRetry={onRetry}
-                  onDiscard={onDiscard}
-                />
-                </AgentSurfaceScopeContext.Provider>
-                <BrowserCard />
-                </ImageConversation.Provider>
-              </div>
-            </div>
-
-            {chatScroll.pill.show && (
-              <button
-                type="button"
-                className="newpill"
-                onClick={chatScroll.jumpToLatest}
-                data-jump-to-latest
-                data-kind={chatScroll.pill.kind}
-              >
-                {chatScroll.pill.kind === "streaming" && <span className="newpill-dot" aria-hidden="true" />}
-                <span aria-hidden="true">↓</span>{" "}
-                {chatScroll.pill.kind === "unseen"
-                  ? jumpLabel(chatScroll.unseen, t)
-                  : chatScroll.pill.kind === "streaming"
-                    ? t("Generating…")
-                    : t("Jump to latest")}
-              </button>
-            )}
-          </div>
-
-          <div className="chatdock" ref={dockRef} data-chat-dock>
-            {/* Inside the dock: it is absolutely placed, so a note before it
-                would sit behind the composer. */}
-            {sendNote !== null && (
-              <div className="text-micro text-ink-500 px-1 pb-1" role="status">{sendNote}</div>
-            )}
-            <AssistantComposer
-              density="full"
-              storeKey={composerKey}
-              preparing={surface === null && !readOnly}
-              block={readOnly ? t("The board is read-only.") : null}
-              commands={memberCommands}
-              onCommand={(name, arg) => {
-                if (name === "help") {
-                  setSendNote(helpSummary(memberCommands));
-                  return arg ? false : undefined;
-                }
-                if (name === "wiki") {
-                  if (!wikiEnabled) {
-                    setSendNote(t("This command isn't available in this workspace. `/help` lists what is."));
-                    return arg ? false : undefined;
-                  }
-                  const query = arg.trim();
-                  setSendNote(null);
-                  openWikiView({
-                    mode: "search",
-                    query,
-                    title: query ? `“${query}”` : t("Wiki search"),
-                  });
-                  return;
-                }
-                if (name === "skills") {
-                  setSendNote(t("Choose a skill from the /skills menu."));
-                  return false;
-                }
-                if (name === "new") {
-                  setSendNote(t("This command isn't available in this workspace. `/help` lists what is."));
-                  return arg ? false : undefined;
-                }
-                const knownSlash = SLASH_COMMANDS.find((c) => c.name === name);
-                if (!knownSlash) {
-                  setSendNote(t("Unknown command — `/help` lists what is available."));
-                  return false;
-                }
-                const known = memberCommands.find((c) => c.name === name);
-                if (!known) {
-                  setSendNote(t("This command isn't available in this workspace. `/help` lists what is."));
-                  return arg ? false : undefined;
-                }
-                if (arg && known.arg === undefined) {
-                  setSendNote(t("This command takes nothing after its name, so it did not run."));
-                  return false;
-                }
-                if (conversationId === null) {
-                  setSendNote(t("Your assistant conversation must be ready before running commands."));
-                  return false;
-                }
-                void api
-                  .masterCommand(name, arg || undefined, undefined, undefined, conversationId)
-                  .then((r) => {
-                    refreshMemberModelState();
-                    const formatted = fmtCommandResult(r);
-                    setSendNote(formatted.text ?? (formatted.value !== undefined ? JSON.stringify(formatted.value) : t("Done")));
-                  })
-                  .catch((e: unknown) => {
-                    setSendNote(e instanceof ApiError ? e.message : String(e));
-                  });
-                return true;
-              }}
-              stop={
-                running !== null && !readOnly && conversationId !== null && memberCanStop
-                  ? {
-                      onStop: () => {
-                        void api
-                          .masterCommand("stop", undefined, undefined, running, conversationId)
-                          .then((r) => {
-                            refreshMemberModelState();
-                            const text = fmtCommandResult(r).text;
-                            if (text) setSendNote(text);
-                          })
-                          .catch((e: unknown) => {
-                            setSendNote(e instanceof ApiError ? e.message : String(e));
-                          });
-                      },
-                    }
-                  : null
-              }
-              mentionCandidates={memberMentionCandidates}
-              allowNote
-              onNotice={(notice) => setSendNote(displayUiNotice(notice, t))}
-              onSend={({ body, attachments }) => {
-                const message = newMessageId();
-                rememberViewRequest(message);
-                return sendToAssistant(scope, body, message, undefined, attachments).then((receipt) => {
-                  // The actual receipt decides the note: a queued-but-
-                  // unlaunched send names its cause, never a fake reply.
-                  setSendNote(
-                    receipt.ok && receipt.attention
-                      ? `${t("Sent")} — ${receipt.attention}`
-                      : null,
-                  );
-                  engage();
-                })
-              }}
-              refocusAfterSend
-              attach={{
-                enabled: canAttach,
-                reason: readOnly
-                  ? t("The board is read-only.")
-                  : t("Your assistant conversation must be ready before attaching files."),
-                destination: attachDestination,
-              }}
-              modelPicker={{
-                ...memberModelPicker,
-                loading: surface === null || (available && conversationId !== null && memberModelState.data === null && memberModelState.status !== "failed"),
-              }}
-              className="card p-2.5 relative"
-              placeholder={messagePlaceholder(identity, "personal", t)}
-              ariaLabel={messageLabel(identity, "personal", t)}
-              formProps={{ "data-composer": "" }}
-            />
-          </div>
-        </div>
-      </section>
+      <MemberChatView
+        scope={scope}
+        readOnly={readOnly}
+        supportWorkspaceId={supportWorkspaceId}
+        wikiEnabled={wikiEnabled}
+        surface={surface}
+        identity={identity}
+        actor={actor}
+        roster={roster}
+        available={available}
+        loaded={loaded}
+        conversationId={conversationId}
+        threadConversation={thread.data?.conversation}
+        canOpenReminders={canOpenReminders}
+        resumingBootstrap={resumingBootstrap}
+        onResumeBootstrap={() => void resumeBootstrap()}
+        history={history}
+        onRefreshHistory={() => void store.refresh()}
+        interrupted={interrupted}
+        onRetryActivity={() => {
+          if (available) retryActivity.current?.();
+          else loadSurface();
+        }}
+        scrollRef={scrollRef}
+        contentRef={contentRef}
+        dockRef={dockRef}
+        chatScroll={chatScroll}
+        showBootstrapCard={showBootstrapCard}
+        onCompleteBootstrap={completeBootstrap}
+        onDeferBootstrap={deferBootstrap}
+        empty={empty}
+        hidden={hidden}
+        moreBefore={moreBefore}
+        loadingEarlier={loadingEarlier}
+        onEarlier={onEarlier}
+        agentSurfaceScope={agentSurfaceScope}
+        shown={shown}
+        running={running}
+        runningUnnamed={runningUnnamed}
+        openingItem={openingItem}
+        legacyTranscript={!items.some((item) => item.type === "answer")}
+        liveAfter={liveAfter.current ?? 0}
+        onOpenIssue={onOpenIssue}
+        onRetry={onRetry}
+        onDiscard={onDiscard}
+        sendNote={sendNote}
+        onSendNote={setSendNote}
+        composerKey={composerKey}
+        memberCommands={memberCommands}
+        memberCanStop={memberCanStop}
+        refreshMemberModelState={refreshMemberModelState}
+        memberMentionCandidates={memberMentionCandidates}
+        rememberViewRequest={rememberViewRequest}
+        onEngage={engage}
+        canAttach={canAttach}
+        attachDestination={attachDestination}
+        memberModelPicker={memberModelPicker}
+        modelPickerLoading={surface === null || (available && conversationId !== null && memberModelState.data === null && memberModelState.status !== "failed")}
+      />
       {hasRail && (
         <aside className="absolute rail:static min-w-0 rail:h-full rail:min-h-0">
           <NeedsRail
