@@ -16,8 +16,9 @@ export function IssueRefLink({ id, project, kind = "issue" }: { id: string; proj
   const open = useContext(OpenWorkItem);
   return (
     <IssueReference id={id}>
-      {project ? (
+      {(ref) => project ? (
         <Link
+          ref={ref}
           href={issuePath(project, id)}
           className="threads-ref"
           onClick={(event) => {
@@ -28,7 +29,7 @@ export function IssueRefLink({ id, project, kind = "issue" }: { id: string; proj
         >
           {id}
         </Link>
-      ) : <span className="threads-ref">{kind === "issue" ? id : `${kind}:${id}`}</span>}
+      ) : <span ref={ref} tabIndex={-1} className="threads-ref">{kind === "issue" ? id : `${kind}:${id}`}</span>}
     </IssueReference>
   );
 }

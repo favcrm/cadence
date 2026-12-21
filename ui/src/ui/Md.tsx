@@ -562,9 +562,9 @@ function buildComponents(
         WHOLE_ISSUE_ID.test(issueId) ? (
           onOpen && knownIssue ? (
             <IssueReference id={issueId}>
-              {knownIssue(issueId)
-                ? <button className="lnk num" onClick={() => onOpen(issueId)}>{nested}</button>
-                : <span className="num">{children}</span>}
+              {(ref) => knownIssue(issueId)
+                ? <button ref={ref} className="lnk num" onClick={() => onOpen(issueId)}>{nested}</button>
+                : <span ref={ref} tabIndex={-1} className="num">{children}</span>}
             </IssueReference>
           ) : onOpen ? (
             <button className="lnk num" onClick={() => onOpen(issueId)}>{nested}</button>

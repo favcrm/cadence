@@ -11,6 +11,7 @@ const { EntryRow } = require<typeof import("../src/features/threads/ThreadsTimel
 const { OpenWorkItem } = require<typeof import("../src/features/threads/IssueRefLink")>("../src/features/threads/IssueRefLink");
 const { useThreadIssueProjects } = require<typeof import("../src/features/threads/useThreadIssueProjects")>("../src/features/threads/useThreadIssueProjects");
 const { useIssueSearch } = require<typeof import("../src/features/issues/useIssueSearch")>("../src/features/issues/useIssueSearch");
+const { LiveUpdates } = require<typeof import("../src/lib/liveUpdates")>("../src/lib/liveUpdates");
 const { NavigationProvider } = require<typeof import("../screen-ui/src/navigation")>("../screen-ui/src/navigation");
 const { hostNavigation } = require<typeof import("../src/ui/hostNavigation")>("../src/ui/hostNavigation");
 
@@ -99,6 +100,33 @@ async function run() {
   const Deferred = Promise as unknown as {
     withResolvers<T>(): { promise: Promise<T>; resolve: (value: T) => void };
   };
+  let flush!: () => void;
+  const live = new LiveUpdates({
+    resync: () => catalog.markInvalid(),
+    invalidate: () => {},
+    patch: (_, data) => applyIssueCollectionChange({ type: "delete", id: String(data.id) }),
+    schedule: (fn) => { flush = fn; return 1 as unknown as ReturnType<typeof setTimeout>; },
+    onIssueBatch: (keys) => catalog.setBatchPending(keys === null),
+  });
+  live.event({ type: "hello", data: '{"entities":true}', id: null });
+  const aggregate = async () => React.act(async () => {
+    live.event({ type: "issue", data: '{"id":"OTHER-4"}', id: null });
+    live.event({ type: "aggregates", data: '{"resources":["projects","overview"]}', id: null });
+  });
+  for (const selector of ["button.lnk", "a.threads-ref"]) {
+    host.querySelector<HTMLElement>(selector)!.focus();
+    await aggregate();
+    assertCondition(!link() && !button(), "unconfirmed project scope leaves no actionable links");
+    await React.act(async () => flush());
+    assertEqual(document.activeElement, host.querySelector(selector), "entity plus project aggregate preserves focus");
+  }
+  const elsewhere = document.body.appendChild(document.createElement("button"));
+  await aggregate();
+  elsewhere.focus();
+  await React.act(async () => flush());
+  assertEqual(document.activeElement, elsewhere, "confirmation cannot steal focus back");
+  elsewhere.remove();
+  live.close();
   const switched = Deferred.withResolvers<Response>();
   response = () => switched.promise;
   await render("", ["OPS-3"]);
