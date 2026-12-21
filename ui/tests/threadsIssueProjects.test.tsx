@@ -10,6 +10,7 @@ const { ObserveIssue } = require<typeof import("../src/ui/IssueReference")>("../
 const { EntryRow } = require<typeof import("../src/features/threads/ThreadsTimelineRows")>("../src/features/threads/ThreadsTimelineRows");
 const { OpenWorkItem } = require<typeof import("../src/features/threads/IssueRefLink")>("../src/features/threads/IssueRefLink");
 const { useThreadIssueProjects } = require<typeof import("../src/features/threads/useThreadIssueProjects")>("../src/features/threads/useThreadIssueProjects");
+const { useIssueSearch } = require<typeof import("../src/features/issues/useIssueSearch")>("../src/features/issues/useIssueSearch");
 const { NavigationProvider } = require<typeof import("../screen-ui/src/navigation")>("../screen-ui/src/navigation");
 const { hostNavigation } = require<typeof import("../src/ui/hostNavigation")>("../src/ui/hostNavigation");
 
@@ -20,9 +21,13 @@ let response: (ids: string[]) => Promise<Response> = async (ids) => Response.jso
 });
 globalThis.fetch = async (path) => {
   const url = new URL(String(path), location.href);
+  if (url.pathname === "/api/issue-search") {
+    searches++;
+    return Response.json({ issues: [], more: false, ambiguous: false });
+  }
   if (url.pathname === "/api/issues") {
     lists++;
-    return Response.json({ issues: workspace });
+    return pendingList ?? Response.json({ issues: workspace });
   }
   assertEqual(url.pathname, "/api/issue-projects", "only scoped reads");
   const ids = url.searchParams.getAll("id");
@@ -30,12 +35,16 @@ globalThis.fetch = async (path) => {
   return response(ids);
 };
 let lists = 0;
+let searches = 0;
+let pendingList: Promise<Response> | null = null;
 const catalog = resources.issues;
 const opened: string[] = [];
-function Conversation({ text, refs }: { text: string; refs: string[] }) {
+function Conversation({ text, refs, query }: { text: string; refs: string[]; query: string }) {
   const { observe, issueProjects } = useThreadIssueProjects(catalog);
+  const { result } = useIssueSearch(catalog, query);
   return (
     <NavigationProvider adapter={hostNavigation}>
+      <output>{result.issues[0]?.id}</output>
       <OpenWorkItem.Provider value={(id) => opened.push(id)}>
         <ObserveIssue.Provider value={observe}>
           <EntryRow issueProjects={issueProjects} entry={{ seq: 1, role: "agent", kind: "message", text,
@@ -49,7 +58,8 @@ function Conversation({ text, refs }: { text: string; refs: string[] }) {
 async function run() {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
-  const render = (text: string, refs: string[] = []) => React.act(async () => root.render(<Conversation text={text} refs={refs} />));
+  const render = (text: string, refs: string[] = [], query = "") =>
+    React.act(async () => root.render(<Conversation text={text} refs={refs} query={query} />));
   const link = () => host.querySelector("a.threads-ref")?.getAttribute("href");
   const button = () => host.querySelector<HTMLButtonElement>("button.lnk");
   await render("`CODE-8` and [URL-9](https://example.org)");
@@ -84,6 +94,14 @@ async function run() {
   const Deferred = Promise as unknown as {
     withResolvers<T>(): { promise: Promise<T>; resolve: (value: T) => void };
   };
+  const switched = Deferred.withResolvers<Response>();
+  response = () => switched.promise;
+  await render("", ["OPS-3"]);
+  await React.act(async () => applyIssueCollectionChange({ type: "delete", id: "CAD-1" }));
+  response = async () => Response.json({ issues: [{ id: "CAD-1", project: "back" }] });
+  await render("CAD-1", ["CAD-1"]);
+  await React.act(async () => switched.resolve(Response.json({ issues: [{ id: "OPS-3", project: "ops" }] })));
+  assertEqual(link(), "/projects/back/issues/CAD-1", "switching back checks a placement changed while away");
   const pending = Deferred.withResolvers<Response>();
   response = () => pending.promise;
   await React.act(async () => applyIssueCollectionChange({ type: "delete", id: "CAD-1" }));
@@ -128,6 +146,17 @@ async function run() {
     assertCondition(!catalog.observed(), "empty conversation releases legacy list");
   }
   assertEqual(lists, 3, "one borrowed read and one per legacy capability miss");
+  const delayed = Deferred.withResolvers<Response>();
+  pendingList = delayed.promise;
+  await render("", ["CAD-1"]);
+  await render("", ["CAD-1"], "CAD-1");
+  pendingList = null;
+  await React.act(async () => delayed.resolve(Response.json({ issues: workspace })));
+  assertEqual(lists, 4, "header search does not repeatedly supersede the older board list");
+  assertEqual(searches, 0, "search shares the pending legacy read");
+  assertEqual(link(), "/projects/cached/issues/CAD-1", "fallback resolves while search is active");
+  assertEqual(host.querySelector("output")?.textContent, "CAD-1", "search uses the settled fallback");
+  await render("");
 
   // Bound traffic rather than wall time. Put one target at the very end of
   // each live catalog to exercise the worst case for the borrowed-list scan.

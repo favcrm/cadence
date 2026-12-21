@@ -62,7 +62,7 @@ fn real_kind(path: &Path, directory: bool) -> Result<bool> {
     }
 }
 
-pub(super) fn active_readable(pm: &Pm, actor: &str) -> Result<BTreeSet<String>> {
+fn active_readable(pm: &Pm, actor: &str) -> Result<BTreeSet<String>> {
     let readable = crate::ui::project_policy::readable(pm, actor);
     Ok(write::checked_project_dirs(pm)?
         .into_iter()
@@ -72,14 +72,15 @@ pub(super) fn active_readable(pm: &Pm, actor: &str) -> Result<BTreeSet<String>> 
 }
 
 /// Resolve only requested, native-valid names under checked, readable active roots.
-pub(super) fn resolve(pm: &Pm, readable: &BTreeSet<String>, ids: &[String]) -> Result<Value> {
+pub(super) fn resolve(pm: &Pm, actor: &str, ids: &[String]) -> Result<Value> {
+    let readable = active_readable(pm, actor)?;
     let mut matches: HashMap<&str, Option<&str>> = ids
         .iter()
         .map(String::as_str)
         .filter(|id| model::valid_id(id))
         .map(|id| (id, None))
         .collect();
-    for project in readable {
+    for project in &readable {
         let root = pm.dir.join(project);
         if !real_kind(&root, true)? {
             continue;
@@ -105,6 +106,9 @@ pub(super) fn resolve(pm: &Pm, readable: &BTreeSet<String>, ids: &[String]) -> R
                 return Err(crate::error::Error::rejected("ambiguous issue project"));
             }
         }
+    }
+    if active_readable(pm, actor)? != readable {
+        return Err(crate::error::Error::rejected("project read scope changed"));
     }
     let mut issues = Vec::new();
     for id in ids {

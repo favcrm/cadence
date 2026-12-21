@@ -112,7 +112,9 @@ fn cad3427_issue_projects_contract_and_read_scope() {
     assert_eq!(get(&rig, &member, one), json!({"issues": []}));
     std::fs::remove_file(&issue_file).unwrap();
     assert_eq!(get(&rig, &member, one), json!({"issues": []}));
-    std::os::unix::fs::symlink(rig.pm.join("cad/CAD-1/issue.md"), &issue_file).unwrap();
+    let external = rig.pm.join("matching-issue.md");
+    std::fs::write(&external, &original).unwrap();
+    std::os::unix::fs::symlink(&external, &issue_file).unwrap();
     assert_eq!(get(&rig, &member, one), json!({"issues": []}));
     std::fs::remove_file(&issue_file).unwrap();
     std::fs::write(&issue_file, original).unwrap();

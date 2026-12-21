@@ -77,6 +77,14 @@ export function useThreadIssueProjects(catalog: Resource<IssueCard[]>) {
         if (project) projects.set(id, project);
         else if (!current?.projects || !current.ids.has(id)) missing.push(id);
       }
+      // Retire departed hits and misses before awaiting a different batch.
+      // Their events are no longer observed, even if the user switches back.
+      const reused = ids.size - missing.length;
+      if (current?.projects && missing.length && reused < current.ids.size) {
+        const kept = new Set([...current.ids].filter((id) => ids.has(id)));
+        setAnswer(reused ? { version, ids: kept, projects } : null);
+        return;
+      }
       try {
         for (let i = 0; i < missing.length; i += BATCH) {
           const batch = missing.slice(i, i + BATCH);

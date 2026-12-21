@@ -986,31 +986,17 @@ pub(super) fn handle(
                     }
                 };
                 if let Some(ids) = ids {
-                    let result = if actor == "operator" {
-                        (|| {
-                            let readable = issue_projects::active_readable(&pm, &actor)?;
-                            let result = issue_projects::resolve(&pm, &readable, &ids)?;
-                            if issue_projects::active_readable(&pm, &actor)? != readable {
-                                return Err(Error::rejected("project read scope changed"));
-                            }
-                            Ok(result)
-                        })()
-                    } else {
-                        let Some(admission) = read_admission.as_ref() else {
-                            send(request, err_response(503, "read admission is missing"));
-                            return;
-                        };
-                        member_scope::readable_issue_projects(
-                            state_dir,
-                            &pm,
-                            &actor,
-                            &admission.relay_proof(),
-                            &ids,
-                        )
-                    };
+                    // This projection has no job or agent fields. Re-prove the
+                    // admitted session and its project grants, not job history.
+                    let result = issue_projects::resolve(&pm, &actor, &ids);
                     match result {
-                        Ok(payload) => send(request, json_response(payload)),
-                        Err(_) => send(
+                        Ok(payload)
+                            if read_admission
+                                .is_some_and(|mut a| a.still_live_before_frame(state_dir)) =>
+                        {
+                            send(request, json_response(payload))
+                        }
+                        _ => send(
                             request,
                             err_response(503, "issue project scope is unavailable"),
                         ),

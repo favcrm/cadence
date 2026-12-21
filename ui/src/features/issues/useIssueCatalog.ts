@@ -5,6 +5,15 @@ import type { IssueCard } from "../../lib/types";
 const unsubscribe = () => () => {};
 const noSnapshot = () => null;
 
+// A scoped reply supersedes an older list. When an older board actually
+// needs the list, don't let another scoped reader restart and supersede
+// every retry. This does not block search on ordinary board-list refreshes.
+const legacyLoads = new WeakSet<Resource<IssueCard[]>>();
+function loadLegacy(catalog: Resource<IssueCard[]>) {
+  legacyLoads.add(catalog);
+  void catalog.revalidate().finally(() => legacyLoads.delete(catalog));
+}
+
 /** Borrow only a live, settled workspace list. A scoped read watches invalidations
  * without itself fetching or retaining the list, except on pre-route boards. */
 export function useIssueCatalog(catalog: Resource<IssueCard[]>, active: boolean, includes?: (id: string) => boolean) {
@@ -40,12 +49,13 @@ export function useIssueCatalog(catalog: Resource<IssueCard[]>, active: boolean,
   const fallbackToList = useCallback(() => {
     setLegacy(true);
     // Retry once on entry, even if another screen's last list read failed.
-    void catalog.revalidate();
+    loadLegacy(catalog);
   }, [catalog]);
   useEffect(() => {
     if (!active) setLegacy(false);
-    else if (legacy && !pending && !local && !snapshot?.inFlight && !snapshot?.error) void catalog.revalidate();
+    else if (legacy && !pending && !local && !snapshot?.inFlight && !snapshot?.error) loadLegacy(catalog);
   }, [active, legacy, catalog, local, pending, snapshot]);
   const listFailed = legacy && !snapshot?.inFlight && !!snapshot?.error;
-  return { version: pending || local ? null : version, getVersion: observer.observationVersion, local, listFailed, fallbackToList };
+  const waitingForList = catalog.get().inFlight && legacyLoads.has(catalog);
+  return { version: pending || local || waitingForList ? null : version, getVersion: observer.observationVersion, local, listFailed, fallbackToList };
 }

@@ -350,28 +350,6 @@ pub(super) fn readable_search_views(
     Ok(views)
 }
 
-/// Prove the same member scope around bounded issue-project lookups.
-pub(super) fn readable_issue_projects(
-    state_dir: &Path,
-    pm: &Pm,
-    actor: &str,
-    proof: &operator::ReadRelayProof,
-    ids: &[String],
-) -> Result<Value> {
-    let jobs = readable_job_state_with_bindings(state_dir, pm, actor, proof, false)?;
-    let scope = member_agent_scope(state_dir, proof)?;
-    let readable = super::issue_projects::active_readable(pm, actor)?;
-    let result = super::issue_projects::resolve(pm, &readable, ids)?;
-    if super::issue_projects::active_readable(pm, actor)? != readable
-        || readable_job_state_with_bindings(state_dir, pm, actor, proof, false)?.fingerprint
-            != jobs.fingerprint
-        || member_agent_scope(state_dir, proof)? != scope
-    {
-        return Err(Error::rejected("member read scope changed"));
-    }
-    Ok(result)
-}
-
 /// Build cards from the current member-visible jobs and agent bindings.
 pub(in crate::ui) fn readable_member_board(
     state_dir: &Path,
