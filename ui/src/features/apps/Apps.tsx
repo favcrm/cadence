@@ -1,12 +1,11 @@
-import { canOpenInstall } from "../explorer/installAccess";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { resources } from "../../lib/resources";
 import { navigate, useHref } from "../../lib/useLocation";
-import { useLocale, useTranslate } from "../../lib/locale";
+import { useLocale } from "../../lib/locale";
 import { onPrivateReadsPaused, onPrivateSessionReset } from "../../lib/privateSession";
 import { privateSessionGeneration } from "../../lib/privateSession";
 import { hostedRestoreAvailable, pendingHostedLifecycle, runHostedLifecycle } from "../workspace-apps/hostedPrivateLifecycle";
-import { localizedAppCategory, localizedAppTagline, localizedAppTitle, parseAppDisplayI18n, type TranslateFn } from "../workspace-apps/appLocale";
+import { localizedAppCategory } from "../workspace-apps/appLocale";
 import {
   applyHostedLifecycleToHome,
   appExplorer,
@@ -30,14 +29,14 @@ import {
   type Installation,
 } from "../workspace-apps/workspaceApps";
 import { useQuery, useResource } from "../../lib/useResource";
-import type { AppRow } from "../../lib/types";
-import { homeNeeds, type HomeNeed } from "../home/needs";
-import { appApprovalChip, appHref, appPurpose, installedAppHref, installationAppHref, runsSummary, screenInstallHref } from "./appViewModel";
+import { homeNeeds } from "../home/needs";
+import { installedAppHref, installationAppHref } from "./appViewModel";
 import { useBackoffLoad } from "../workspace-apps/useBackoffLoad";
 import { useInstallations } from "../workspace-apps/useInstallations";
 import { PrivateAppDialog } from "../workspace-apps/PrivateAppDialog";
 import { ResourceGate } from "../../ui/ResourceStatus";
-import { AppTile, AppTileSkeletons } from "./AppTile";
+import { AppTileSkeletons } from "./AppTile";
+import { AppCard, homeAppTagline, homeAppTitle, InstalledCard } from "./AppCards";
 import "./apps.css";
 import Link from "../../ui/Link";
 import Button from "../../ui/Button";
@@ -46,24 +45,8 @@ import { appErrorCopy, appLoadErrorCopy, UNVERIFIED_APPS_COPY } from "../explore
 import type { Viewer } from "../projects/work";
 import { AppGlyph } from "../explorer/shared";
 import PageState from "../../ui/PageState";
-import { IconApps, IconLock, IconSearch, IconSettings } from "../../ui/icons";
+import { IconApps, IconLock, IconSearch } from "../../ui/icons";
 import "../explorer/explorer.css";
-
-function homeAppTitle(h: HomeInstallation, locale: string, t: TranslateFn): string {
-  return localizedAppTitle(
-    { title: h.title, i18n: parseAppDisplayI18n(h.i18n, { wire: true }), listing: h.listing },
-    locale,
-    t,
-  );
-}
-
-function homeAppTagline(h: HomeInstallation, locale: string, t: TranslateFn): string {
-  return localizedAppTagline(
-    { tagline: h.tagline, i18n: parseAppDisplayI18n(h.i18n, { wire: true }), listing: h.listing },
-    locale,
-    t,
-  );
-}
 
 type FilterKey = "all" | "pinned" | "updates" | "attention" | `cat:${string}`;
 
@@ -801,169 +784,4 @@ export default function Apps({
       )}
     </main>
   );
-}
-
-/**
- * One installed app's launcher tile: bespoke SVG icon, title, real summary,
- * and version/status footer. Uses a stretched main link so the footer update
- * version link (`→ vX.Y.Z`), pin button, and Settings gear stay clickable without nested links.
- */
-function InstalledCard({
-  h,
-  updateHint,
-  layout,
-  pinned,
-  canPin,
-  localized,
-  href,
-  settingsHref,
-  onPin,
-  onOpen,
-  warm,
-}: {
-  h: HomeInstallation;
-  updateHint: CatalogUpdateHint | null;
-  layout: "grid" | "list";
-  pinned: boolean;
-  canPin: boolean;
-  localized?: { title: string; tagline: string };
-  href: string | null;
-  settingsHref: string | null;
-  onPin: () => void;
-  onOpen: () => void;
-  warm: (installId: string, href: string) => void;
-}) {
-  const { locale, t } = useLocale();
-  const state = h.attention.state;
-  const catalogUpdate = state === "ok" ? updateHint : null;
-  const effectiveState = catalogUpdate ? "update" : state;
-  const statusKey =
-    effectiveState === "off" ? "Access off"
-    : effectiveState === "setup" ? "Finish setup"
-    : effectiveState === "update" ? "Update ready"
-    : effectiveState === "attention" ? "Needs attention"
-    : "Installed";
-  const tone = effectiveState === "update" ? "info" : effectiveState === "setup" || effectiveState === "attention" ? "warn" : "";
-  const listing = h.listing;
-  const category = listing?.category;
-  const title = localized?.title ?? homeAppTitle(h, locale, t);
-  const summary = localized?.tagline ?? homeAppTagline(h, locale, t);
-  const publisher = listing?.publisher?.name;
-  return (
-    <AppTile
-      name={h.name}
-      icon={h.icon}
-      title={title}
-      summary={summary}
-      category={category ? localizedAppCategory(category, locale) : undefined}
-      meta={<>
-        {publisher && <span className="card-publisher">{publisher}</span>}
-        {h.project && <span className="card-publisher">{t("Project")}: {h.project}</span>}
-      </>}
-      version={h.version ? `v${h.version}` : t("Installed")}
-      status={t(statusKey)}
-      statusId={`app-card-status-${h.install_id}`}
-      statusAction={catalogUpdate ? <Link id={`app-card-status-${h.install_id}`} className="app-update-link num" href={catalogUpdateHref(catalogUpdate.catalogId, h.install_id)} aria-label={`${t("Review update")} — ${title} (v${catalogUpdate.latestVersion})`} title={t("Review update")}>→ v{catalogUpdate.latestVersion}</Link> : undefined}
-      tone={tone}
-      href={href}
-      note={t("No unique app page — see Manage")}
-      onOpen={onOpen}
-      onPrefetch={href === null ? undefined : () => warm(h.install_id, href)}
-      pinned={pinned}
-      compact={layout === "list"}
-      actions={<>
-        <button
-          type="button"
-          className={`app-card-action-btn ${pinned ? "is-pinned" : ""}`}
-          disabled={!canPin}
-          aria-pressed={pinned}
-          aria-label={`${t(pinned ? "Unpin" : "Pin")} ${title}`}
-          title={t(pinned ? "Unpin" : "Pin")}
-          onClick={onPin}
-        >
-          {pinned ? "★" : "☆"}
-        </button>
-        {settingsHref !== null && (
-          <Link
-            className="app-card-settings"
-            href={settingsHref}
-            aria-label={`${t("Settings")} — ${title}`}
-            title={t("Settings")}
-          >
-            <IconSettings size={14} />
-          </Link>
-        )}
-      </>}
-    />
-  );
-}
-
-function AppCard({
-  row,
-  installs,
-  needs,
-}: {
-  row: AppRow;
-  installs: Installation[] | null;
-  needs: HomeNeed[];
-}) {
-  const t = useTranslate();
-  const approval = appApprovalChip(row, t);
-  const title = row.title?.trim() || row.name || t("App");
-  const appName = row.name;
-  const legacyHref = appName ? appHref(row.project, appName) : null;
-  const screenHref = appName ? screenInstallHref(installs, row.project, appName) : null;
-  const sameName = appName ? (installs ?? []).filter((i) => i.name === appName) : [];
-  const blocked = sameName.length > 0 && sameName.every((i) => !canOpenInstall(i.state, i.removed));
-  const href = blocked ? null : (screenHref ?? legacyHref);
-  return (
-    <li className="card px-3.5 py-3 min-w-0" data-app={row.name ?? undefined}>
-      <div className="app-card-layout">
-        <AppGlyph name={appName ?? title} title={title} size="sm" />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            {href ? (
-              <Link href={href} className="min-w-0 break-words hover:text-accent">
-                <span className="text-cardtitle font-medium text-ink-100">{title}</span>
-              </Link>
-            ) : (
-              <span className="text-cardtitle font-medium text-ink-100">{title}</span>
-            )}
-            <span className={`chip shrink-0 ${approval.cls}`}>{approval.text}</span>
-          </div>
-          {row.project && (
-            <p className="text-micro text-ink-500 mt-0.5 break-words">{t("Project")}: {row.project}</p>
-          )}
-          <p className="text-label text-ink-400 mt-0.5 break-words">{appPurpose(row)}</p>
-          <p className="text-micro text-ink-500 mt-1" data-summary>
-            {row.error ? (
-              row.error
-            ) : row.project && appName ? (
-              <AppActivity project={row.project} name={appName} needs={needs} />
-            ) : (
-              t("activity unavailable")
-            )}
-          </p>
-        </div>
-        {href && <Button href={href} className="app-card-action" aria-label={`${t("Open")} ${title} ${t("in")} ${row.project}`}>{t("Open app")}</Button>}
-        {screenHref && legacyHref && <Link href={legacyHref} className="text-micro text-ink-500 hover:text-accent">{t("Legacy page")}</Link>}
-      </div>
-    </li>
-  );
-}
-
-function AppActivity({
-  project,
-  name,
-  needs,
-}: {
-  project: string;
-  name: string;
-  needs: HomeNeed[];
-}) {
-  const t = useTranslate();
-  const runs = useQuery(resources.appRuns(`${project}/${name}`));
-  if (runs.status === "failed") return <>{t("activity unavailable")}</>;
-  if (!runs.data) return <>{t("reading activity…")}</>;
-  return <>{runsSummary(runs.data, needs, t) ?? t("Nothing running yet")}</>;
 }
