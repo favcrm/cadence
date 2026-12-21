@@ -21,30 +21,24 @@ import { ReminderControls } from "../home/ReminderCard";
 import type { TabContext } from "./AgentTabs";
 import { IncomingEndpointsSection } from "./IncomingEndpointsSection";
 import { MorningBriefCard } from "./MorningBriefCard";
-import { RoutineActionFields } from "./RoutineActionFields";
+import { RoutineCreateDrawer } from "./RoutineCreateDrawer";
 import { RoutineListsSection, RoutineRow } from "./RoutineListsSection";
-import { RoutineScheduleFields } from "./RoutineScheduleFields";
+import { RoutineRunsPanel } from "./RoutineRunsPanel";
 import {
-  describeRoutineRun,
-  filterRoutineRuns,
   isHeartbeatNotifyRoutine,
   notifyModeLabel,
   readNotifyMode,
-  summarizeRoutineRuns,
   type HeartbeatNotifyMode,
-  type RunFilter,
 } from "./routineRunsView";
 import { routinesApi } from "./routinesApi";
 import {
   HH_MM_RE,
-  PRESET_CRON,
   isEventReminder,
   reminderOutcome,
   routineTitle,
   scheduleSummary,
   statusMeta,
   targetSummary,
-  type FrequencyPreset,
 } from "./routinesModel";
 import "./routines.css";
 
@@ -75,7 +69,6 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
   const [actionErr, setActionErr] = useState<string | null>(null);
   const [repointThread, setRepointThread] = useState("");
   const [editConnAccount, setEditConnAccount] = useState("");
-  const [runFilter, setRunFilter] = useState<RunFilter>("all");
   const [editNotifyMode, setEditNotifyMode] = useState<HeartbeatNotifyMode>("changes_only");
   const [editActiveEnabled, setEditActiveEnabled] = useState(false);
   const [editActiveStart, setEditActiveStart] = useState("09:00");
@@ -84,32 +77,6 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
   const [editMaxPerDay, setEditMaxPerDay] = useState("");
   const [editMaxRuns, setEditMaxRuns] = useState("");
   const [guardrailErr, setGuardrailErr] = useState<string | null>(null);
-
-  // New routine drawer state
-  const [newName, setNewName] = useState("");
-  const [newTrigger, setNewTrigger] = useState<"schedule" | "event">("schedule");
-  const [preset, setPreset] = useState<FrequencyPreset>("weekdays");
-  const [heartbeatInterval, setHeartbeatInterval] = useState<15 | 30 | 60>(30);
-  const [notifyMode, setNotifyMode] = useState<HeartbeatNotifyMode>("changes_only");
-  const [customCron, setCustomCron] = useState("0 9 * * 1-5");
-  const [customInterval, setCustomInterval] = useState("60");
-  // null follows the company zone: a new routine runs in it, never in the browser's.
-  const [timezoneEdit, setTimezone] = useState<string | null>(null);
-  const timezone = timezoneEdit ?? companyZone;
-  const [eventSource, setEventSource] = useState("github.pull_request");
-  const [whatMode, setWhatMode] = useState<"playbook" | "script">("playbook");
-  const [wakeWithPlaybook, setWakeWithPlaybook] = useState(true);
-  const [markdownPath, setMarkdownPath] = useState("wiki:global/playbooks/triage.md");
-  const [scriptPath, setScriptPath] = useState("scripts/check.sh");
-  const [destThread, setDestThread] = useState("");
-  const [newConnAccount, setNewConnAccount] = useState("");
-  const [guardrailsActiveOnly, setGuardrailsActiveOnly] = useState(false);
-  const [activeStart, setActiveStart] = useState("09:00");
-  const [activeEnd, setActiveEnd] = useState("18:00");
-  const [idleOnly, setIdleOnly] = useState(false);
-  const [maxRunsPerDay, setMaxRunsPerDay] = useState("");
-  const [maxRuns, setMaxRuns] = useState("");
-  const [createErr, setCreateErr] = useState<string | null>(null);
 
   // Daily Morning Brief state (personal assistant only)
   const [briefState, setBriefState] = useState<"idle" | "loading" | "ready" | "unsupported" | "error">("idle");
@@ -207,7 +174,6 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
   useEffect(() => {
     setActionErr(null);
     setGuardrailErr(null);
-    setRunFilter("all");
   }, [openId]);
 
   useEffect(() => {
@@ -293,31 +259,6 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
     );
   }
 
-  const resetCreateForm = () => {
-    setNewName("");
-    setNewTrigger("schedule");
-    setPreset("weekdays");
-    setHeartbeatInterval(30);
-    setNotifyMode("changes_only");
-    setCustomCron("0 9 * * 1-5");
-    setCustomInterval("60");
-    setTimezone(null);
-    setEventSource("github.pull_request");
-    setWhatMode("playbook");
-    setWakeWithPlaybook(true);
-    setMarkdownPath("wiki:global/playbooks/triage.md");
-    setScriptPath("scripts/check.sh");
-    setDestThread("");
-    setNewConnAccount("");
-    setGuardrailsActiveOnly(false);
-    setActiveStart("09:00");
-    setActiveEnd("18:00");
-    setIdleOnly(false);
-    setMaxRunsPerDay("");
-    setMaxRuns("");
-    setCreateErr(null);
-  };
-
   const briefDirty =
     brief !== null &&
     (briefEnabled !== brief.enabled || briefTime.trim() !== brief.time || briefDays !== brief.days);
@@ -348,128 +289,6 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
       setBriefErr(e instanceof ApiError ? e.message : t("Could not update Daily Morning Brief."));
     } finally {
       setBriefSaving(false);
-    }
-  };
-
-  const submitCreate = async () => {
-    if (busy) return;
-    const trimmedName = newName.trim();
-    if (!trimmedName) {
-      setCreateErr(t("Enter a routine name."));
-      return;
-    }
-    const targetKind = !c.operator
-      ? "markdown"
-      : whatMode === "playbook"
-        ? "markdown"
-        : wakeWithPlaybook
-          ? "script_then_markdown"
-          : "script";
-    const body: Record<string, unknown> = {
-      name: trimmedName,
-      agent_alias: c.alias,
-      trigger_kind: newTrigger,
-      target_kind: targetKind,
-    };
-    if (newTrigger === "schedule") {
-      const tz = timezone.trim();
-      if (!tz) {
-        setCreateErr(t("Enter an explicit IANA timezone (for example UTC or Asia/Hong_Kong)."));
-        return;
-      }
-      body.timezone = tz;
-      if (preset === "hourly") {
-        body.interval_mins = 60;
-      } else if (preset === "heartbeat") {
-        body.interval_mins = heartbeatInterval;
-        body.inputs = { preset: "heartbeat", notify_mode: notifyMode };
-      } else if (preset === "custom") {
-        if (customCron.trim()) {
-          body.cron = customCron.trim();
-        } else {
-          const mins = Number.parseInt(customInterval, 10);
-          if (!Number.isFinite(mins) || mins < 15) {
-            setCreateErr(t("Recurring interval must be at least 15 minutes."));
-            return;
-          }
-          body.interval_mins = mins;
-        }
-      } else {
-        body.cron = PRESET_CRON[preset];
-      }
-    } else {
-      if (!eventSource.trim()) {
-        setCreateErr(t("Enter an event source."));
-        return;
-      }
-      body.event_source = eventSource.trim();
-    }
-    if (targetKind === "markdown" || targetKind === "script_then_markdown") {
-      if (!markdownPath.trim()) {
-        setCreateErr(t("Enter a Playbook (.md) path."));
-        return;
-      }
-      body.markdown_path = markdownPath.trim();
-    }
-    if (targetKind === "script" || targetKind === "script_then_markdown") {
-      if (!scriptPath.trim()) {
-        setCreateErr(t("Enter a script path."));
-        return;
-      }
-      body.script_path = scriptPath.trim();
-    }
-    if (destThread.trim()) {
-      body.destination_thread = destThread.trim();
-    }
-    if (c.operator && newConnAccount.trim()) {
-      body.connection_account = newConnAccount.trim();
-    }
-    if (newTrigger === "schedule" && guardrailsActiveOnly) {
-      const start = activeStart.trim();
-      const end = activeEnd.trim();
-      if (!HH_MM_RE.test(start) || !HH_MM_RE.test(end)) {
-        setCreateErr(t("Active hours must use 24-hour HH:MM start and end times."));
-        return;
-      }
-      if (start === end) {
-        setCreateErr(t("Active hours start and end must differ."));
-        return;
-      }
-      body.active_hours = { start, end };
-    }
-    if (newTrigger === "schedule" && idleOnly) {
-      body.idle_only = true;
-    }
-    if (maxRunsPerDay.trim()) {
-      const n = Number(maxRunsPerDay.trim());
-      if (!Number.isInteger(n) || n < 1) {
-        setCreateErr(t("Max runs per day must be a whole number of at least 1."));
-        return;
-      }
-      body.max_runs_per_day = n;
-    }
-    if (maxRuns.trim()) {
-      const n = Number(maxRuns.trim());
-      if (!Number.isInteger(n) || n < 1) {
-        setCreateErr(t("Max total runs must be a whole number of at least 1."));
-        return;
-      }
-      body.max_runs = n;
-    }
-
-    setBusy(true);
-    setCreateErr(null);
-    try {
-      const res = await routinesApi.create(body);
-      setCreating(false);
-      resetCreateForm();
-      load();
-      setOpenId(res.routine.id);
-      c.toast("ok", t("Routine created — review and approve to turn on."));
-    } catch (e: unknown) {
-      setCreateErr(e instanceof ApiError ? e.message : t("Could not create routine."));
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -780,10 +599,7 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
           <Button
             size="sm"
             variant="primary"
-            onClick={() => {
-              resetCreateForm();
-              setCreating(true);
-            }}
+            onClick={() => setCreating(true)}
           >
             {t("+ New routine")}
           </Button>
@@ -864,116 +680,24 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
         </>
       )}
 
-      {creating && (
-        <DrawerShell
-          kind="routine-new"
-          scrim="board"
-          modal
-          trapFocus
-          size="md"
-          preventClose={busy}
-          label={t("New routine")}
-          title={t("New routine")}
-          subtitle={`${t("Agent")}: ${agentLabel}`}
-          onClose={() => setCreating(false)}
-          secondary={
-            <Button size="sm" variant="ghost" onClick={() => setCreating(false)} disabled={busy}>
-              {t("Cancel")}
-            </Button>
-          }
-          primary={
-            <Button size="sm" variant="primary" onClick={() => void submitCreate()} loading={busy}>
-              {t("Create routine")}
-            </Button>
-          }
-        >
-          <div className="rtn-drawer-form">
-                  <div className="rtn-field">
-                    <label htmlFor="rtn-name">{t("Name")}</label>
-                    <input
-                      id="rtn-name"
-                      className="rtn-input"
-                      value={newName}
-                      onChange={(e) => setNewName(e.target.value)}
-                      placeholder={t("Morning PR & support triage")}
-                    />
-                  </div>
-
-                  <RoutineScheduleFields
-                    newTrigger={newTrigger}
-                    preset={preset}
-                    heartbeatInterval={heartbeatInterval}
-                    notifyMode={notifyMode}
-                    activeStart={activeStart}
-                    activeEnd={activeEnd}
-                    customCron={customCron}
-                    customInterval={customInterval}
-                    timezone={timezone}
-                    companyZone={companyZone}
-                    endpoints={endpoints}
-                    eventSource={eventSource}
-                    onTriggerChange={setNewTrigger}
-                    onPresetChange={(id) => {
-                      setPreset(id);
-                      if (id === "heartbeat") {
-                        setGuardrailsActiveOnly(true);
-                        setIdleOnly(true);
-                      }
-                    }}
-                    onHeartbeatIntervalChange={setHeartbeatInterval}
-                    onHeartbeatStartChange={(value) => {
-                      setActiveStart(value);
-                      setGuardrailsActiveOnly(true);
-                    }}
-                    onHeartbeatEndChange={(value) => {
-                      setActiveEnd(value);
-                      setGuardrailsActiveOnly(true);
-                    }}
-                    onNotifyModeChange={setNotifyMode}
-                    onCustomCronChange={setCustomCron}
-                    onCustomIntervalChange={setCustomInterval}
-                    onTimezoneChange={setTimezone}
-                    onEventSourceChange={setEventSource}
-                  />
-
-                  <RoutineActionFields
-                    operator={c.operator}
-                    newTrigger={newTrigger}
-                    whatMode={whatMode}
-                    scriptPath={scriptPath}
-                    wakeWithPlaybook={wakeWithPlaybook}
-                    markdownPath={markdownPath}
-                    connections={connections}
-                    newConnAccount={newConnAccount}
-                    destThread={destThread}
-                    guardrailsActiveOnly={guardrailsActiveOnly}
-                    activeStart={activeStart}
-                    activeEnd={activeEnd}
-                    idleOnly={idleOnly}
-                    maxRunsPerDay={maxRunsPerDay}
-                    maxRuns={maxRuns}
-                    onWhatModeChange={setWhatMode}
-                    onScriptPathChange={setScriptPath}
-                    onWakeWithPlaybookChange={setWakeWithPlaybook}
-                    onMarkdownPathChange={setMarkdownPath}
-                    onConnAccountChange={setNewConnAccount}
-                    onDestThreadChange={setDestThread}
-                    onGuardrailsActiveOnlyChange={setGuardrailsActiveOnly}
-                    onActiveStartChange={setActiveStart}
-                    onActiveEndChange={setActiveEnd}
-                    onIdleOnlyChange={setIdleOnly}
-                    onMaxRunsPerDayChange={setMaxRunsPerDay}
-                    onMaxRunsChange={setMaxRuns}
-                  />
-
-                  {createErr && (
-                    <p className="text-label text-fail" role="alert">
-                      {createErr}
-                    </p>
-                  )}
-                </div>
-        </DrawerShell>
-      )}
+      <RoutineCreateDrawer
+        open={creating}
+        alias={c.alias}
+        agentLabel={agentLabel}
+        operator={c.operator}
+        companyZone={companyZone}
+        connections={connections}
+        endpoints={endpoints}
+        busy={busy}
+        onBusyChange={setBusy}
+        onClose={() => setCreating(false)}
+        onCreated={(routineId) => {
+          setCreating(false);
+          load();
+          setOpenId(routineId);
+          c.toast("ok", t("Routine created — review and approve to turn on."));
+        }}
+      />
 
       {activeRoutine && (
         <DrawerShell
@@ -1400,152 +1124,14 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
               id: "runs",
               label: t("Recent runs"),
               panel: (
-                <div className="rtn-drawer-form">
-                  {!activeRoutine.runs || activeRoutine.runs.length === 0 ? (
-                    <p className="text-label text-ink-500">{t("No runs recorded yet.")}</p>
-                  ) : (() => {
-                    const summary = summarizeRoutineRuns(activeRoutine.runs);
-                    const visibleRuns = filterRoutineRuns(activeRoutine.runs, runFilter);
-                    const pct = (n: number) => `${Math.round((n / Math.max(1, summary.total)) * 100)}%`;
-                    return (
-                      <>
-                        <section className="rtn-digest-card" data-digest-breakdown aria-label={t("Digest breakdown")}>
-                          <div className="rtn-digest-top">
-                            <span className="rtn-digest-headline num">
-                              {t("{total} runs · {raised} raised · {held} held back")
-                                .replace("{total}", String(summary.total))
-                                .replace("{raised}", String(summary.raised))
-                                .replace("{held}", String(summary.held))}
-                              {summary.errors > 0
-                                ? ` · ${summary.errors} ${t("failed")}`
-                                : ""}
-                            </span>
-                            {summary.zeroTokenCount > 0 && (
-                              <span className="rtn-digest-savings num">
-                                {t("{n} skipped · 0 LLM tokens").replace("{n}", String(summary.zeroTokenCount))}
-                              </span>
-                            )}
-                          </div>
-                          <div className="rtn-digest-bar" aria-hidden="true">
-                            {summary.raised > 0 && (
-                              <div className="rtn-digest-bar-seg raised" style={{ width: pct(summary.raised) }} />
-                            )}
-                            {summary.held > 0 && (
-                              <div className="rtn-digest-bar-seg held" style={{ width: pct(summary.held) }} />
-                            )}
-                            {summary.errors > 0 && (
-                              <div className="rtn-digest-bar-seg err" style={{ width: pct(summary.errors) }} />
-                            )}
-                          </div>
-                          {summary.reasons.length > 0 && (
-                            <div className="rtn-digest-reasons">
-                              {summary.reasons.map((item) => (
-                                <span key={item.key} className="rtn-digest-reason-chip num">
-                                  {item.count} {t(item.label)}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </section>
-
-                        <div className="rtn-run-filters" data-run-filters role="group" aria-label={t("Filter recent runs")}>
-                          <button
-                            type="button"
-                            className="rtn-filter-chip num"
-                            data-run-filter="all"
-                            aria-pressed={runFilter === "all"}
-                            onClick={() => setRunFilter("all")}
-                          >
-                            {t("All")} {summary.total}
-                          </button>
-                          <button
-                            type="button"
-                            className="rtn-filter-chip num"
-                            data-run-filter="raised"
-                            aria-pressed={runFilter === "raised"}
-                            onClick={() => setRunFilter("raised")}
-                          >
-                            {t("Raised")} {summary.raised}
-                          </button>
-                          <button
-                            type="button"
-                            className="rtn-filter-chip num"
-                            data-run-filter="held"
-                            aria-pressed={runFilter === "held"}
-                            onClick={() => setRunFilter("held")}
-                          >
-                            {t("Held back")} {summary.held}
-                          </button>
-                          {summary.errors > 0 && (
-                            <button
-                              type="button"
-                              className="rtn-filter-chip num"
-                              data-run-filter="errors"
-                              aria-pressed={runFilter === "errors"}
-                              onClick={() => setRunFilter("errors")}
-                            >
-                              {t("Errors")} {summary.errors}
-                            </button>
-                          )}
-                        </div>
-
-                        {visibleRuns.length === 0 ? (
-                          <p className="text-label text-ink-500">{t("No runs match this filter.")}</p>
-                        ) : (
-                          <div className="ap-rows">
-                            {visibleRuns.map((run) => {
-                              const disp = describeRoutineRun(run);
-                              return (
-                                <div key={run.id} className="ap-row rtn-run-row" data-run-id={run.id}>
-                                  <span className="rtn-run-main min-w-0">
-                                    <span className="rtn-run-head">
-                                      <span className="rtn-pill" data-tone={disp.tone}>
-                                        <span className="rtn-pill-dot" aria-hidden />
-                                        {t(disp.label)}
-                                      </span>
-                                      <span className="text-ink-500 text-micro">({run.trigger_source})</span>
-                                    </span>
-                                    {disp.detail && (
-                                      <span className="block text-micro text-ink-500">{t(disp.detail)}</span>
-                                    )}
-                                    {run.error && (
-                                      <span className="block text-micro text-fail break-words">{run.error}</span>
-                                    )}
-                                  </span>
-                                  <span className="rtn-run-side">
-                                    {c.writable && run.state === "waiting_approval" && (
-                                      <span className="flex flex-wrap items-center gap-1.5">
-                                        <Button
-                                          size="sm"
-                                          variant="primary"
-                                          onClick={() => void decideRun(run.id, "approve")}
-                                          disabled={busy}
-                                        >
-                                          {t("Approve & send")}
-                                        </Button>
-                                        <Button
-                                          size="sm"
-                                          variant="secondary"
-                                          onClick={() => void decideRun(run.id, "dismiss")}
-                                          disabled={busy}
-                                        >
-                                          {t("Dismiss")}
-                                        </Button>
-                                      </span>
-                                    )}
-                                    <small className="num">
-                                      {fmtInZone(run.started_at, viewerZone) ?? fmtTime(run.started_at)}
-                                    </small>
-                                  </span>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </>
-                    );
-                  })()}
-                </div>
+                <RoutineRunsPanel
+                  routineId={activeRoutine.id}
+                  runs={activeRoutine.runs ?? []}
+                  viewerZone={viewerZone}
+                  writable={c.writable}
+                  busy={busy}
+                  onDecideRun={(runId, decision) => void decideRun(runId, decision)}
+                />
               ),
             },
           ]}
