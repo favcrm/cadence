@@ -11,41 +11,25 @@ import type {
   CustomMcpToolPin,
 } from "../../lib/types";
 import Button from "../../ui/Button";
-import { IconCheck, IconLock, IconRefresh, IconWarning } from "../../ui/icons";
+import { IconCheck, IconLock } from "../../ui/icons";
 import DrawerShell, { type DrawerTab } from "../app-shell/shared/DrawerShell";
 import { visibilityBadge } from "./connectionsView";
 import {
   customMcpAuthLabel,
   customMcpAuthorizationUrl,
-  customMcpCheckedText,
-  customMcpCheckOutcomeView,
   customMcpErrorText,
-  customMcpPendingAnnotationRisk,
-  customMcpPendingChangeLabel,
   customMcpStatusView,
-  customMcpSyncedText,
-  customMcpToolModeLabel,
-  isToolDestructiveHint,
-  isToolReadOnlyHint,
   parseCustomHeadersInput,
-  schemaParamSummary,
   validateCustomMcpUrlInput,
 } from "./customMcpView";
+import { openOAuthPopup } from "./oauthPermissions";
 import {
-  applyPermissionPreset,
-  computePermissionSelectionDiff,
-  groupOAuthScopes,
-  humanizeOAuthScope,
-  openOAuthPopup,
-  setModulePermissionLevel,
-  type OAuthModuleLevel,
-} from "./oauthPermissions";
-import {
-  MetaRow,
   PolicyRadio,
   statusChipClass,
   type CustomMcpDrawerTab,
 } from "./customMcpDrawerPrimitives";
+import { CustomMcpAuthPanel } from "./CustomMcpAuthPanel";
+import { CustomMcpToolsPanel } from "./CustomMcpToolsPanel";
 import "./connections.css";
 
 export type { CustomMcpDrawerTab } from "./customMcpDrawerPrimitives";
@@ -508,172 +492,31 @@ export function CustomMcpInspectDrawer({
     </div>
   );
 
-  const checkOutcome = customMcpCheckOutcomeView(connection.last_check_outcome);
-
   const toolsPanel = (
-    <div className="space-y-3 min-w-0">
-      {okBanner}
-      {isStandingCatalog && (
-        <div className="rounded border border-ink-700 bg-ink-850 px-3 py-2 space-y-2">
-          <p className="text-label font-medium text-ink-100">{t(connection.standing_read_access === "allowed" ? "Connected · Read access" : "Read access")}</p>
-          <p className="text-micro text-ink-300">{t(connection.standing_read_access === "allowed"
-            ? "Atlas can read in your chats. Other people, agents and scheduled runs cannot use this access."
-            : "Atlas can use this read access only in your chats.")}</p>
-          {canEdit && connection.connected_by_you && connection.standing_read_access === "confirm" && (
-            <>
-              <p className="text-micro text-ink-300">{t("Use your existing sign-in and make this connection personal. Atlas can read until you disconnect.")}</p>
-              <Button size="sm" variant="primary" loading={busyAction === "catalog"} disabled={busyAction !== null} onClick={() => void allowCatalogReads()}>{t("Allow Atlas read access")}</Button>
-            </>
-          )}
-          {disconnectControl}
-        </div>
-      )}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-ink-700 bg-ink-850 px-3 py-2">
-        <dl className="text-micro text-ink-300 space-y-0.5 min-w-0">
-          <MetaRow label={t("Endpoint")} value={connection.endpoint_url} />
-          <MetaRow label={t("Snapshot")} value={`v${connection.snapshot_revision}${connection.server_name ? ` · ${connection.server_name}` : ""}${connection.server_version ? ` (${connection.server_version})` : ""}`} />
-          <MetaRow label={t("Last synced")} value={customMcpSyncedText(connection.last_synced_at)} />
-          {(connection.last_checked_at != null || checkOutcome) && (
-            <MetaRow
-              label={t("Last checked")}
-              value={(
-                <span className="inline-flex flex-wrap items-center gap-1.5">
-                  <span className="num">{customMcpCheckedText(connection.last_checked_at ?? null)}</span>
-                  {checkOutcome && (
-                    <span className={`chip ${statusChipClass(checkOutcome.tone)}`}>{t(checkOutcome.label)}</span>
-                  )}
-                </span>
-              )}
-            />
-          )}
-        </dl>
-        {canEdit && (
-          <Button size="sm" variant="secondary" loading={busyAction === "sync"} disabled={busyAction !== null} icon={<IconRefresh size={13} />} onClick={() => void syncTools()}>
-            {busyAction === "sync" ? t("Syncing…") : t("Sync tools")}
-          </Button>
-        )}
-      </div>
-      {connection.status === "auth_expired" && (
-        <div className="rounded border border-fail/40 bg-fail/10 px-3 py-2 space-y-1.5" role="alert">
-          <p className="text-label font-medium text-fail">{t("Authorization expired")}</p>
-          <p className="text-micro text-ink-200 break-words">
-            {t("The remote server rejected the stored credentials. Reconnect or rotate credentials before running tools.")}
-          </p>
-          {canEdit && (
-            <div className="flex flex-wrap gap-2 pt-1">
-              {isOAuth ? (
-                <Button size="sm" variant="primary" loading={busyAction === "oauth"} onClick={() => void reconnectOAuth()}>{t("Reconnect via OAuth")}</Button>
-              ) : (
-                <Button size="sm" variant="primary" onClick={() => setTab("auth")}>{t("Update credentials")}</Button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-      {hasDrift && (
-        <div className="rounded border border-warn/40 bg-warn/10 px-3 py-2 space-y-1.5" role="status">
-          <div className="flex items-center gap-1.5 text-label font-medium text-warn">
-            <IconWarning size={14} /><span>{t("Server contract drift detected")}</span>
-          </div>
-          <p className="text-micro text-ink-200 break-words">
-            {t("Unchanged tools keep working while drifted tools and instructions wait for owner review. Previously auto-read tools that changed have failed closed to Ask approval.")}
-          </p>
-          {connection.instructions_drifted && (
-            <p className="text-micro text-warn break-words">
-              {t("Includes pending upstream server instructions.")}
-            </p>
-          )}
-          {canEdit && (
-            <Button size="sm" variant="primary" loading={busyAction === "drift"} disabled={busyAction !== null} onClick={() => void acceptDrift()}>
-              {busyAction === "drift" ? t("Accepting…") : t("Accept all changes & pin revision")}
-            </Button>
-          )}
-        </div>
-      )}
-      {detailsLoading ? (
-        <p className="text-label text-ink-400" role="status">{t("Loading tools…")}</p>
-      ) : detailsError && needsDetails ? (
-        <p className="text-label text-fail" role="alert">{detailsError}</p>
-      ) : tools.length === 0 ? (
-        <p className="text-label text-ink-400">{t("No tools are currently pinned for this server. Run Sync tools after sign-in finishes.")}</p>
-      ) : (
-        <ul className="custmcp-tools" aria-label={t("Pinned MCP tools")}>
-          {tools.map((pin) => {
-            const currentMode = modeDraft[pin.tool_name] ?? pin.mode;
-            const params = schemaParamSummary(pin.input_schema);
-            const isRemovedDrift = pin.drifted && pin.pending_change === "removed";
-            const riskNote = customMcpPendingAnnotationRisk(pin);
-            const rowBusyKey = `drift:${pin.tool_name}`;
-            return (
-              <li key={pin.tool_name} className="custmcp-tool" data-drifted={pin.drifted ? "true" : undefined} data-pending-change={pin.pending_change ?? undefined}>
-                <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                      <code className="num text-label font-medium text-ink-100 break-all">{pin.tool_name}</code>
-                      {isToolReadOnlyHint(pin) && <span className="chip bg-ink-800 text-ink-300">{t("Read-only hint")}</span>}
-                      {isToolDestructiveHint(pin) && <span className="chip custmcp-chip-warn">{t("Destructive hint")}</span>}
-                      {pin.drifted && <span className="chip custmcp-chip-warn">{t(customMcpPendingChangeLabel(pin.pending_change))}</span>}
-                    </div>
-                    {pin.description && <p className="text-micro text-ink-400 mt-1 break-words">{pin.description}</p>}
-                    {pin.drifted && pin.pending_description !== null && (
-                      <p className="text-micro text-warn mt-1 break-words">{t("Pending description")}: {pin.pending_description}</p>
-                    )}
-                    {isRemovedDrift && (
-                      <p className="text-micro text-warn mt-1 break-words">{t("Removed upstream. Accepting removes this tool from the pinned snapshot.")}</p>
-                    )}
-                    {riskNote && (
-                      <p className="text-micro text-warn mt-1 break-words">{t(riskNote)}</p>
-                    )}
-                    {params.length > 0 && <p className="text-micro text-ink-500 mt-1 num break-words">{t("Args")}: {params.join(", ")}</p>}
-                  </div>
-                  <div className="flex flex-col items-end gap-1.5 shrink-0">
-                    {canEdit ? (
-                      <div className="custmcp-mode-group" role="radiogroup" aria-label={`${pin.tool_name} ${t("mode")}`}>
-                        {(["off", "approval", "read"] as const).map((modeOpt) => (
-                          <button
-                            key={modeOpt} type="button" role="radio" aria-checked={currentMode === modeOpt}
-                            disabled={busyAction !== null || isRemovedDrift} className="custmcp-mode-btn"
-                            onClick={() => setModeDraft((cur) => ({ ...cur, [pin.tool_name]: modeOpt }))}
-                          >
-                            {t(customMcpToolModeLabel(modeOpt))}
-                          </button>
-                        ))}
-                      </div>
-                    ) : (
-                      <span className="chip bg-ink-800 text-ink-300 shrink-0">{t(customMcpToolModeLabel(pin.mode))}</span>
-                    )}
-                    {canEdit && pin.drifted && (
-                      <Button
-                        size="sm"
-                        variant={isRemovedDrift ? "danger" : "secondary"}
-                        loading={busyAction === rowBusyKey}
-                        disabled={busyAction !== null}
-                        aria-label={`${t(isRemovedDrift ? "Remove tool" : "Accept")} ${pin.tool_name}`}
-                        onClick={() => void acceptToolDrift(pin)}
-                      >
-                        {busyAction === rowBusyKey
-                          ? t(isRemovedDrift ? "Removing…" : "Accepting…")
-                          : t(isRemovedDrift ? "Remove tool" : "Accept")}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {canEdit && toolsDirty && (
-        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-ink-700">
-          <Button size="sm" variant="primary" loading={busyAction === "tools"} disabled={busyAction !== null} onClick={() => void saveToolModes()}>
-            {busyAction === "tools" ? t("Saving…") : t("Save tool modes")}
-          </Button>
-          <Button size="sm" variant="ghost" disabled={busyAction !== null} onClick={() => setModeDraft(Object.fromEntries(tools.map((pin) => [pin.tool_name, pin.mode])))}>
-            {t("Reset")}
-          </Button>
-        </div>
-      )}
-    </div>
+    <CustomMcpToolsPanel
+      connection={connection}
+      canEdit={canEdit}
+      isOAuth={isOAuth}
+      isStandingCatalog={isStandingCatalog}
+      hasDrift={hasDrift}
+      tools={tools}
+      modeDraft={modeDraft}
+      setModeDraft={setModeDraft}
+      toolsDirty={toolsDirty}
+      detailsLoading={detailsLoading}
+      detailsError={detailsError}
+      needsDetails={needsDetails}
+      busyAction={busyAction}
+      okBanner={okBanner}
+      disconnectControl={disconnectControl}
+      onAllowCatalogReads={() => void allowCatalogReads()}
+      onSyncTools={() => void syncTools()}
+      onReconnectOAuth={() => void reconnectOAuth()}
+      onOpenAuthTab={() => setTab("auth")}
+      onAcceptDrift={() => void acceptDrift()}
+      onAcceptToolDrift={(pin) => void acceptToolDrift(pin)}
+      onSaveToolModes={() => void saveToolModes()}
+    />
   );
 
   const guidePanel = (
@@ -854,187 +697,27 @@ export function CustomMcpInspectDrawer({
     </div>
   );
 
-  const permissionGroups = groupOAuthScopes(
-    connection.oauth_supported_scopes ?? [],
-    connection.oauth_scopes,
-  );
-  const selectedScopeSet = new Set(selectedScopes);
-  const permissionDiff = computePermissionSelectionDiff(connection.oauth_scopes, selectedScopes);
-
   const authPanel = (
-    <div className="space-y-4 min-w-0">
-      {okBanner}
-      <div className="space-y-1.5">
-        <span className="slabel">{t("Authentication")}</span>
-        <dl className="text-label space-y-1">
-          <MetaRow label={t("Mode")} value={t(customMcpAuthLabel(connection.auth_kind))} mono={false} />
-          {connection.auth_hint && <MetaRow label={t("Credential / headers")} value={connection.auth_hint} />}
-          {connection.oauth_issuer && <MetaRow label={t("OAuth issuer")} value={connection.oauth_issuer} />}
-          {connection.oauth_scopes.length > 0 && <MetaRow label={t("Scopes")} value={connection.oauth_scopes.join(" ")} />}
-        </dl>
-      </div>
-      {canEdit && isOAuth && !isStandingCatalog && permissionGroups.length > 0 && (
-        <div className="border-t border-ink-700 pt-3 space-y-3" data-mcp-permission-matrix>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <span className="slabel">{t("Provider permissions")}</span>
-              <p className="text-micro text-ink-400">
-                {t("Grant or restrict access per module. Changes take effect after one OAuth approval.")}
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busyAction !== null}
-                onClick={() => setSelectedScopes(applyPermissionPreset(permissionGroups, "read_all", connection.oauth_scopes))}
-              >
-                {t("Read-only all")}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busyAction !== null}
-                onClick={() => setSelectedScopes(applyPermissionPreset(permissionGroups, "read_write_all", connection.oauth_scopes))}
-              >
-                {t("Read + Write all")}
-              </Button>
-            </div>
-          </div>
-          <div className="rounded border border-ink-700 divide-y divide-ink-800 bg-ink-900/40">
-            {permissionGroups.map((group) => {
-              const hasWrite = group.writeScopes.some((s) => selectedScopeSet.has(s));
-              const hasRead =
-                group.readScopes.some((s) => selectedScopeSet.has(s)) ||
-                group.otherScopes.some((s) => selectedScopeSet.has(s));
-              const currentLevel: OAuthModuleLevel = hasWrite ? "write" : hasRead ? "read" : "off";
-              const canRead = group.readScopes.length > 0 || group.otherScopes.length > 0;
-              const canWrite = group.writeScopes.length > 0;
-              const options: Array<{ level: OAuthModuleLevel; label: string }> = [
-                { level: "off", label: t("Off") },
-                ...(canRead ? [{ level: "read" as const, label: t("Read") }] : []),
-                ...(canWrite ? [{ level: "write" as const, label: t("Read + Write") }] : []),
-              ];
-              return (
-                <div
-                  key={group.moduleKey}
-                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
-                  data-permission-module={group.moduleKey}
-                >
-                  <div className="min-w-0">
-                    <span className="text-label font-medium text-ink-200">{t(group.moduleLabel)}</span>
-                    <span className="block text-micro text-ink-500 num">{group.allScopes.join(", ")}</span>
-                  </div>
-                  <div className="flex items-center gap-1" role="radiogroup" aria-label={group.moduleLabel}>
-                    {options.map((opt) => {
-                      const active = currentLevel === opt.level;
-                      return (
-                        <button
-                          key={opt.level}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          disabled={busyAction !== null}
-                          onClick={() =>
-                            setSelectedScopes((prev) =>
-                              setModulePermissionLevel(permissionGroups, prev, group.moduleKey, opt.level),
-                            )
-                          }
-                          className={`btn btn-sm ${active ? "btn-primary" : "btn-ghost"}`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-          {permissionDiff.dirty && (
-            <div className="rounded border border-ink-700 bg-ink-850 px-3 py-2 text-micro space-y-1" data-mcp-permission-diff>
-              <div className="font-medium text-ink-200">
-                {t("Pending permission changes")} (
-                {permissionDiff.added.length > 0 ? `+${permissionDiff.added.length}` : "0"} /{" "}
-                {permissionDiff.removed.length > 0 ? `-${permissionDiff.removed.length}` : "0"})
-              </div>
-              {permissionDiff.added.length > 0 && (
-                <p className="text-ink-300 break-words">
-                  + {permissionDiff.added.map((s) => humanizeOAuthScope(s).description).join(" · ")}
-                </p>
-              )}
-              {permissionDiff.removed.length > 0 && (
-                <p className="text-ink-400 break-words">
-                  - {permissionDiff.removed.map((s) => humanizeOAuthScope(s).description).join(" · ")}
-                </p>
-              )}
-            </div>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="primary"
-              loading={busyAction === "oauth-permissions"}
-              disabled={busyAction !== null || !permissionDiff.dirty || selectedScopes.length === 0}
-              onClick={() => void updatePermissionsOAuth()}
-            >
-              {t("Update permissions")}
-            </Button>
-            {permissionDiff.dirty && (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busyAction !== null}
-                onClick={() => setSelectedScopes(connection.oauth_scopes)}
-              >
-                {t("Reset")}
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
-      {canEdit && (!isStandingCatalog || connection.status === "auth_expired") && (
-        <div className="border-t border-ink-700 pt-3 space-y-2.5">
-          {isOAuth ? (
-            <div className="space-y-2">
-              <p className="text-label text-ink-300 break-words">{t("Re-authorize with the remote MCP server via OAuth 2.1 + PKCE.")}</p>
-              <Button size="sm" variant="primary" loading={busyAction === "oauth"} disabled={busyAction !== null} onClick={() => void reconnectOAuth()}>
-                {t("Reconnect via OAuth")}
-              </Button>
-            </div>
-          ) : (
-            <form noValidate className="space-y-2.5" onSubmit={(e) => { e.preventDefault(); void submitRotate(); }}>
-              <span className="slabel">{t("Rotate credentials")}</span>
-              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t("Credential type")}>
-                {(["bearer", "header", "none"] as const).map((kindOpt) => (
-                  <button key={kindOpt} type="button" role="radio" aria-checked={rotateKind === kindOpt} disabled={busyAction !== null} className="conn-policy-opt flex-1" onClick={() => setRotateKind(kindOpt)}>
-                    <b>{kindOpt === "bearer" ? t("Bearer token") : kindOpt === "header" ? t("Custom headers") : t("No auth")}</b>
-                  </button>
-                ))}
-              </div>
-              {rotateKind === "bearer" && (
-                <input
-                  type="password" autoComplete="off" spellCheck={false} value={rotateToken}
-                  onChange={(e) => setRotateToken(e.target.value)} placeholder={t("New Bearer token")}
-                  aria-label={t("New Bearer token")} className="field w-full num" disabled={busyAction !== null}
-                />
-              )}
-              {rotateKind === "header" && (
-                <textarea
-                  rows={3} autoComplete="off" spellCheck={false} value={rotateHeadersText}
-                  onChange={(e) => setRotateHeadersText(e.target.value)} placeholder={"X-API-Key: ..."}
-                  aria-label={t("Replacement HTTP headers")} className="field w-full num" disabled={busyAction !== null}
-                />
-              )}
-              <Button size="sm" variant="secondary" type="submit" loading={busyAction === "rotate"} disabled={busyAction !== null}>
-                {busyAction === "rotate" ? t("Updating…") : t("Update credentials")}
-              </Button>
-            </form>
-          )}
-        </div>
-      )}
-      {!isStandingCatalog && disconnectControl}
-    </div>
+    <CustomMcpAuthPanel
+      connection={connection}
+      canEdit={canEdit}
+      isOAuth={isOAuth}
+      isStandingCatalog={isStandingCatalog}
+      busyAction={busyAction}
+      okBanner={okBanner}
+      disconnectControl={disconnectControl}
+      selectedScopes={selectedScopes}
+      setSelectedScopes={setSelectedScopes}
+      rotateKind={rotateKind}
+      setRotateKind={setRotateKind}
+      rotateToken={rotateToken}
+      setRotateToken={setRotateToken}
+      rotateHeadersText={rotateHeadersText}
+      setRotateHeadersText={setRotateHeadersText}
+      onUpdatePermissionsOAuth={() => void updatePermissionsOAuth()}
+      onReconnectOAuth={() => void reconnectOAuth()}
+      onSubmitRotate={() => void submitRotate()}
+    />
   );
 
   const tabs: DrawerTab[] = [
