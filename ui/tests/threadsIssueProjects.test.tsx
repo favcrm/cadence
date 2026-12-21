@@ -14,6 +14,7 @@ const { NavigationProvider } = require<typeof import("../screen-ui/src/navigatio
 const { hostNavigation } = require<typeof import("../src/ui/hostNavigation")>("../src/ui/hostNavigation");
 
 const batches: string[][] = [];
+let workspace: Pick<IssueCard, "id" | "project">[] = [{ id: "CAD-1", project: "cached" }];
 let response: (ids: string[]) => Promise<Response> = async (ids) => Response.json({
   issues: ids.filter((id) => id !== "SEC-1").map((id) => ({ id, project: "cad" })),
 });
@@ -21,7 +22,7 @@ globalThis.fetch = async (path) => {
   const url = new URL(String(path), location.href);
   if (url.pathname === "/api/issues") {
     lists++;
-    return Response.json({ issues: [{ id: "CAD-1", project: "cached" }] });
+    return Response.json({ issues: workspace });
   }
   assertEqual(url.pathname, "/api/issue-projects", "only scoped reads");
   const ids = url.searchParams.getAll("id");
@@ -131,9 +132,9 @@ async function run() {
   // Bound traffic rather than wall time. Put one target at the very end of
   // each live catalog to exercise the worst case for the borrowed-list scan.
   for (const size of [1_000, 10_000, 50_000]) {
-    const cards = Array.from({ length: size }, (_, i) => ({ id: `LAB-${i + 1}`, project: "lab" } as IssueCard));
-    const refs = [cards[size - 1].id, cards[size / 2].id, "LAB-1"];
-    const index = new Map(cards.map((card) => [card.id, card]));
+    workspace = Array.from({ length: size }, (_, i) => ({ id: `LAB-${i + 1}`, project: "lab" }));
+    const refs = [workspace[size - 1].id, workspace[size / 2].id, "LAB-1"];
+    const index = new Map(workspace.map((card) => [card.id, card]));
     response = async (ids) => Response.json({ issues: ids.map((id) => index.get(id)) });
     const beforeLists = lists;
     const beforeBatches = batches.length;
@@ -145,13 +146,13 @@ async function run() {
     assertEqual(host.querySelectorAll("a.threads-ref").length, 3, `three links at ${size}`);
     assertEqual(lists, beforeLists, `no cold workspace list at ${size}`);
     await render("");
-    catalog.write(() => cards);
     const release = catalog.subscribe(() => {});
+    await catalog.refresh();
     await render(`Live catalog size ${size}`);
     await render("", refs);
     assertEqual(link(), `/projects/lab/issues/LAB-${size}`, `last card resolved from ${size}`);
     assertEqual(batches.length, beforeBatches + 1, `no lookup while borrowing ${size}`);
-    assertEqual(lists, beforeLists, `no reload while borrowing ${size}`);
+    assertEqual(lists, beforeLists + 1, `only the other subscriber loads ${size}`);
     await render("");
     release();
   }
