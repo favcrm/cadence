@@ -1,10 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import "./notifications.css";
 import Button from "../../ui/Button";
-import Select from "../../ui/Select";
 import { IconBell, IconCheck, IconClose, IconSettings } from "../../ui/icons";
 import { fmtTime } from "../../lib/fmt";
-import { onPrivateReadsPaused, onPrivateSessionReset } from "../../lib/privateSession";
 import { navigate, useHref } from "../../lib/useLocation";
 import { useTranslate } from "../../lib/locale";
 import { ApiError } from "../../lib/api";
@@ -37,176 +35,30 @@ import {
 } from "./humanThreadsStream";
 import { useNotificationToast } from "./NotificationToast";
 import { setChannelsUnread } from "./channelsUnread";
-import { playNotificationChime } from "./notificationSound";
+import {
+  DESKTOP_ALERTS_KEY,
+  activeRoom,
+  clearAnnouncedMemory,
+  clearStoredAnnounced,
+  closeDesktopNotifications,
+  desktopAlertsActive,
+  desktopAlertsSupported,
+  formatSenderPreview,
+  isQuietNow,
+  readAssignmentAlertKeys,
+  surfaceNew,
+  threadHref,
+  writeAssignmentAlertKeys,
+} from "./notificationAlerts";
+import { NotificationSettingsDialog } from "./NotificationSettingsDialog";
 
-/** The newest eligible unread alert intent already observed per room. */
-const announced = new Map<string, number>();
-
-/** Open background-tab desktop notifications keyed by room id. */
-const desktopAlerts = new Map<string, Notification>();
-
-const ANNOUNCED_PREFIX = "cadence.notif.announced.v1:";
-const ANNOUNCED_CAP = 200;
-const DESKTOP_ALERTS_KEY = "cadence.desktop_alerts.v1";
-
-function hashStorageKey(value: string): string {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x811c9dc5 ^ 0x9e3779b9;
-  for (let i = 0; i < value.length; i += 1) {
-    const c = value.charCodeAt(i);
-    h1 = Math.imul(h1 ^ c, 0x01000193);
-    h2 = Math.imul(h2 ^ (c + 1), 0x01000193);
-  }
-  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
-}
-
-function readStoredAnnounced(humanId: string): Record<string, number> {
-  try {
-    const raw = localStorage.getItem(`${ANNOUNCED_PREFIX}${hashStorageKey(humanId)}`);
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: Record<string, number> = {};
-    for (const [k, v] of Object.entries(parsed)) {
-      if (typeof v === "number" && Number.isSafeInteger(v) && v > 0) out[k] = v;
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-function writeStoredAnnounced(humanId: string, record: Record<string, number>): void {
-  try {
-    const entries = Object.entries(record);
-    const bounded = entries.length > ANNOUNCED_CAP ? Object.fromEntries(entries.slice(-ANNOUNCED_CAP)) : record;
-    localStorage.setItem(`${ANNOUNCED_PREFIX}${hashStorageKey(humanId)}`, JSON.stringify(bounded));
-  } catch {
-    // Ignore storage quota or restricted storage errors.
-  }
-}
-
-function clearStoredAnnounced(humanId?: string | null): void {
-  try {
-    if (humanId) {
-      localStorage.removeItem(`${ANNOUNCED_PREFIX}${hashStorageKey(humanId)}`);
-      return;
-    }
-    const remove: string[] = [];
-    for (let i = 0; i < localStorage.length; i += 1) {
-      const key = localStorage.key(i);
-      if (key && key.startsWith(ANNOUNCED_PREFIX)) remove.push(key);
-    }
-    for (const key of remove) localStorage.removeItem(key);
-  } catch {
-    // Ignore storage access errors.
-  }
-}
-
-function closeDesktopNotifications(room?: string): void {
-  if (room !== undefined) {
-    const existing = desktopAlerts.get(room);
-    if (existing) {
-      try { existing.close(); } catch { /* ignore */ }
-      desktopAlerts.delete(room);
-    }
-    return;
-  }
-  for (const n of desktopAlerts.values()) {
-    try { n.close(); } catch { /* ignore */ }
-  }
-  desktopAlerts.clear();
-}
-
-function desktopAlertsSupported(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    "Notification" in window &&
-    typeof window.Notification?.requestPermission === "function"
-  );
-}
-
-function desktopAlertsActive(): boolean {
-  if (!desktopAlertsSupported()) return false;
-  if (window.Notification.permission !== "granted") return false;
-  try {
-    return localStorage.getItem(DESKTOP_ALERTS_KEY) === "on";
-  } catch {
-    return false;
-  }
-}
-
-function formatSenderPreview(
-  sender: string | null | undefined,
-  senderKind: "human" | "agent" | null | undefined,
-  preview: string | null | undefined,
-): string | null {
-  const cleanPreview = preview?.trim();
-  if (!cleanPreview) return null;
-  const cleanSender = sender?.trim();
-  if (!cleanSender) return cleanPreview;
-  const label = senderKind === "agent" ? `@${cleanSender.replace(/^@+/, "")}` : cleanSender;
-  return `${label}: ${cleanPreview}`;
-}
-
-onPrivateReadsPaused(() => {
-  closeDesktopNotifications();
-});
-
-onPrivateSessionReset(() => {
-  closeDesktopNotifications();
-  clearStoredAnnounced();
-  announced.clear();
-});
+export { activeRoom, threadHref } from "./notificationAlerts";
 
 /** Private inbox poll: authorized, private state only. Never shared SSE. */
 const INBOX_POLL_MS = 15000;
 const BROWSER_SYNC_ERROR = "Could not sync browser alerts. Your threads still load.";
 
 const DEVICE_KEY = "cadence.push.device";
-const LOCAL_ASSIGNMENT_ALERTS_PREFIX = "cadence.notifications.local_assignments.v1:";
-
-function readAssignmentAlertKeys(humanId: string | undefined): Set<string> {
-  if (!humanId) return new Set();
-  try {
-    if (typeof localStorage === "undefined") return new Set();
-    const raw = localStorage.getItem(`${LOCAL_ASSIGNMENT_ALERTS_PREFIX}${humanId}`);
-    if (!raw) return new Set();
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed)
-      ? new Set(parsed.filter((item): item is string => typeof item === "string"))
-      : new Set();
-  } catch {
-    return new Set();
-  }
-}
-
-function writeAssignmentAlertKeys(humanId: string | undefined, keys: ReadonlySet<string>): void {
-  if (!humanId) return;
-  try {
-    if (typeof localStorage === "undefined") return;
-    localStorage.setItem(
-      `${LOCAL_ASSIGNMENT_ALERTS_PREFIX}${humanId}`,
-      JSON.stringify([...keys].slice(-64)),
-    );
-  } catch {
-    // Best-effort client persistence only.
-  }
-}
-
-/** The thread route the Threads page reads (`?h=<room>`). */
-export function threadHref(room: string): string {
-  return `/threads?h=${encodeURIComponent(room)}`;
-}
-
-/** Visible-thread suppression: a message in the thread the user is viewing is read, never an alert. */
-export function activeRoom(): string | null {
-  if (typeof window === "undefined") return null;
-  if (document.visibilityState !== "visible") return null;
-  const path = window.location.pathname;
-  if (path !== "/threads") return null;
-  return new URLSearchParams(window.location.search).get("h");
-}
 
 /**
  * CAD-1423 approved A: the header notification popover. Rendered only for a
@@ -303,7 +155,7 @@ export default function NotificationInbox({
   // of identity inside one epoch is also caught here and resets everything.
   useEffect(() => {
     ++generation.current;
-    announced.clear();
+    clearAnnouncedMemory();
     hydratedAssignments.current = false;
     seenAssignmentKeys.current.clear();
     setReadAssignmentKeys(new Set());
@@ -403,7 +255,7 @@ export default function NotificationInbox({
             // A verified identity change inside one epoch starts a new generation:
             // in-flight actions from the old identity are dropped, not applied.
             generation.current++;
-            announced.clear();
+            clearAnnouncedMemory();
             hydratedAssignments.current = false;
             seenAssignmentKeys.current.clear();
             setReadAssignmentKeys(new Set());
@@ -438,7 +290,7 @@ export default function NotificationInbox({
             // threads at all (CAD-1704): clear everything and stop. The next
             // auth epoch retries.
             stop();
-            announced.clear();
+            clearAnnouncedMemory();
             clearStoredAnnounced(known.current);
             closeDesktopNotifications();
             toast.clear();
@@ -875,173 +727,23 @@ export default function NotificationInbox({
         </div>
       </dialog>
 
-      <dialog
-        ref={settings}
-        className="notification-popover notification-settings"
-        aria-labelledby="notification-settings-title"
-        onCancel={(e) => { e.preventDefault(); closeSettings(); }}
-        onClose={() => setSettingsOpen(false)}
-      >
-        <div className="notification-heading">
-          <h2 id="notification-settings-title">{t("Notification settings")}</h2>
-          <Button variant="ghost" size="sm" aria-label={t("Close notification settings")} icon={<IconClose />} onClick={closeSettings} />
-        </div>
-        <div className="notification-setting notification-browser-alerts">
-          <span>
-            <strong>{t("Browser alerts")}</strong>
-            {!browserAlertsAvailable && desktopAlertsSupported() ? (
-              <small>
-                {window.Notification.permission === "denied"
-                  ? t("Blocked in your browser settings. In-app unread still works.")
-                  : desktopEnabled
-                    ? t("On for open tabs in the background.")
-                    : t("Alert me while this tab is in the background.")}
-              </small>
-            ) : !browserAlertsAvailable ? (
-              <small>{t("Browser alerts unavailable")}</small>
-            ) : null}
-          </span>
-          {deviceId !== null ? (
-            <button type="button" className="lnk" onClick={() => disable(deviceId)}>{t("Turn off browser alerts")}</button>
-          ) : browserAlertsAvailable ? (
-            <button type="button" className="lnk" onClick={enable}>{t("Enable browser alerts")}</button>
-          ) : desktopAlertsSupported() && window.Notification.permission !== "denied" ? (
-            desktopEnabled ? (
-              <button type="button" className="lnk" onClick={disableDesktop}>{t("Turn off browser alerts")}</button>
-            ) : (
-              <button type="button" className="lnk" onClick={() => void enableDesktop()}>{t("Enable browser alerts")}</button>
-            )
-          ) : null}
-        </div>
-        {browserAlertNotice !== null && <p className="settings-note" role="status">{t(browserAlertNotice)}</p>}
-        {settingsOpen && <PreferenceList prefs={inbox.preferences} onChange={savePrefs} />}
-        {preferenceNotice !== null && <p className="settings-note" role="status">{t(preferenceNotice)}</p>}
-      </dialog>
+      <NotificationSettingsDialog
+        dialogRef={settings}
+        settingsOpen={settingsOpen}
+        onClose={closeSettings}
+        browserAlertsAvailable={browserAlertsAvailable}
+        deviceId={deviceId}
+        desktopEnabled={desktopEnabled}
+        browserAlertNotice={browserAlertNotice}
+        preferenceNotice={preferenceNotice}
+        preferences={inbox.preferences}
+        onEnable={enable}
+        onDisable={disable}
+        onEnableDesktop={() => void enableDesktop()}
+        onDisableDesktop={disableDesktop}
+        onSavePrefs={savePrefs}
+      />
 
     </div>
   );
-}
-
-/** Approved A preference rows: real labelled controls only. Nothing is shown that does nothing. */
-function PreferenceList({ prefs, onChange }: { prefs: NotificationPreferences; onChange: (next: NotificationPreferences) => void }) {
-  const t = useTranslate();
-  const rows: Array<{ key: "dm" | "mention" | "sound" | "preview"; title: string; hint: string }> = [
-    { key: "dm", title: "Direct messages", hint: "Alert me for new direct messages." },
-    { key: "mention", title: "Mentions and replies", hint: "Alert me when someone names me." },
-    { key: "sound", title: "Sound", hint: "Play the system notification sound." },
-    { key: "preview", title: "Message text in alerts", hint: "Off keeps alerts generic." },
-  ];
-  return (
-    <div>
-      {rows.map((r) => (
-        <label key={r.key} className="notification-setting">
-          <span>
-            <strong>{t(r.title)}</strong>
-            <small>{t(r.hint)}</small>
-          </span>
-          <input type="checkbox" checked={Boolean(prefs[r.key])} onChange={(e) => onChange({ ...prefs, [r.key]: e.target.checked })} />
-        </label>
-      ))}
-      <div className="notification-setting">
-        <span>
-          <strong>{t("Quiet hours")}</strong>
-          <small>{t("22:00 to 08:00 in your time zone. Unread counts still update.")}</small>
-        </span>
-        <Select
-          size="sm"
-          value={prefs.quiet}
-          aria-label={t("Quiet hours")}
-          onChange={(val) => onChange({ ...prefs, quiet: val === "22-08" ? "22-08" : "off", zone: browserZone() })}
-          options={[
-            { value: "off", label: t("Off") },
-            { value: "22-08", label: t("22:00 to 08:00") },
-          ]}
-        />
-      </div>
-    </div>
-  );
-}
-
-/** The viewer's own IANA zone, sent with every preference save. */
-function browserZone(): string {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-}
-
-/**
- * Surface only newly observed, eligible unread DM/mention intents. Advance the
- * cursor before interruption preferences so quiet/muted/visible alerts do not
- * reappear later; ordinary group posts never inherit an old mention.
- */
-function surfaceNew(
-  next: Inbox,
-  toast: { show: (title: string, room: string, target?: { href: string; note: string; translateNote?: boolean }) => void },
-  t: (english: string) => string,
-): void {
-  const active = activeRoom();
-  const stored = readStoredAnnounced(next.human.id);
-  let dirty = false;
-  let playSound = false;
-  for (const g of next.groups) {
-    const hash = hashStorageKey(g.room);
-    const seen = Math.max(announced.get(g.room) ?? 0, stored[hash] ?? 0);
-    if (g.alert_seq <= seen) {
-      if ((announced.get(g.room) ?? 0) < seen) announced.set(g.room, seen);
-      continue;
-    }
-    announced.set(g.room, g.alert_seq);
-    delete stored[hash];
-    stored[hash] = g.alert_seq;
-    dirty = true;
-    const isDm = g.kind === "dm";
-    if (g.room === active || g.muted || (!isDm && !g.mention)) continue;
-    if (isQuietNow(next.preferences)) continue;
-    if (isDm ? !next.preferences.dm : !next.preferences.mention) continue;
-    const title = t(isDm ? "New direct message in {title}" : "New mention in {title}").replace("{title}", () => g.title);
-    const snippet = next.preferences.preview
-      ? formatSenderPreview(g.latest_sender, g.latest_sender_kind, g.latest_preview)
-      : null;
-    if (snippet !== null) {
-      toast.show(title, g.room, { href: threadHref(g.room), note: snippet, translateNote: false });
-    } else {
-      toast.show(title, g.room);
-    }
-    if (next.preferences.sound) playSound = true;
-    if (!next.push.available && desktopAlertsActive() && typeof document !== "undefined" && document.visibilityState !== "visible") {
-      try {
-        closeDesktopNotifications(g.room);
-        const desktop = new window.Notification(title, {
-          body: snippet ?? t("Unread channel messages"),
-          tag: `cadence-thread-${hash}`,
-        });
-        desktop.onclick = () => {
-          try { window.focus(); } catch { /* ignore */ }
-          navigate(threadHref(g.room));
-          closeDesktopNotifications(g.room);
-        };
-        desktop.onclose = () => {
-          if (desktopAlerts.get(g.room) === desktop) desktopAlerts.delete(g.room);
-        };
-        desktopAlerts.set(g.room, desktop);
-      } catch {
-        // Ignore restricted desktop Notification errors.
-      }
-    }
-  }
-  if (dirty) writeStoredAnnounced(next.human.id, stored);
-  if (playSound) playNotificationChime();
-}
-
-/** Invalid IANA zones fail closed, matching push delivery's quiet-hours policy. */
-function isQuietNow(prefs: NotificationPreferences): boolean {
-  if (prefs.quiet !== "22-08") return false;
-  try {
-    const hour = Number(new Intl.DateTimeFormat("en", {
-      timeZone: prefs.zone,
-      hour: "numeric",
-      hourCycle: "h23",
-    }).format(new Date()));
-    return !Number.isInteger(hour) || hour < 8 || hour >= 22;
-  } catch {
-    return true;
-  }
 }
