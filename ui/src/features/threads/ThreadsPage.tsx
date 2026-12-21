@@ -81,7 +81,7 @@ export default function ThreadsPage({
   humanThreadsEnabled = true,
 }: {
   operator: boolean;
-  onOpenWorkItem?: (id: string) => void;
+  onOpenWorkItem?: (id: string, project: string) => void;
   workConversationsEnabled?: boolean;
   humanThreadsEnabled?: boolean;
 }) {

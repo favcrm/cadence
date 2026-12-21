@@ -77,7 +77,7 @@ export interface WorkspaceRoutesProps {
   retryAccess: () => void;
   openAgent: (alias: string | null, tab?: AgentTab, profileId?: string) => void;
   onWikiSearch: (trigger: HTMLElement) => void;
-  openThreadsWork: (id: string) => void;
+  openThreadsWork: (id: string, project: string) => void;
   hrefFor: (route: Route) => string;
   filterHref: (key: string) => string;
   goRoute: (route: Route) => void;

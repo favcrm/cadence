@@ -5,7 +5,7 @@ import { issuePath } from "../issues/model";
 import { opensWorkItem } from "../../lib/workItems";
 
 /** The App's opener for the shared work-item detail; absent in a bare frame. */
-export const OpenWorkItem = createContext<((id: string) => void) | null>(null);
+export const OpenWorkItem = createContext<((id: string, project: string) => void) | null>(null);
 
 /**
  * One issue reference on Threads. It stays a real link (copyable, openable
@@ -23,7 +23,7 @@ export function IssueRefLink({ id, project, kind = "issue" }: { id: string; proj
           onClick={(event) => {
             if (kind !== "issue" || !open || !opensWorkItem(event)) return;
             event.preventDefault();
-            open(id);
+            open(id, project);
           }}
         >
           {id}

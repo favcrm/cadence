@@ -298,13 +298,18 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const membershipState = useMaybeResource(screen === "myWork" && myWorkOn && openId ? resources.myWorkIssue(openId) : null);
   const personalWanted = useRef(screen === "myWork" && myWorkOn);
   personalWanted.current = screen === "myWork" && myWorkOn;
+  // Explicit openers know the project before detail arrives. A pasted
+  // ?issue= has no such provenance, even on a project page.
+  const [rowSelection, setRowSelection] = useState<{ id: string; project: string } | null>(null);
   const [personalDrafts] = useState(() => new Map<string, MyWorkDraft>());
   const [, notifyPersonalDrafts] = useState(0);
   useEffect(() => onPrivateSessionReset(() => {
     personalDrafts.clear();
+    setRowSelection(null);
     setMountedAppSectionQueries([]);
   }), [personalDrafts]);
   useEffect(() => onIssueUnavailable((id) => {
+    setRowSelection((selection) => selection?.id === id ? null : selection);
     const suffix = `:${id}`;
     let changed = false;
     for (const key of personalDrafts.keys()) {
@@ -755,9 +760,10 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     invalidatePersonal,
     say,
   });
-  // Keep the explicit opener's project through a slow or failed detail read.
-  // A pasted ?issue= has no such provenance, even on a project page.
-  const [rowSelection, setRowSelection] = useState<{ id: string; project: string } | null>(null);
+  const openThreadIssue = useCallback((id: string, project: string) => {
+    setRowSelection({ id, project });
+    openThreadsWork(id);
+  }, [openThreadsWork]);
   const openRowIssue = useCallback((id: string, project?: string | null) => {
     setRowSelection(project ? { id, project } : null);
     openIssue(id);
@@ -1267,7 +1273,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           retryAccess={retryAccess}
           openAgent={openAgent}
           onWikiSearch={(trigger) => headerSearch.current?.openWiki(trigger)}
-          openThreadsWork={openThreadsWork}
+          openThreadsWork={openThreadIssue}
           hrefFor={hrefFor}
           filterHref={filterHref}
           goRoute={goRoute}

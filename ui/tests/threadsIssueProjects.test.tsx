@@ -45,7 +45,7 @@ function Conversation({ text, refs, query }: { text: string; refs: string[]; que
   return (
     <NavigationProvider adapter={hostNavigation}>
       <output>{result.issues[0]?.id}</output>
-      <OpenWorkItem.Provider value={(id) => opened.push(id)}>
+      <OpenWorkItem.Provider value={(id, project) => opened.push(`${project}/${id}`)}>
         <ObserveIssue.Provider value={observe}>
           <EntryRow issueProjects={issueProjects} entry={{ seq: 1, role: "agent", kind: "message", text,
             payload: { refs: refs.map((id) => ({ kind: "issue", id })) } }} />
@@ -71,7 +71,8 @@ async function run() {
   const original = button();
   assertCondition(original, "known Markdown id is actionable");
   await React.act(async () => original.click());
-  assertEqual(opened.join(), "CAD-1", "resolved id opens shared detail");
+  await React.act(async () => host.querySelector<HTMLAnchorElement>("a.threads-ref")!.click());
+  assertEqual(opened.join(), "cad/CAD-1,cad/CAD-1", "Markdown and references carry the drawer destination before detail loads");
   await render("CAD-1 SEC-1 [other](issue:OPS-2) NEW-1", ["CAD-1"]);
   assertEqual(batches[1]?.join(), "NEW-1", "appending a turn reuses hits and misses");
   assertEqual(button(), original, "an added reference does not remount known links");
