@@ -1,4 +1,4 @@
-import { askBody, askLabel, citesArtifact } from "../../canvas/askRefs";
+import { askBody, citesArtifact } from "../../canvas/askRefs";
 import {
   useCallback,
   useEffect,
@@ -8,16 +8,14 @@ import {
   useState,
   useSyncExternalStore,
   type KeyboardEvent,
-  type ReactNode,
 } from "react";
 import type { ThreadRef } from "../../../lib/types";
 import { useLocale } from "../../../lib/locale";
 import { onPrivateSessionReset } from "../../../lib/privateSession";
 import { useTextAssist } from "../../../lib/useTextAssist";
-import { requestRoomTextAssist, type TextAssistPurpose } from "../../../lib/textAssist";
+import { requestRoomTextAssist } from "../../../lib/textAssist";
 import { parseSlash, SLASH_COMMANDS, slashMatches, WORKSPACE_SKILLS_COMMAND, type SlashCommand } from "../../home/master";
 import type { MidRunMode } from "../../home/midRunSteering";
-import type { PendingAttachment } from "../../home/thread";
 import WorkspaceSkillPicker from "../../home/WorkspaceSkillPicker";
 import MentionPicker from "../../mentions/MentionPicker";
 import { handleMentionKeyDown } from "../../mentions/candidates";
@@ -29,17 +27,29 @@ import {
   startsWithNote,
   type MentionCandidate,
 } from "../../mentions/mentions";
-import { unresolvedHint, unresolvedHintNotice, type AttachDestination, type AttachItem } from "./attach";
+import { unresolvedHint, unresolvedHintNotice, type AttachItem } from "./attach";
 import {
   AttachChips,
   ComposerActions,
   IconSend,
   IconStop,
-  MidRunSendMenu,
   type ComposerAction,
   type RemoveFocusTarget,
 } from "./ComposerControls";
-import type { UiNotice } from "../../../lib/uiNotice";
+import {
+  ComposerAttachButton,
+  ComposerFooter,
+  ComposerLibraryImageChip,
+  ComposerRefsRow,
+  ComposerSlashMenu,
+} from "./ComposerOverlays";
+import {
+  LONG_TEXT_BYTES,
+  normalizePastedFiles,
+  type ComposerMidRunControls,
+  type ComposerProps,
+  type ComposerSend,
+} from "./composerTypes";
 import {
   addFiles,
   attachHold,
@@ -86,152 +96,8 @@ import {
  * rows it actually carried; failed rows stay for Retry/remove. An
  * upload that completes after its row was removed updates nothing.
  */
-export interface ComposerSend {
-  body: string;
-  refs: ThreadRef[];
-  /** CAD-1168: daemon-minted ids of the retained uploads that are `ready`
-   *  (plus local metadata so the pending bubble renders chips/previews). */
-  attachments?: PendingAttachment[];
-  /** One host-resolved library image pin. Not a file upload. */
-  mediaRefs?: { asset_id: string; revision: number; sha256: string }[];
-}
+export type { AttachItem, ComposerAction, ComposerMidRunControls, ComposerProps, ComposerSend };
 
-export type { AttachItem };
-export type { ComposerAction } from "./ComposerControls";
-
-export interface ComposerMidRunControls {
-  onSteerNow: (send: ComposerSend) => void | Promise<void>;
-  onQueueNext: (send: ComposerSend) => void | Promise<void>;
-  onSeparateTask: (send: ComposerSend) => void | Promise<void>;
-  queuedCount?: number;
-  onClearQueue?: () => void;
-}
-
-export interface ComposerProps {
-  density: "compact" | "full";
-  /** Why sending is blocked (read-only, absent master), or null. */
-  block: string | null;
-  /**
-   * The draft/queue key — `home`, or `install|conversation`. The store
-   * is module-scoped and keyed, so a remount restores this scope's text,
-   * citation refs and files and never another's; an in-flight upload
-   * survives the unmount. Required when the composer may unmount.
-   */
-  storeKey?: string;
-  /** Replaces the draft; `n` is a reseed counter (a repeated seed still applies). */
-  seed?: { text: string; n: number; refs?: ThreadRef[] };
-  /**
-   * Full density only: a complete `/verb [arg]` submits through here
-   * (never to the thread). Compact panes with their own commands
-   * (`/new`) pass it too; without it every submission is a send. `false`
-   * means the words did not run and may be a message, so the box keeps them.
-   */
-  onCommand?: (name: string, arg: string) => boolean | void;
-  /** The verbs the menu offers, when this board cannot run them all. */
-  commands?: readonly SlashCommand[];
-  /** A real send completed validation — deliver `body` (with `refs`).
-   *  The returned promise settles when the destination's pending row
-   *  owns the envelope; a rejected promise keeps the draft and files. */
-  onSend: (send: ComposerSend) => void | Promise<void>;
-  /** Any submission (send or command) — pin/follow hooks, before the send paints. */
-  onSubmitted?: () => void;
-  /** Focus the box after a send (the Home dock does). */
-  refocusAfterSend?: boolean;
-  /** Reveal an owning pane before an external request focuses this composer. */
-  onReveal?: () => void;
-  textareaId?: string;
-  ariaLabel?: string;
-  placeholder?: string;
-  blockedPlaceholder?: string;
-  /** True while startup state is still preparing (distinct from blocked/read-only). */
-  preparing?: boolean;
-  preparingPlaceholder?: string;
-  /** Distinguishes genuine read-only sessions from unavailable/offline ones. */
-  blockKind?: "readonly" | "unavailable";
-  className?: string;
-  /** Extra form attributes — Home's `data-composer` hook is one. */
-  formProps?: Record<string, string | undefined>;
-  /** The shared Attach picker/drop/chips. App mode enables it only from
-   *  the live native projection; Home binds to its native Master thread. */
-  attach?: boolean | {
-    enabled: boolean;
-    reason: string;
-    destination?: AttachDestination;
-  };
-  /** A submission that is neither a send nor a known command surfaces
-   *  this one-line notice (the unsupported-slash refusal and the
-   *  unresolved-attachment hold). */
-  onNotice?: (text: UiNotice) => void;
-  /** The original submitted envelope is unresolved (a failed create kept
-   *  it in the pane's outbox): an ordinary new submission is refused
-   *  until the operator retries or discards it. Typing, refs and files
-   *  stay editable — the box is never disabled and nothing is silently
-   *  discarded. */
-  originalUnresolved?: boolean;
-  /** The operator asked to settle the unresolved original: the pane
-   *  reveals its recovery control. */
-  onResolveOriginal?: () => void;
-  /** Compact only: host actions (CAD-1431) listed in a More actions menu. */
-  actions?: ComposerAction[];
-  prepareEdit?: {
-    maxBytes: number;
-    scope: string;
-    sourceMediaTypes: string[];
-    submit: (input: { asset_id: string; revision: number; sha256: string; instructions: string }, requestId: string) => Promise<void>;
-  };
-  /** CAD-1880: this pane's turn is stoppable. Stop takes the send slot while
-   * a turn runs — the dock no longer carries a working row, so the action
-   * that interrupts the turn sits where the next message would be sent.
-   * Absent while the stream is down (last known state) and in read-only.
-   */
-  stop?: { onStop: () => void } | null;
-  /** CAD-3112: when a run is active and user enters text, offer Steer now / Queue next / Separate task. */
-  midRun?: ComposerMidRunControls | null;
-  /** Optional Up-arrow handler when the composer is empty and no menu is open. */
-  onArrowUpEmpty?: () => boolean;
-  /** Optional `@mention` candidates shown when typing `@...`. */
-  mentionCandidates?: MentionCandidate[];
-  /** Allow leading `/note` without invoking the slash-command dispatcher. */
-  allowNote?: boolean;
-  /** Optional `/note` silent-post toggle (Channels). */
-  showSilentToggle?: boolean;
-  silent?: boolean;
-  onSilentChange?: (next: boolean) => void;
-  /** Permit sending an empty text body when at least one ready attachment is queued. */
-  allowEmptyWithAttachments?: boolean;
-  /** Optional model and reasoning-effort selector docked inside the footer. */
-  modelControls?: ReactNode;
-  /** Hosted assistant drafts can opt in; human-to-human threads do not. */
-  textAssist?: boolean;
-  /** Which assist contract this composer uses; Channels reaches its room route. */
-  textAssistPurpose?: TextAssistPurpose;
-  textAssistRoomId?: string;
-}
-
-const PASTE_MIME_EXT: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/webp": "webp",
-  "image/gif": "gif",
-  "application/pdf": "pdf",
-};
-
-function normalizePastedFiles(raw: File[]): File[] {
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  return raw.map((file, idx) => {
-    const trimmed = file.name.trim();
-    if (trimmed !== "" && /\.[a-z0-9]{1,10}$/i.test(trimmed)) return file;
-    const ext = PASTE_MIME_EXT[file.type] ?? "png";
-    const prefix = file.type.startsWith("image/") ? "screenshot" : "pasted-file";
-    const suffix = raw.length > 1 ? `-${idx + 1}` : "";
-    const name = `${prefix}-${stamp}${suffix}.${ext}`;
-    return new File([file], name, { type: file.type || "image/png", lastModified: file.lastModified });
-  });
-}
-
-/** CAD-2422: a message longer than this (UTF-8) is sent as a text attachment.
- *  Large enough for any ordinary message; small next to the 256 KiB model request. */
-const LONG_TEXT_BYTES = 32 * 1024;
 const prepareAttempts = new Map<string, string>();
 onPrivateSessionReset(() => prepareAttempts.clear());
 /** CAD-2422: per composer key, the long text already copied into an
@@ -747,17 +613,12 @@ export default function Composer({
   const boxEl = (
     <>
     {libraryImage ? (
-      <div className="col-span-full flex items-center gap-2 text-label mb-2" data-library-image-chip="">
-        {libraryPin ? (
-          <>
-            <img src={libraryPin.preview} alt="" width={40} height={40} className="size-10 rounded object-cover" />
-            <span className="min-w-0 truncate">{libraryPin.title}</span>
-          </>
-        ) : <span role="status">{t("Attaching image reference…")}</span>}
-        <button type="button" className="lnk" disabled={disabled} onClick={() => removeLibraryImagePin(key, libraryImage)}>
-          {t("Remove")}
-        </button>
-      </div>
+      <ComposerLibraryImageChip
+        pin={libraryPin}
+        disabled={disabled}
+        onRemove={() => removeLibraryImagePin(key, libraryImage)}
+        t={t}
+      />
     ) : null}
     <div className="composer-input-wrap" data-has-hl={showMirror ? "" : undefined}>
       {showMirror && (
@@ -841,22 +702,15 @@ export default function Composer({
       }}
     />
   ) : null;
-  const attachControl = () => attach ? (
-    <button
-      type="button"
-      className="app-chat-attach"
-      aria-label={attachEnabled ? t("Attach files") : `${t("Attach files unavailable")}: ${typeof attach === "object" ? attach.reason : t("unavailable")}`}
-      title={attachEnabled
-        ? t("Attach files (text or PDF 10 MiB, video 20 MiB)")
-        : typeof attach === "object" ? attach.reason : t("Attach is unavailable")}
-      disabled={disabled || !attachEnabled}
-      onClick={() => fileInput.current?.click()}
-    >
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M21 12.5l-8.5 8.5a5.5 5.5 0 01-7.8-7.8l9-9a3.67 3.67 0 015.2 5.2l-8.5 8.5a1.83 1.83 0 01-2.6-2.6l7.8-7.8" />
-      </svg>
-    </button>
-  ) : null;
+  const attachControl = () => (
+    <ComposerAttachButton
+      attach={attach}
+      attachEnabled={attachEnabled}
+      disabled={disabled}
+      onPick={() => fileInput.current?.click()}
+      t={t}
+    />
+  );
   const sendHeld = unresolvedHint(attachHold(key), translateAttachText);
   // A reservation from a previous submit (even one made before a
   // remount) keeps Send off until its settlement releases it. An
@@ -895,23 +749,7 @@ export default function Composer({
       }
     : {};
 
-  const refsRow = refs.length > 0 ? (
-        <div className="refsrow" aria-label={t("cited rows")} data-composer-refs>
-          <span className="text-micro text-ink-500">{t("re:")}</span>
-          {refs.map((r) => (
-            <button
-              key={`${r.kind}:${r.id}`}
-              type="button"
-              className="refchip num"
-              title={`${t("remove the")} ${r.kind}:${r.id} ${t("reference")}`}
-              onClick={() => setRefs(refs.filter((x) => x !== r))}
-            >
-              {askLabel(r)} <span aria-hidden>×</span>
-            </button>
-          ))}
-        </div>
-      
-  ) : null;
+  const refsRow = <ComposerRefsRow refs={refs} onRemove={(r) => setRefs(refs.filter((x) => x !== r))} t={t} />;
 
   if (compact) {
     return (
@@ -982,35 +820,13 @@ export default function Composer({
           }}
         />
       )}
-      {matches.length > 0 && (
-        <ul className="slashmenu" role="listbox" aria-label={t("slash commands")}>
-          {matches.map((c, i) => (
-            <li key={c.name} role="option" aria-selected={i === hiClamped}>
-              <button
-                type="button"
-                className={`slashrow${i === hiClamped ? " on" : ""}`}
-                onMouseEnter={() => setHi(i)}
-                onClick={() => complete(c)}
-              >
-                <span className="num text-accent shrink-0">/{c.name}</span>
-                {c.arg && <span className="num text-ink-500 shrink-0">{c.arg}</span>}
-                <span className="flex-1 min-w-0 truncate text-ink-500 text-left">{t(c.blurb)}</span>
-                <span
-                  className={`chip shrink-0 ${
-                    c.kind === "read"
-                      ? "bg-ink-800 text-ink-500"
-                      : c.kind === "set"
-                        ? "bg-info/10 text-info"
-                        : "bg-warn/10 text-warn"
-                  }`}
-                >
-                  {t(c.kind)}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      <ComposerSlashMenu
+        matches={matches}
+        highlighted={hiClamped}
+        onHighlight={setHi}
+        onSelect={complete}
+        t={t}
+      />
       {mentionMatches.length > 0 && (
         <MentionPicker
           candidates={mentionMatches}
@@ -1022,64 +838,29 @@ export default function Composer({
       {refsRow}
       {attachChips}
       {boxEl}
-      {/* CAD-2792: clean footer row — attach, model & effort pills, optional /note toggle (Channels only), then send. */}
-      <div className="composer-foot" data-composer-foot="">
-        {attachInput}
-        {attachControl()}
-        {modelControls}
-        {showSilentToggle && onSilentChange && (
-          <button
-            type="button"
-            className="composer-silent-toggle"
-            aria-pressed={silent}
-            disabled={disabled}
-            title={t("Silent note — post without notifying members or waking agents")}
-            onClick={() => onSilentChange(!silent)}
-          >
-            <span>/note</span>
-          </button>
-        )}
-        {/* A held send's reason is on the failed file's own row; this
-            line is only for a blocked (read-only or unavailable) composer. */}
-        {!preparing && block ? (
-          <p className="text-micro text-ink-500 min-w-0 flex-1 break-words" data-composer-block="">
-            {t(block)}
-          </p>
-        ) : midRun && (midRun.queuedCount ?? 0) > 0 ? (
-          <div className="flex items-center gap-1.5 text-micro text-ink-400 flex-1 min-w-0" data-midrun-queue-badge="">
-            <span className="truncate num">
-              {midRun.queuedCount} {t("Queued for next turn")}
-            </span>
-            {midRun.onClearQueue && (
-              <button
-                type="button"
-                className="lnk text-ink-500 hover:text-ink-200 shrink-0"
-                onClick={midRun.onClearQueue}
-                aria-label={t("Clear queue")}
-              >
-                ×
-              </button>
-            )}
-          </div>
-        ) : (
-          <span className="flex-1" />
-        )}
-        {stop ? (
-          <div className="flex items-center gap-1.5 shrink-0">
-            {midRun && draft.trim().length > 0 && (
-              <MidRunSendMenu
-                mode={midRunMode}
-                disabled={sendBlocked}
-                onSelectMode={setMidRunMode}
-                onSubmitMode={(chosen) => submit(chosen)}
-              />
-            )}
-            <IconStop onStop={stop.onStop} />
-          </div>
-        ) : (
-          <IconSend disabled={sendBlocked} title={t(sendTitle ?? (slash ? "Run command" : "Send"))} />
-        )}
-      </div>
+      <ComposerFooter
+        attachInput={attachInput}
+        attach={attach}
+        attachEnabled={attachEnabled}
+        disabled={disabled}
+        onPickAttach={() => fileInput.current?.click()}
+        modelControls={modelControls}
+        showSilentToggle={showSilentToggle}
+        silent={silent}
+        onSilentChange={onSilentChange}
+        preparing={preparing}
+        block={block}
+        midRun={midRun}
+        stop={stop}
+        hasDraftText={draft.trim().length > 0}
+        midRunMode={midRunMode}
+        onSelectMidRunMode={setMidRunMode}
+        onSubmitMidRunMode={(chosen) => submit(chosen)}
+        sendBlocked={sendBlocked}
+        sendTitle={sendTitle}
+        hasSlash={Boolean(slash)}
+        t={t}
+      />
     </form>
   );
 }
