@@ -16,6 +16,32 @@ fn nspid_proof_needs_exactly_one_entry() {
     assert!(!status_has_single_nspid("NSpid:\t1\nNSpid:\t1\n"));
 }
 
+/// Keep the child alive until the first recheck has seen it running. Closing
+/// stdin then drives the actual Linux exit notification, without a timing race.
+#[cfg(target_os = "linux")]
+#[test]
+fn exit_after_the_first_live_recheck_requires_fresh_proc_evidence() {
+    use std::process::{Command, Stdio};
+
+    let view = ProcView::open(Path::new("/proc")).unwrap();
+    let mut child = Command::new("cat").stdin(Stdio::piped()).spawn().unwrap();
+    let pid = child.id();
+    let input = child.stdin.take().unwrap();
+    let timed_out = confirm_pid_exit(&view, pid, true, || wait_for_exit(pid, 0));
+    let still_live = confirm_pid_exit(&view, pid, true, || true);
+    let exited = confirm_pid_exit(&view, pid, true, || {
+        drop(input);
+        wait_for_exit(pid, 5_000)
+    });
+    child.wait().unwrap();
+    assert!(!timed_out.unwrap(), "a timeout cannot excuse a live PID");
+    assert!(
+        !still_live.unwrap(),
+        "a wakeup alone cannot excuse a live PID"
+    );
+    assert!(exited.unwrap(), "an exit during the recheck must resolve");
+}
+
 /// CAD-1196: PermissionDenied is explained only by a cwd entry the
 /// kernel gave to another uid/gid (foreign or non-dumpable process) or
 /// by extra permitted capabilities; status credentials never excuse.
@@ -169,6 +195,31 @@ mod cad1196_acceptance {
             uses.enumeration_error
         );
         assert!(uses.cwd.is_empty() && uses.fd.is_empty());
+    }
+
+    #[test]
+    fn status_read_after_reap_requires_the_pid_to_be_gone() {
+        let p = Proc::new();
+        let holder = u32::MAX;
+        p.process(holder, &p.lane.canonicalize().unwrap(), &[]);
+        let view = ProcView::open(&p.proc_root).unwrap();
+        let mut uses = p.scan();
+        let status_error = || {
+            let mut pending = None;
+            remember_pid_error(
+                &mut pending,
+                "establish process identity",
+                io::Error::from_raw_os_error(libc::ESRCH),
+                true,
+            );
+            pending
+        };
+        finish_pid_scan(&view, holder - 1, &mut uses, status_error());
+        assert!(uses.enumeration_error.is_none());
+        assert_eq!(uses.cwd, [holder]);
+        finish_pid_scan(&view, holder, &mut uses, status_error());
+        assert!(uses.enumeration_error.is_some());
+        assert_eq!(uses.cwd, [holder]);
     }
 
     #[test]
