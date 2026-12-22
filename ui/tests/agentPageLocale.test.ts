@@ -12,6 +12,7 @@ const path = require("node:path");
 /** Source files of the agent page, relative to the ui package. */
 const FILES = [
   "src/features/agents/AgentTabs.tsx",
+  "src/features/agents/AgentSettingsDrawer.tsx",
   "src/features/agents/AgentChannels.tsx",
   "src/features/agents/SkillDrawer.tsx",
   "src/features/agents/WorkspaceSkillsDrawer.tsx",
