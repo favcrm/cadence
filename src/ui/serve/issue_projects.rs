@@ -11,6 +11,7 @@ use super::pct_decode;
 
 const LIMIT: usize = 64;
 
+// Hosted IDs need not be native file names. resolve filters those before path lookup.
 fn valid_wire_id(id: &str) -> bool {
     if id.len() > 64 {
         return false;
@@ -18,15 +19,11 @@ fn valid_wire_id(id: &str) -> bool {
     let Some((prefix, suffix)) = id.split_once('-') else {
         return false;
     };
-    prefix
-        .as_bytes()
-        .first()
-        .is_some_and(u8::is_ascii_uppercase)
+    !prefix.is_empty()
         && prefix
             .bytes()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
         && !suffix.is_empty()
-        && suffix != "0"
         && suffix.bytes().all(|b| b.is_ascii_digit())
 }
 
@@ -129,7 +126,10 @@ mod tests {
             "",
             "id",
             "id=",
-            "id=CAD-0",
+            "id=-1",
+            "id=CAD-",
+            "id=CAD-1-2",
+            "id=CAD-%C2%B2",
             "id=cad-1",
             "id=CAD-1&extra=x",
             "id=CAD-1&",
@@ -143,8 +143,8 @@ mod tests {
         assert!(query(&vec!["id=CAD-1"; 64].join("&")).is_some());
         assert!(query(&vec!["id=CAD-1"; 65].join("&")).is_none());
         assert_eq!(
-            query("%69d=CAD%2D00&id=CAD-1234567890").unwrap(),
-            vec!["CAD-00", "CAD-1234567890"]
+            query("%69d=CAD%2D00&id=CAD-1234567890&id=1-0").unwrap(),
+            vec!["CAD-00", "CAD-1234567890", "1-0"]
         );
     }
 }

@@ -100,6 +100,18 @@ fn cad3427_issue_projects_contract_and_read_scope() {
     .unwrap();
     let path = format!("/api/issue-projects?{}", fixture["query"].as_str().unwrap());
     assert_eq!(get(&rig, &member, &path), fixture["response"]);
+    assert_eq!(
+        get(
+            &rig,
+            &member,
+            "/api/issue-projects?id=OPS-2&id=1CAD-1&id=CAD-0&id=1-0"
+        ),
+        json!({"issues": [{"id": "OPS-2", "project": "ops"}]})
+    );
+    assert_eq!(
+        get(&rig, &member, "/api/issue-projects?id=VIS-0"),
+        json!({"issues": []})
+    );
 
     // The resolver must read only the requested real files, not a cached
     // board snapshot; malformed, mismatched, removed and symlinked rows vanish.
@@ -139,7 +151,9 @@ fn cad3427_issue_projects_contract_and_read_scope() {
     for query in [
         "",
         "?id=",
-        "?id=VIS-0",
+        "?id=-1",
+        "?id=VIS-",
+        "?id=VIS-1-2",
         "?id=vis-1",
         "?id=VIS-1&project=visible",
         "?id=VIS-1&",
