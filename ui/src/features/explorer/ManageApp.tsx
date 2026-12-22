@@ -15,7 +15,6 @@ import {
   type HomeInstallation,
   type Installation,
   type RemovePreview,
-  type UpgradeProposal,
   notifyAppsChanged,
 } from "../workspace-apps/workspaceApps";
 import { hostedRestoreAvailable, pendingHostedLifecycle, runHostedLifecycle, type HostedLifecycleAction, type HostedLifecycleOutcome } from "../workspace-apps/hostedPrivateLifecycle";
@@ -33,15 +32,24 @@ import { declaredSlots, isCatalogSlot } from "../workspace-apps/bindingChoices";
 import {
   readWhatsAppSettings,
   whatsappSettingsSummary,
-  type WhatsAppProvider,
 } from "../workspace-apps/whatsappSettings";
 import "../workspace-apps/workspace-apps.css";
 import "../workspace-apps/whatsappSettings.css";
-import { installationAppHref } from "../apps/appViewModel";
-import { AppGlyph, useModal } from "./shared";
+import { AppGlyph } from "./shared";
 import MemberAccessPanel from "./MemberAccessPanel";
 import { appErrorCopy, appLoadErrorCopy, isUnchangedUpgradeError } from "./appErrors";
-import { automaticUpgradeClaim, installConsentAllowsAutomatic, mayApplyAutomatically, recordedPackageSource, releaseChangesReach } from "./automaticUpdates";
+import { automaticUpgradeClaim, installConsentAllowsAutomatic, mayApplyAutomatically, recordedPackageSource } from "./automaticUpdates";
+import {
+  HostedRemoveDialog,
+  ManageAppRemoveCard,
+  RemoveDialog,
+} from "./ManageAppDialogs";
+import {
+  ManageAppConnectionsCard,
+  ManageAppPackageCard,
+  type UpgradeProposalState,
+  type WabaSummaryState,
+} from "./ManageAppPackageCard";
 import { Loading, Notice } from "../app-shell/shared/States";
 import { useTranslate } from "../../lib/locale";
 import "./explorer.css";
@@ -93,13 +101,7 @@ export default function ManageApp({
   const preferenceWrite = useRef(0);
   const autoCheckKey = useRef("");
   const checkRef = useRef<(source: string, mode: "automatic" | "manual") => void>(() => {});
-  const [upgradeProposal, setUpgradeProposal] = useState<{
-    installId: string;
-    source: string;
-    expectedDigest: string;
-    expectedGeneration: string;
-    receipt: UpgradeProposal;
-  } | null>(null);
+  const [upgradeProposal, setUpgradeProposal] = useState<UpgradeProposalState | null>(null);
   const currentInstallId = useRef(installId);
   currentInstallId.current = installId;
   const checkRequest = useRef(0);
@@ -119,11 +121,7 @@ export default function ManageApp({
   const [catalogError, setCatalogError] = useState(false);
   const [catalogBusy, setCatalogBusy] = useState(false);
   const catalogLock = useRef(false);
-  const [wabaSummary, setWabaSummary] = useState<{
-    activeMode: WhatsAppProvider | null;
-    statusTone: "ok" | "warn" | "bad" | "muted";
-    statusLabel: string;
-  } | null>(null);
+  const [wabaSummary, setWabaSummary] = useState<WabaSummaryState | null>(null);
 
   const isOp = viewer.operator === true && !viewer.readOnly;
   const [catalogCards, setCatalogCards] = useState<CatalogCard[] | null>(() => (isOp ? readAppCatalogSnapshot() : null));
@@ -429,13 +427,7 @@ export default function ManageApp({
       .finally(() => setRestoring(false));
   };
 
-  const applyKnown = (proposal: {
-    installId: string;
-    source: string;
-    expectedDigest: string;
-    expectedGeneration: string;
-    receipt: UpgradeProposal;
-  }, mode: "automatic" | "manual") => {
+  const applyKnown = (proposal: UpgradeProposalState, mode: "automatic" | "manual") => {
     const { source, receipt, expectedDigest, expectedGeneration } = proposal;
     const requestedInstallId = proposal.installId;
     const request = ++applyRequest.current;
@@ -582,118 +574,39 @@ export default function ManageApp({
           (inst.state === undefined || inst.state === "active") &&
           (inst.approved === true || inst.approval?.state === "approved") &&
           <PrivateAppUpdaterSettings key={`updater-${appAgentSession}`} installId={installId} installedDigest={inst.digest} busy={applying || removing || restoring} />}
-        <div className="card mcard">
-          <h3>{t("App package")}</h3>
-          {inst.source_kind === "private" ? (
-            <>
-              <p className="mt-2">{t("This private app is installed only in this workspace.")}</p>
-              <p className="mt-1">{t("Installed version {version}.").replace("{version}", () => inst.version)}</p>
-              <Button className="btn-sm mt-3" disabled={removed || inst.state === "removed"} onClick={() => setPrivateOpen(true)}>{t("Update private app")}</Button>
-            </>
-          ) : <>
-          <div className="swrow">
-            <div>
-              <p>{t("Automatic updates")}</p>
-              {automatic && <p className="hint">{t("Updates that change what this app can reach still ask you.")}</p>}
-            </div>
-            <Switch
-              checked={automatic}
-              label={t("Automatic updates for {title}").replace("{title}", () => inst.title)}
-              disabled={!automaticReady || removed || checking || applying || savingAutomatic}
-              onToggle={toggleAutomatic}
-            />
-          </div>
-          <p className="mt-3">{removed
-            ? t(restorable ? "Removed — restore it to review published updates." : "Removed — updates are unavailable.")
-            : updateReady ? t("An update is ready to review.")
-            : home === null
-              ? t(homeUnavailable ? "Update status unavailable." : "Checking update status…")
-              : t(reviewCatalogId === null ? "No update is currently flagged." : "Check the catalogue for published updates.")}</p>
-          <p className="mt-1">
-            {t("Installed version {version}.").replace("{version}", () => inst.version)}
-            {catalogUpdate ? ` (v${inst.version} → v${catalogUpdate.latestVersion})` : ""}
-          </p>
-          {!removed && (
-            <div className="mt-3">
-              <Link className={catalogUpdate ? "btn btn-primary btn-sm" : "btn btn-sm"} href={catalogueHref}>
-                {t(catalogUpdate ? "Review update" : reviewCatalogId === null ? "Browse published apps" : "Review published versions")}
-              </Link>
-            </div>
-          )}
-          {inst.source?.kind === "builtin" && (
-            <p className="hint mt-2">{t("This install came from the retired built-in catalog — name the app's detached repository (a path or Git URL) to update it.")}</p>
-          )}
-          <label className="block mt-3 text-label text-ink-400">
-            <span className="block mb-1">{t("App package path or Git URL")}</span>
-            <input className="update-source" type="text" value={upgradeSource}
-              onChange={(event) => { setUpgradeSource(event.target.value); setUpgradeProposal(null); }}
-              placeholder="/absolute/path or Git URL" autoComplete="off" />
-          </label>
-          <div className="mt-3">
-            <Button className="btn-sm" disabled={checking || applying || !upgradeSource.trim()} onClick={() => checkPackageUpdate(upgradeSource.trim(), "manual")}>{checking ? t("Checking…") : t("Check update")}</Button>
-          </div>
-          {proposalMatchesCurrent && upgradeProposal && <div className="mt-3" aria-live="polite">
-            <p>{t("Proposed version {version} · {name}").replace("{version}", () => upgradeProposal.receipt.version).replace("{name}", () => upgradeProposal.receipt.name)}</p>
-            <p className="hint mt-2">{t("New digest:")} <code className="break-all">{upgradeProposal.receipt.digest}</code></p>
-            {(["added", "changed", "removed"] as const).map((kind) => <p className="hint mt-1" key={kind}>{kind}: {upgradeProposal.receipt.structural_diff[kind].join(", ") || "none"}</p>)}
-            {upgradeProposal.receipt.compatibility != null && <CompatibilityLines receipt={upgradeProposal.receipt.compatibility} />}
-            {!!upgradeProposal.receipt.notes?.length && <ul className="hint mt-2">{upgradeProposal.receipt.notes.map((note, index) => <li key={index}>{note}</li>)}</ul>}
-            {!!upgradeProposal.receipt.secret_warnings?.length && <p className="alert warn mt-2">{t("Package validation reported secret warnings; review the source before applying.")}</p>}
-            {automatic && releaseChangesReach(upgradeProposal.receipt.access_diff) && <p className="hint mt-2">{t("This release changes what {title} can reach.").replace("{title}", () => inst.title)}</p>}
-            <div className="mt-3"><Button className="btn-primary btn-sm" disabled={!proposalMatchesCurrent || applying || !!upgradeProposal.receipt.secret_warnings?.length} onClick={() => applyKnown(upgradeProposal, "manual")}>{applying ? t("Applying…") : t("Apply checked update")}</Button></div>
-          </div>}
-          </>}
-        </div>
+        <ManageAppPackageCard
+          inst={inst}
+          removed={removed}
+          restorable={restorable}
+          updateReady={updateReady}
+          home={home}
+          homeUnavailable={homeUnavailable}
+          catalogUpdate={catalogUpdate}
+          reviewCatalogId={reviewCatalogId}
+          catalogueHref={catalogueHref}
+          automatic={automatic}
+          automaticReady={automaticReady}
+          checking={checking}
+          applying={applying}
+          savingAutomatic={savingAutomatic}
+          upgradeSource={upgradeSource}
+          upgradeProposal={upgradeProposal}
+          proposalMatchesCurrent={proposalMatchesCurrent}
+          onOpenPrivate={() => setPrivateOpen(true)}
+          onToggleAutomatic={toggleAutomatic}
+          onUpgradeSourceChange={(value) => { setUpgradeSource(value); setUpgradeProposal(null); }}
+          onCheckPackageUpdate={checkPackageUpdate}
+          onApplyKnown={applyKnown}
+        />
 
-        <div className="card mcard">
-          <h3>{t("Connections and setup")}</h3>
-          <p>{t("The accounts and helpers {title} uses.").replace("{title}", () => inst.title)}</p>
-          {(inst.connection_slots ?? []).length === 0 ? (
-            !hasCatalogSlots && !wabaSummary && <p className="hint mt-2">{t("No outside accounts.")}</p>
-          ) : (
-            <ul className="mt-2">
-              {inst.connection_slots.map((s) => (
-                <li key={s} className="conn"><span>◦</span><span className="grow">{s}</span></li>
-              ))}
-            </ul>
-          )}
-          {wabaSummary && (
-            <div className="wa-manage-summary">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="text-ink-400">{t("Active mode")}:</span>
-                <strong className="text-ink-100 font-medium">
-                  {t(
-                    wabaSummary.activeMode === "official"
-                      ? "Official API"
-                      : wabaSummary.activeMode === "linked"
-                        ? "Linked device"
-                        : "Not set",
-                  )}
-                </strong>
-              </div>
-              <span className={`wa-badge ${wabaSummary.statusTone}`}>
-                {t(wabaSummary.statusLabel)}
-              </span>
-            </div>
-          )}
-          <div className="mt-3 flex flex-wrap gap-2">
-            {removed ? null : (() => {
-              const href = installationAppHref(installs, inst.install_id);
-              return href === null ? (
-                <span className="text-micro text-ink-500">{t("The app page is unavailable for this installation.")}</span>
-              ) : (
-                <>
-                  <Link className="btn btn-sm" href={href}>{t("Open its page")}</Link>
-                  {inst.name === "waba" && hosted && (
-                    <Link className="btn btn-sm" href={`${href}?waba=connection`}>
-                      {t("Open Settings →")}
-                    </Link>
-                  )}
-                </>
-              );
-            })()}
-          </div>
-        </div>
+        <ManageAppConnectionsCard
+          inst={inst}
+          installs={installs}
+          hasCatalogSlots={hasCatalogSlots}
+          wabaSummary={wabaSummary}
+          removed={removed}
+          hosted={hosted}
+        />
 
         {hasCatalogSlots && !removed && (
           catalogBindings ? (
@@ -724,38 +637,17 @@ export default function ManageApp({
           </div>
         </div>
 
-        {(!hosted || inst.source_kind === "private") && <div className="card mcard">
-          {hosted && !hostedAllowed ? (
-            <>
-              <h3>{t("Remove {title}").replace("{title}", () => inst.title)}</h3>
-              <p>{t("Private-app removal and restore are not available in this workspace.")}</p>
-            </>
-          ) : removed ? (
-            <>
-              <h3>{t("Restore {title}").replace("{title}", () => inst.title)}</h3>
-              <p>{hosted && hostedPending ? t("The app's current state could not be verified.") : restorable ? t("Removed apps restore within 30 days, with the same data.") : hosted && !Number.isSafeInteger(inst.restore_until) ? t("The restore deadline could not be verified.") : t("The restore window has closed.")}</p>
-              {restorable && !hostedPending && (!hosted || hostedAllowed) && (
-                <div className="mt-3">
-                  <Button className="btn-primary btn-sm" disabled={restoring} onClick={restore}>{restoring ? t("Restoring…") : t("Restore")}</Button>
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              <h3 className={hosted ? undefined : "text-fail"}>{t("Remove {title}").replace("{title}", () => inst.title)}</h3>
-              <p>
-                {hosted
-                  ? t("Removing this private app ends access. Its data is retained and it can be restored for 30 days.")
-                  : t("Takes the app and its data out of this workspace. You'll see exactly what goes before anything is deleted.")}
-              </p>
-              {(!hosted || (hostedAllowed && !hostedPending)) && (
-                <div className="mt-3">
-                  <Button className="btn-danger btn-sm" onClick={openRemove}>{t("Remove app…")}</Button>
-                </div>
-              )}
-            </>
-          )}
-        </div>}
+        <ManageAppRemoveCard
+          inst={inst}
+          hosted={hosted}
+          hostedAllowed={hostedAllowed}
+          hostedPending={hostedPending}
+          removed={removed}
+          restorable={restorable}
+          restoring={restoring}
+          onRestore={restore}
+          onOpenRemove={openRemove}
+        />
       </div>
 
       {!hosted && removeOpen && preview && (
@@ -766,82 +658,4 @@ export default function ManageApp({
       )}
     </main>
   );
-}
-
-/** Render the daemon's compatibility receipt as one readable line per requirement. */
-function CompatibilityLines({ receipt }: { receipt: UpgradeProposal["compatibility"] }) {
-  const t = useTranslate();
-  if (!receipt) return null;
-  if (!receipt.declared) return <p className="hint mt-2">{t("No host requirements declared.")}</p>;
-  if (receipt.status === "unknown") return <p className="hint mt-2">{t("Compatibility could not be determined.")}</p>;
-  if (receipt.checks.length === 0) return <p className="hint mt-2">{t("Compatibility requirements could not be read.")}</p>;
-  return <ul className="hint mt-2" aria-label={t("Package compatibility")}>
-    {receipt.checks.map((check, index) => {
-      if (check.kind === "core") {
-        const required = typeof check.required === "string" ? check.required : check.required.join(", ");
-        return <li key={`core-${index}`}>Needs Cadence {required} — this host {check.host ?? "unknown"} {check.ok ? "✓" : "✗"}</li>;
-      }
-      const required = Array.isArray(check.required) ? check.required : [check.required];
-      const supported = check.supported ?? [];
-      return <li key={`contract-${check.contract ?? index}`}>
-        Needs {check.contract ?? "host contract"} {required.map((major) => `v${major}`).join(", ")} — {check.ok
-          ? "supported ✓"
-          : `not supported (host supports ${supported.length ? supported.map((major) => `v${major}`).join(", ") : "none"}) ✗`}
-      </li>;
-    })}
-  </ul>;
-}
-
-/**
- * The Remove confirmation: an alertdialog that takes focus, keeps Tab
- * inside and closes on Escape or Cancel (CAD-1209). Mounted only while
- * open so its focus handling starts and ends with it.
- */
-function RemoveDialog({ preview, removing, onCancel, onConfirm }: {
-  preview: RemovePreview; removing: boolean; onCancel: () => void; onConfirm: () => void;
-}) {
-  const t = useTranslate();
-  const ref = useModal<HTMLDivElement>(true, onCancel);
-  return (
-    <div className="scrim fixed inset-0 bg-black/50 z-50 grid place-items-center p-4" role="presentation" onClick={onCancel}>
-      <div ref={ref} tabIndex={-1} className="modal card p-5 max-w-lg w-full" role="alertdialog" aria-modal="true"
-        aria-labelledby="rmh" aria-describedby="rmd" onClick={(e) => e.stopPropagation()}>
-        <h2 id="rmh" className="text-cardtitle font-medium text-ink-100 mb-3">Remove {preview.title}?</h2>
-        <div id="rmd">
-          {preview.personal_data && (
-            <div className="alert warn mb-3">This app holds personal data. Its data is kept for restore.</div>
-          )}
-          <p className="text-label text-ink-400 mb-2">This is taken out of this workspace; its data is kept for 30 days, then deleted for good.</p>
-          {preview.keeps?.data && <p className="text-label text-ink-500 mb-3">Keeps: {preview.keeps.data}</p>}
-          <div className="alert info mb-4">Restorable for 30 days. Bring it back any time from Recently removed on the Apps page.</div>
-          <p className="text-label text-ink-500 mb-4">Only want to pause it? Turn access off from the app's page instead — nothing is removed.</p>
-        </div>
-        <div className="flex gap-2 justify-end">
-          <Button onClick={onCancel}>{t("Cancel")}</Button>
-          <Button className="btn-danger-solid" disabled={removing} onClick={onConfirm}>
-            {removing ? t("Removing…") : t("Remove {title}").replace("{title}", () => preview.title)}
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function HostedRemoveDialog({ inst, removing, onCancel, onConfirm }: {
-  inst: Installation; removing: boolean; onCancel: () => void; onConfirm: () => void;
-}) {
-  const t = useTranslate();
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { ref.current?.showModal(); }, []);
-  const cancel = () => { ref.current?.close(); onCancel(); };
-  return <dialog ref={ref} className="hosted-remove-dialog p-5" aria-labelledby="hosted-rmh" onCancel={(event) => { event.preventDefault(); if (!removing) cancel(); }}>
-    <h1 id="hosted-rmh" className="text-cardtitle font-medium text-ink-100 mb-3">{t("Remove {title}?").replace("{title}", () => inst.title)}</h1>
-    <p className="text-label text-ink-400 mb-2">{t("Installation: {id}").replace("{id}", () => inst.install_id)}</p>
-    <p className="text-label text-ink-400 mb-2">{t("Removing this private app ends access. Its data is retained and it can be restored for 30 days.")}</p>
-    <p className="text-label text-ink-400 mb-4">{t("Connection grants are revoked and are not restored.")}</p>
-    <div className="flex gap-2 justify-end">
-      <button type="button" className="btn" disabled={removing} onClick={cancel}>{t("Cancel")}</button>
-      <Button variant="danger" disabled={removing} onClick={onConfirm}>{removing ? t("Removing…") : t("Remove {title}").replace("{title}", () => inst.title)}</Button>
-    </div>
-  </dialog>;
 }
