@@ -5,11 +5,9 @@ import { useLocale } from "../../lib/locale";
 import { onPrivateReadsPaused, onPrivateSessionReset } from "../../lib/privateSession";
 import { privateSessionGeneration } from "../../lib/privateSession";
 import { hostedRestoreAvailable, pendingHostedLifecycle, runHostedLifecycle } from "../workspace-apps/hostedPrivateLifecycle";
-import { localizedAppCategory } from "../workspace-apps/appLocale";
 import {
   applyHostedLifecycleToHome,
   appExplorer,
-  catalogUpdateHref,
   hostedLifecycleFromEvent,
   notifyAppsChanged,
   pendingCatalogUpdates,
@@ -34,21 +32,28 @@ import { installedAppHref, installationAppHref } from "./appViewModel";
 import { useBackoffLoad } from "../workspace-apps/useBackoffLoad";
 import { useInstallations } from "../workspace-apps/useInstallations";
 import { PrivateAppDialog } from "../workspace-apps/PrivateAppDialog";
-import { ResourceGate } from "../../ui/ResourceStatus";
 import { AppTileSkeletons } from "./AppTile";
-import { AppCard, homeAppTagline, homeAppTitle, InstalledCard } from "./AppCards";
+import { homeAppTagline, homeAppTitle, InstalledCard } from "./AppCards";
+import {
+  AppsLauncherBar,
+  type AppsFilterKey,
+  type AppsLayout,
+  type AppsSortKey,
+} from "./AppsLauncherBar";
+import {
+  AppsAttentionBanner,
+  AppsBareState,
+  AppsFavoritesDock,
+  AppsProjectAppsSection,
+  AppsRemovedSection,
+} from "./AppsSections";
 import "./apps.css";
 import Link from "../../ui/Link";
 import Button from "../../ui/Button";
-import { Select } from "../../ui/Select";
 import { appErrorCopy, appLoadErrorCopy, UNVERIFIED_APPS_COPY } from "../explorer/appErrors";
 import type { Viewer } from "../projects/work";
-import { AppGlyph } from "../explorer/shared";
-import PageState from "../../ui/PageState";
-import { IconApps, IconLock, IconSearch } from "../../ui/icons";
+import { IconApps, IconLock } from "../../ui/icons";
 import "../explorer/explorer.css";
-
-type FilterKey = "all" | "pinned" | "updates" | "attention" | `cat:${string}`;
 
 /**
  * The Apps home (`/apps`): a macOS Applications-style launcher with bespoke
@@ -72,9 +77,9 @@ export default function Apps({
   const { locale, t } = useLocale();
   const [revision, setRevision] = useState(0);
   const [q, setQ] = useState("");
-  const [filter, setFilter] = useState<FilterKey>("all");
-  const [layout, setLayout] = useState<"grid" | "list">("grid");
-  const [sort, setSort] = useState<"recent" | "name" | "attention">("recent");
+  const [filter, setFilter] = useState<AppsFilterKey>("all");
+  const [layout, setLayout] = useState<AppsLayout>("grid");
+  const [sort, setSort] = useState<AppsSortKey>("recent");
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [privateOpen, setPrivateOpen] = useState(false);
@@ -368,32 +373,6 @@ export default function Apps({
   const settingsHref = (h: HomeInstallation): string | null =>
     isOp ? `/apps/manage/${encodeURIComponent(h.install_id)}` : null;
 
-  const attentionRow = (h: HomeInstallation) => {
-    const s = effectiveAttentionState(h);
-    const update = s === "update" ? updatesByInstallId.get(h.install_id) ?? null : null;
-    const label = t(s === "off" ? "Access off" : s === "setup" ? "Finish setup" : s === "update" ? "Update ready" : "Needs attention");
-    const title = localizedById.get(h.install_id)?.title ?? homeAppTitle(h, locale, t);
-    const actionHref =
-      s === "update" && update
-        ? catalogUpdateHref(update.catalogId, h.install_id)
-        : (s === "off" || s === "update" ? `/apps/manage/${h.install_id}` : openHref(h)) ?? `/apps/manage/${h.install_id}`;
-    return (
-      <div key={h.install_id} className="attn-row">
-        <AppGlyph name={h.name} icon={h.icon} title={title} size="sm" />
-        <span className="txt">
-          <b>{title}</b> · {h.attention.message ? t(h.attention.message) : update ? `${t("Update available")} (v${update.latestVersion})` : label}
-        </span>
-        {isOp ? (
-          <Button className="btn-sm" href={actionHref}>
-            {t(s === "off" ? "Manage access" : s === "update" ? "Review update" : "Finish setup")}
-          </Button>
-        ) : (
-          <span className="hint">{t("An admin needs to handle this")}</span>
-        )}
-      </div>
-    );
-  };
-
   const showProjectAppsSection =
     projectApps.data === null ||
     projectApps.error !== null ||
@@ -403,34 +382,12 @@ export default function Apps({
   return (
     <main className={`apps-home px-4 lg:px-8 min-w-0 ${bareApps ? "flex" : "pt-5 pb-10"}`} aria-label={t("apps")}>
       {bareApps ? (
-        <PageState
-          title={
-            loadError === UNVERIFIED_APPS_COPY
-              ? t("Sign in to view your apps")
-              : loadError !== null
-                ? t("Apps could not be loaded")
-                : t("No apps installed yet")
-          }
-          icon={loadError === UNVERIFIED_APPS_COPY ? <IconLock size={32} /> : <IconApps size={32} />}
-          actions={
-            loadError !== null && loadError !== UNVERIFIED_APPS_COPY ? (
-              <Button onClick={retryAll}>{t("Retry")}</Button>
-            ) : (
-              <>
-                <Button className="btn-primary" href="/apps/explore">{t("Explore apps")}</Button>
-                {isOp && loadError === null && <Button onClick={() => setPrivateOpen(true)}>{t("Add private app")}</Button>}
-              </>
-            )
-          }
-        >
-          {loadError === UNVERIFIED_APPS_COPY
-            ? `${t(loadError)} ${t("Use Sign in in the status bar.")}`
-            : loadError !== null
-              ? t(loadError)
-              : isOp
-                ? t("Apps add new skills to your workspace — a customer list, social posts and more. Browse what's available and install one in a tap.")
-                : t("Your admin hasn't installed any apps yet. Browse what's available and ask for one.")}
-        </PageState>
+        <AppsBareState
+          loadError={loadError}
+          isOp={isOp}
+          onRetry={retryAll}
+          onAddPrivate={() => setPrivateOpen(true)}
+        />
       ) : (
         <>
           <header className="apps-hero">
@@ -492,179 +449,44 @@ export default function Apps({
               )}
 
               {attention.length > 0 && (
-                <section className="attn" aria-label={t("Needs attention")}>
-                  <div className="attn-head"><span aria-hidden>⚠</span>{attention.length} {t(attention.length === 1 ? "app needs attention" : "apps need attention")}</div>
-                  {attention.map(attentionRow)}
-                </section>
+                <AppsAttentionBanner
+                  attention={attention}
+                  isOp={isOp}
+                  localizedById={localizedById}
+                  updatesByInstallId={updatesByInstallId}
+                  effectiveAttentionState={effectiveAttentionState}
+                  openHref={openHref}
+                />
               )}
 
               {live.length > 0 && (
-                <div className="apps-launcher-bar" role="search">
-                  <div className="apps-search-wrap">
-                    <span className="apps-search-ic" aria-hidden><IconSearch size={14} /></span>
-                    <input
-                      className="field apps-search-input"
-                      type="search"
-                      placeholder={t("Search your apps")}
-                      value={q}
-                      onChange={(e) => setQ(e.target.value)}
-                      aria-label={t("Search installed apps")}
-                    />
-                  </div>
-                  <div className="apps-filter-pills" role="group" aria-label={t("Filter apps")}>
-                    <button
-                      type="button"
-                      className="apps-filter-pill"
-                      aria-pressed={filter === "all"}
-                      onClick={() => setFilter("all")}
-                    >
-                      {t("All")}
-                    </button>
-                    <button
-                      type="button"
-                      className="apps-filter-pill"
-                      aria-pressed={filter === "pinned"}
-                      onClick={() => setFilter("pinned")}
-                    >
-                      <span aria-hidden>★</span> {t("Favorites")}
-                      {favorites.length > 0 && <span className="apps-pill-n num">{favorites.length}</span>}
-                    </button>
-                    {updatesByInstallId.size > 0 && (
-                      <button
-                        type="button"
-                        className="apps-filter-pill"
-                        data-tone="info"
-                        aria-pressed={filter === "updates"}
-                        onClick={() => setFilter("updates")}
-                      >
-                        {t("Updates")}
-                        <span className="apps-pill-n num">{updatesByInstallId.size}</span>
-                      </button>
-                    )}
-                    {attention.length > 0 && (
-                      <button
-                        type="button"
-                        className="apps-filter-pill"
-                        aria-pressed={filter === "attention"}
-                        onClick={() => setFilter("attention")}
-                      >
-                        {t("Needs attention")}
-                        <span className="apps-pill-n num">{attention.length}</span>
-                      </button>
-                    )}
-                    {categories.map((cat) => (
-                      <button
-                        key={cat}
-                        type="button"
-                        className="apps-filter-pill"
-                        aria-pressed={filter === `cat:${cat}`}
-                        onClick={() => setFilter(`cat:${cat}`)}
-                      >
-                        {localizedAppCategory(cat, locale)}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="apps-bar-right">
-                    <Select
-                      value={sort}
-                      onChange={(value) => setSort(value as typeof sort)}
-                      aria-label={t("Sort")}
-                      className="apps-sort"
-                      options={[
-                        { value: "recent", label: t("Recently used") },
-                        { value: "name", label: t("Name") },
-                        { value: "attention", label: t("Needs attention first") },
-                      ]}
-                    />
-                    <div className="apps-view-switch" role="group" aria-label={t("Layout")}>
-                      <button
-                        type="button"
-                        className="apps-view-btn"
-                        aria-pressed={layout === "grid"}
-                        aria-label={t("Grid view")}
-                        title={t("Grid view")}
-                        onClick={() => setLayout("grid")}
-                      >
-                        <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                          <rect x="1" y="1" width="6" height="6" rx="1.5" />
-                          <rect x="9" y="1" width="6" height="6" rx="1.5" />
-                          <rect x="1" y="9" width="6" height="6" rx="1.5" />
-                          <rect x="9" y="9" width="6" height="6" rx="1.5" />
-                        </svg>
-                      </button>
-                      <button
-                        type="button"
-                        className="apps-view-btn"
-                        aria-pressed={layout === "list"}
-                        aria-label={t("List view")}
-                        title={t("List view")}
-                        onClick={() => setLayout("list")}
-                      >
-                        <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                          <rect x="1" y="2" width="14" height="2.2" rx="1" />
-                          <rect x="1" y="6.9" width="14" height="2.2" rx="1" />
-                          <rect x="1" y="11.8" width="14" height="2.2" rx="1" />
-                        </svg>
-                      </button>
-                    </div>
-                  </div>
-                </div>
+                <AppsLauncherBar
+                  q={q}
+                  onQueryChange={setQ}
+                  filter={filter}
+                  onFilterChange={setFilter}
+                  sort={sort}
+                  onSortChange={setSort}
+                  layout={layout}
+                  onLayoutChange={setLayout}
+                  favoritesCount={favorites.length}
+                  updatesCount={updatesByInstallId.size}
+                  attentionCount={attention.length}
+                  categories={categories}
+                />
               )}
 
               {!emptyWorkspace && (
-                <section className="sec apps-fav-sec" aria-label={t("Favorites")}>
-                  <div className="apps-kicker-row">
-                    <h2 className="apps-kicker">{t("Favorites")}</h2>
-                    {favorites.length > 0 && <span className="apps-count-pill num">{favorites.length}</span>}
-                  </div>
-                  {favorites.length > 0 ? (
-                    <div className="apps-pinned-dock">
-                      {favorites.map((h) => {
-                        const localized = localizedById.get(h.install_id);
-                        const title = localized?.title ?? homeAppTitle(h, locale, t);
-                        const openUrl = openHref(h);
-                        return (
-                          <div key={h.install_id} className="apps-pinned-chip">
-                            {openUrl === null ? (
-                              <span className="apps-pinned-open" aria-label={`${t("Open")} ${title}`}>
-                                <AppGlyph name={h.name} icon={h.icon} title={title} size="sm" />
-                                <span className="apps-pinned-name">{title}</span>
-                              </span>
-                            ) : (
-                              <Link
-                                href={openUrl}
-                                className="apps-pinned-open"
-                                onClick={() => opened(h.install_id)}
-                                onMouseEnter={() => warm(h.install_id, openUrl)}
-                                onFocus={() => warm(h.install_id, openUrl)}
-                                aria-label={`${t("Open")} ${title}`}
-                              >
-                                <AppGlyph name={h.name} icon={h.icon} title={title} size="sm" />
-                                <span className="apps-pinned-name">{title}</span>
-                              </Link>
-                            )}
-                            <button
-                              type="button"
-                              className="apps-pinned-star"
-                              aria-label={`${t("Unpin")} ${title}`}
-                              title={t("Unpin")}
-                              onClick={() => pin(h.install_id)}
-                            >
-                              ★
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : favs === null ? (
-                    <p className="hint">{t(favLoad.error ? "Favorites could not be loaded." : "Loading favorites…")}</p>
-                  ) : (
-                    <p className="apps-fav-inline-hint">
-                      <span aria-hidden>★</span>
-                      <span>{t("Pin any app with ★ to keep everyday tools here.")}</span>
-                    </p>
-                  )}
-                </section>
+                <AppsFavoritesDock
+                  favorites={favorites}
+                  favoritesLoaded={favs !== null}
+                  favoritesLoadFailed={Boolean(favLoad.error)}
+                  localizedById={localizedById}
+                  openHref={openHref}
+                  onOpen={opened}
+                  onWarm={warm}
+                  onPin={pin}
+                />
               )}
 
               {live.length > 0 && (
@@ -707,66 +529,23 @@ export default function Apps({
               )}
 
               {!hosted && isOp && removedList.length > 0 && (
-                <section className="sec" aria-label={t("Recently removed")}>
-                  <div className="apps-kicker-row">
-                    <h2 className="apps-kicker">{t("Recently removed")}</h2>
-                    <span className="apps-count-pill num">{removedList.length}</span>
-                  </div>
-                  <p className="hint mb-2">{t("Removed apps restore for 30 days, then they're deleted for good.")}</p>
-                  <div className="card p-0 divide-y divide-ink-800">
-                    {removedList.map((h) => {
-                      const title = localizedById.get(h.install_id)?.title ?? homeAppTitle(h, locale, t);
-                      return (
-                        <div key={h.install_id} className="rrow flex items-center gap-3 p-3">
-                          <AppGlyph name={h.name} icon={h.icon} title={title} size="sm" />
-                          <div className="grow">
-                            <b>{title}</b>
-                            <small className="block text-ink-500">
-                              {t(h.attention.action === "restore" ? "Removed" : "Removed · restore window closed")}
-                            </small>
-                          </div>
-                          {h.attention.action === "restore" && (
-                            <Button className="btn-sm" disabled={busy !== null || unresolved !== null} onClick={() => restore(h.install_id)}>
-                              {t(busy === h.install_id ? "Restoring…" : "Restore")}
-                            </Button>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
+                <AppsRemovedSection
+                  removedList={removedList}
+                  localizedById={localizedById}
+                  busy={busy}
+                  unresolved={unresolved}
+                  onRestore={(id) => restore(id)}
+                />
               )}
             </>
           )}
           {showProjectAppsSection && (
-            <section className="sec" aria-label={t("Project apps")}>
-              <div className="apps-kicker-row">
-                <h2 className="apps-kicker">{t("Project apps")}</h2>
-                {projectApps.data && <span className="apps-count-pill num">{projectRows.length}</span>}
-              </div>
-              <ResourceGate
-                state={projectApps}
-                loading={t("loading apps…")}
-                failed={t("could not load apps")}
-                onRetry={() => void resources.apps.invalidate()}
-              />
-              {projectApps.data && projectRows.length === 0 && (
-                <div className="apps-substate text-label text-ink-500">
-                  <p>{t("No project apps installed")}.</p>
-                  <details className="apps-substate-install">
-                    <summary>{t("Install a project app")}</summary>
-                    <code className="num text-ink-300">
-                      cadence app install &lt;path|git-url&gt; --project &lt;key&gt;
-                    </code>
-                  </details>
-                </div>
-              )}
-              <ul className="space-y-2.5">
-                {projectRows.map((row, i) => (
-                  <AppCard key={`${row.project}/${row.name ?? i}`} row={row} installs={installs} needs={needs} />
-                ))}
-              </ul>
-            </section>
+            <AppsProjectAppsSection
+              projectApps={projectApps}
+              projectRows={projectRows}
+              installs={installs}
+              needs={needs}
+            />
           )}
         </>
       )}
