@@ -5,9 +5,8 @@ import {
   type MorningBriefScheduleDays,
 } from "../../lib/api";
 import { ApiError } from "../../lib/apiError";
-import { fmtTime } from "../../lib/fmt";
 import { useTranslate } from "../../lib/locale";
-import { fmtInZone, useTimeZones } from "../../lib/timeZone";
+import { useTimeZones } from "../../lib/timeZone";
 import type {
   AgentEndpoint,
   Connection,
@@ -16,30 +15,16 @@ import type {
   StagedRoutineProposal,
 } from "../../lib/types";
 import Button from "../../ui/Button";
-import DrawerShell, { type DrawerMenuItem } from "../app-shell/shared/DrawerShell";
-import { ReminderControls } from "../home/ReminderCard";
 import type { TabContext } from "./AgentTabs";
 import { IncomingEndpointsSection } from "./IncomingEndpointsSection";
 import { MorningBriefCard } from "./MorningBriefCard";
 import { RoutineCreateDrawer } from "./RoutineCreateDrawer";
+import { RoutineDetailDrawer } from "./RoutineDetailDrawer";
+import { buildGuardrailsUpdate, type RoutineGuardrailEdits } from "./RoutineGuardrailsCard";
 import { RoutineListsSection, RoutineRow } from "./RoutineListsSection";
-import { RoutineRunsPanel } from "./RoutineRunsPanel";
-import {
-  isHeartbeatNotifyRoutine,
-  notifyModeLabel,
-  readNotifyMode,
-  type HeartbeatNotifyMode,
-} from "./routineRunsView";
+import { readNotifyMode } from "./routineRunsView";
 import { routinesApi } from "./routinesApi";
-import {
-  HH_MM_RE,
-  isEventReminder,
-  reminderOutcome,
-  routineTitle,
-  scheduleSummary,
-  statusMeta,
-  targetSummary,
-} from "./routinesModel";
+import { HH_MM_RE, isEventReminder } from "./routinesModel";
 import "./routines.css";
 
 export default function RoutinesTab({ c }: { c: TabContext }) {
@@ -69,13 +54,15 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
   const [actionErr, setActionErr] = useState<string | null>(null);
   const [repointThread, setRepointThread] = useState("");
   const [editConnAccount, setEditConnAccount] = useState("");
-  const [editNotifyMode, setEditNotifyMode] = useState<HeartbeatNotifyMode>("changes_only");
-  const [editActiveEnabled, setEditActiveEnabled] = useState(false);
-  const [editActiveStart, setEditActiveStart] = useState("09:00");
-  const [editActiveEnd, setEditActiveEnd] = useState("18:00");
-  const [editIdleOnly, setEditIdleOnly] = useState(false);
-  const [editMaxPerDay, setEditMaxPerDay] = useState("");
-  const [editMaxRuns, setEditMaxRuns] = useState("");
+  const [guardrailEdits, setGuardrailEdits] = useState<RoutineGuardrailEdits>({
+    notifyMode: "changes_only",
+    activeEnabled: false,
+    activeStart: "09:00",
+    activeEnd: "18:00",
+    idleOnly: false,
+    maxPerDay: "",
+    maxRuns: "",
+  });
   const [guardrailErr, setGuardrailErr] = useState<string | null>(null);
 
   // Daily Morning Brief state (personal assistant only)
@@ -162,13 +149,15 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
   const syncRoutineEdits = useCallback((r: Routine) => {
     setRepointThread(r.destination_thread ?? "");
     setEditConnAccount(r.connection_account ?? "");
-    setEditNotifyMode(readNotifyMode(r));
-    setEditActiveEnabled(Boolean(r.active_hours));
-    setEditActiveStart(r.active_hours?.start ?? "09:00");
-    setEditActiveEnd(r.active_hours?.end ?? "18:00");
-    setEditIdleOnly(Boolean(r.idle_only));
-    setEditMaxPerDay(r.max_runs_per_day != null ? String(r.max_runs_per_day) : "");
-    setEditMaxRuns(r.max_runs != null ? String(r.max_runs) : "");
+    setGuardrailEdits({
+      notifyMode: readNotifyMode(r),
+      activeEnabled: Boolean(r.active_hours),
+      activeStart: r.active_hours?.start ?? "09:00",
+      activeEnd: r.active_hours?.end ?? "18:00",
+      idleOnly: Boolean(r.idle_only),
+      maxPerDay: r.max_runs_per_day != null ? String(r.max_runs_per_day) : "",
+      maxRuns: r.max_runs != null ? String(r.max_runs) : "",
+    });
   }, []);
 
   useEffect(() => {
@@ -381,81 +370,19 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
     }
   };
 
-  const guardrailsDirty = (r: Routine): boolean => {
-    if (isHeartbeatNotifyRoutine(r) && editNotifyMode !== readNotifyMode(r)) return true;
-    if (r.trigger_kind === "schedule") {
-      if (editActiveEnabled !== Boolean(r.active_hours)) return true;
-      if (
-        editActiveEnabled &&
-        (editActiveStart.trim() !== (r.active_hours?.start ?? "09:00") ||
-          editActiveEnd.trim() !== (r.active_hours?.end ?? "18:00"))
-      ) {
-        return true;
-      }
-      if (editIdleOnly !== Boolean(r.idle_only)) return true;
-    }
-    if (editMaxPerDay.trim() !== (r.max_runs_per_day != null ? String(r.max_runs_per_day) : "")) return true;
-    if (editMaxRuns.trim() !== (r.max_runs != null ? String(r.max_runs) : "")) return true;
-    return false;
-  };
-
   const saveGuardrails = async (r: Routine) => {
     if (busy || !canMutate) return;
-    const body: Record<string, unknown> = {};
-    if (r.trigger_kind === "schedule") {
-      if (editActiveEnabled) {
-        const start = editActiveStart.trim();
-        const end = editActiveEnd.trim();
-        if (!HH_MM_RE.test(start) || !HH_MM_RE.test(end)) {
-          setGuardrailErr(t("Active hours must use 24-hour HH:MM start and end times."));
-          return;
-        }
-        if (start === end) {
-          setGuardrailErr(t("Active hours start and end must differ."));
-          return;
-        }
-        body.active_hours = { start, end };
-      } else {
-        body.active_hours = null;
-      }
-      body.idle_only = editIdleOnly;
-    }
-    if (editMaxPerDay.trim()) {
-      const n = Number(editMaxPerDay.trim());
-      if (!Number.isInteger(n) || n < 1) {
-        setGuardrailErr(t("Max runs per day must be a whole number of at least 1."));
-        return;
-      }
-      body.max_runs_per_day = n;
-    } else {
-      body.max_runs_per_day = null;
-    }
-    if (editMaxRuns.trim()) {
-      const n = Number(editMaxRuns.trim());
-      if (!Number.isInteger(n) || n < 1) {
-        setGuardrailErr(t("Max total runs must be a whole number of at least 1."));
-        return;
-      }
-      const used = r.bound_runs_used ?? 0;
-      if (n <= used) {
-        setGuardrailErr(
-          t("Max total runs must be greater than runs already used ({used}).").replace("{used}", String(used)),
-        );
-        return;
-      }
-      body.max_runs = n;
-    } else {
-      body.max_runs = null;
-    }
-    if (isHeartbeatNotifyRoutine(r)) {
-      body.inputs = { ...r.inputs, notify_mode: editNotifyMode };
+    const result = buildGuardrailsUpdate(r, guardrailEdits, t);
+    if (!result.ok) {
+      setGuardrailErr(result.error);
+      return;
     }
 
     setBusy(true);
     setGuardrailErr(null);
     setActionErr(null);
     try {
-      const res = await routinesApi.update(r.id, body);
+      const res = await routinesApi.update(r.id, result.body);
       setDetail(res.routine);
       syncRoutineEdits(res.routine);
       load();
@@ -532,52 +459,6 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
       setBusy(false);
     }
   };
-
-  const personalReminder = c.personalAssistant && activeRoutine?.target_kind === "reminder";
-  const reminderDetails = activeRoutine?.target_kind === "reminder" && (
-    <div className="space-y-3">
-      <ReminderControls
-        routine={canMutate ? activeRoutine : null}
-        refreshing={detailRefreshing || detailRefreshFailed}
-        onChange={(routine, action) => {
-          detailGeneration.current++;
-          if (routine && action === "repeat") {
-            if (routine.id !== activeRoutine.id) setRoutines((items) => items ? [...items.filter((item) => item.id !== routine.id), routine] : [routine]);
-          } else if (routine) {
-            setDetail(routine);
-            setRoutines((items) => items?.map((item) => item.id === routine.id ? routine : item) ?? null);
-          }
-          setDetailRefreshing(true);
-          setDetailRefresh((n) => n + 1);
-        }}
-      >
-        <p className="text-base font-medium whitespace-pre-wrap break-words">{activeRoutine.reminder_text}</p>
-        {personalReminder && activeRoutine.last_run_state && (
-          <p className="text-secondary text-ink-400">{t("Last outcome")}: {t(reminderOutcome(activeRoutine.last_run_state))}</p>
-        )}
-      </ReminderControls>
-      {activeRoutine.reminder_state && (activeRoutine.reminder_state === "posting" || detailRefreshFailed) && <button type="button" className="lnk" disabled={detailRefreshing} onClick={() => {
-        detailGeneration.current++;
-        setDetailRefreshing(true);
-        setDetailRefresh((n) => n + 1);
-      }}>{t("Check status")}</button>}
-    </div>
-  );
-
-  const drawerMenu: DrawerMenuItem[] =
-    activeRoutine && canMutate && !activeRoutine.reminder_state && !(activeRoutine.target_kind === "reminder" && ((isEventReminder(activeRoutine) && activeRoutine.event_state !== "waiting") || (activeRoutine.once_at && activeRoutine.next_due_at == null)))
-      ? [
-          {
-            key: "delete",
-            label: t(activeRoutine.target_kind === "reminder" ? "Cancel reminder" : "Delete routine"),
-            destructive: true,
-            disabled: busy,
-            onSelect: () => {
-              void removeRoutine(activeRoutine);
-            },
-          },
-        ]
-      : [];
 
   return (
     <div className="rtn-wrap" data-routines-tab>
@@ -700,444 +581,57 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
       />
 
       {activeRoutine && (
-        <DrawerShell
-          key={activeRoutine.id}
-          kind="routine"
-          scrim="board"
-          modal
-          trapFocus
-          size="md"
-          preventClose={busy}
-          label={routineTitle(activeRoutine, t)}
-          title={routineTitle(activeRoutine, t)}
-          subtitle={`${scheduleSummary(activeRoutine, t, viewerZone)} · ${targetSummary(activeRoutine, t)}`}
-          pills={
-            <span className="rtn-pill" data-tone={statusMeta(activeRoutine).tone}>
-              <span className="rtn-pill-dot" aria-hidden />
-              {t(statusMeta(activeRoutine).label)}
-            </span>
-          }
-          warning={
-            actionErr ? <span role="alert">{actionErr}</span> :
-            activeRoutine.status === "waiting_approval"
-              ? activeRoutine.approval_drift &&
-                (activeRoutine.approved_rev !== null || activeRoutine.approved_sha256 !== null)
-                ? t("Target file changed since approval — review the updated revision/digest and approve to resume.")
-                : t("Owner approval of the live revision/digest is required before this routine runs.")
-              : activeRoutine.status === "repoint_required"
-                ? t("Destination thread was archived or deleted. Choose a live thread below to resume.")
-                : activeRoutine.pause_reason === "auto_paused_failures"
-                  ? t("Auto-paused after 10 consecutive failures. Inspect recent runs before resuming.")
-                  : undefined
-          }
+        <RoutineDetailDrawer
+          routine={activeRoutine}
+          operator={c.operator}
+          personalAssistant={Boolean(c.personalAssistant)}
+          writable={c.writable}
+          canMutate={canMutate}
+          busy={busy}
+          viewerZone={viewerZone}
+          companyZone={companyZone}
+          connections={connections}
+          detailRefreshing={detailRefreshing}
+          detailRefreshFailed={detailRefreshFailed}
+          actionErr={actionErr}
+          editConnAccount={editConnAccount}
+          repointThread={repointThread}
+          guardrailEdits={guardrailEdits}
+          guardrailErr={guardrailErr}
           onClose={() => {
             setOpenId(null);
             setDetail(null);
           }}
-          menu={drawerMenu}
-          secondary={
-            canMutate && !activeRoutine.reminder_state && activeRoutine.status === "on" && (activeRoutine.target_kind !== "reminder" || (!activeRoutine.once_at && !isEventReminder(activeRoutine))) ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => void togglePause(activeRoutine)}
-                disabled={busy}
-              >
-                {t("Pause")}
-              </Button>
-            ) : undefined
-          }
-          primary={
-            canMutate ? (
-              (activeRoutine.reminder_state && activeRoutine.reminder_state !== "paused") ||
-                (activeRoutine.target_kind === "reminder" && (activeRoutine.once_at || isEventReminder(activeRoutine))) ? undefined : activeRoutine.status === "waiting_approval" ? (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={() => void approveRoutine(activeRoutine)}
-                  loading={busy}
-                >
-                  {t("Approve")}
-                </Button>
-              ) : activeRoutine.status === "paused" ? (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={() => void togglePause(activeRoutine)}
-                  loading={busy}
-                >
-                  {t("Resume")}
-                </Button>
-              ) : activeRoutine.status === "on" && activeRoutine.target_kind !== "reminder" ? (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={() => void runRoutineNow(activeRoutine)}
-                  loading={busy}
-                >
-                  {t("Run now")}
-                </Button>
-              ) : undefined
-            ) : undefined
-          }
-          tabs={personalReminder ? undefined : [
-            {
-              id: "overview",
-              label: t("Overview"),
-              panel: (
-                <div className="rtn-drawer-form">
-                  <div className="rtn-card-box">
-                    <span className="slabel">{t(activeRoutine.target_kind === "reminder" ? "Reminder" : "What runs")}</span>
-                    {reminderDetails}
-                    {activeRoutine.markdown_path && (
-                      <dl className="space-y-1">
-                        <div className="rtn-kv">
-                          <dt>{t("Playbook (.md)")}</dt>
-                          <dd className="num">{activeRoutine.markdown_path}</dd>
-                        </div>
-                        <div className="rtn-kv">
-                          <dt>{t("Live revision")}</dt>
-                          <dd className="num">{activeRoutine.current_rev ?? t("missing")}</dd>
-                        </div>
-                        <div className="rtn-kv">
-                          <dt>{t("Approved revision")}</dt>
-                          <dd className="num">{activeRoutine.approved_rev ?? t("not approved")}</dd>
-                        </div>
-                      </dl>
-                    )}
-                    {activeRoutine.script_path && (
-                      <dl className="space-y-1">
-                        <div className="rtn-kv">
-                          <dt>{t("Custom script")}</dt>
-                          <dd className="num">{activeRoutine.script_path}</dd>
-                        </div>
-                        <div className="rtn-kv">
-                          <dt>{t("Live SHA-256")}</dt>
-                          <dd className="num break-all">
-                            {activeRoutine.current_sha256
-                              ? `${activeRoutine.current_sha256.slice(0, 16)}…`
-                              : t("missing")}
-                          </dd>
-                        </div>
-                        <div className="rtn-kv">
-                          <dt>{t("Approved SHA-256")}</dt>
-                          <dd className="num break-all">
-                            {activeRoutine.approved_sha256
-                              ? `${activeRoutine.approved_sha256.slice(0, 16)}…`
-                              : t("not approved")}
-                          </dd>
-                        </div>
-                      </dl>
-                    )}
-                  </div>
-
-                  <div className="rtn-card-box">
-                    <span className="slabel">{t("Schedule & delivery")}</span>
-                    <dl className="space-y-1">
-                      <div className="rtn-kv">
-                        <dt>{t("Trigger")}</dt>
-                        <dd>{scheduleSummary(activeRoutine, t, viewerZone)}</dd>
-                      </div>
-                      {activeRoutine.target_kind === "reminder" && (
-                        <div className="rtn-kv">
-                          <dt>{t("Last outcome")}</dt>
-                          <dd>{t(reminderOutcome(activeRoutine.last_run_state))}</dd>
-                        </div>
-                      )}
-                      {activeRoutine.target_kind !== "reminder" && activeRoutine.next_due_at && (
-                        <div className="rtn-kv">
-                          <dt>{t("Next slot")}</dt>
-                          <dd className="num">{fmtInZone(activeRoutine.next_due_at, viewerZone) ?? fmtTime(activeRoutine.next_due_at)}</dd>
-                        </div>
-                      )}
-                      {activeRoutine.connection_account && (
-                        <div className="rtn-kv">
-                          <dt>{t("Pinned account")}</dt>
-                          <dd className="num">{activeRoutine.connection_account}</dd>
-                        </div>
-                      )}
-                    </dl>
-                    {canMutate && activeRoutine.target_kind !== "reminder" && (
-                      <div className="rtn-field mt-2">
-                        {c.operator && (
-                          <>
-                            <label htmlFor="rtn-edit-conn">{t("Connection account")}</label>
-                            <select
-                              id="rtn-edit-conn"
-                              className="rtn-input"
-                              value={editConnAccount}
-                              onChange={(e) => setEditConnAccount(e.target.value)}
-                            >
-                              <option value="">{t("Default account")}</option>
-                              {editConnAccount &&
-                                !connections.some((conn) => conn.id === editConnAccount) && (
-                                  <option value={editConnAccount}>{editConnAccount}</option>
-                                )}
-                              {connections.map((conn) => (
-                                <option key={conn.id} value={conn.id}>
-                                  {conn.provider} · {conn.account}
-                                  {conn.policy?.visibility === "personal" ? ` (${t("Just me (Personal)")})` : ""}
-                                  {conn.policy?.is_default ? ` · ${t("Default")}` : ""}
-                                </option>
-                              ))}
-                            </select>
-                            {activeRoutine.trigger_kind === "event" &&
-                              editConnAccount &&
-                              connections.find((conn) => conn.id === editConnAccount)?.policy
-                                ?.allow_external_triggers === false && (
-                                <p className="rtn-ep-warn" role="status">
-                                  {t(
-                                    "Selected connection blocks external triggers (allow_external_triggers: false). Enable external triggers in Connections before external events can invoke it.",
-                                  )}
-                                </p>
-                              )}
-                          </>
-                        )}
-                        <label htmlFor="rtn-repoint">{t("Destination thread")}</label>
-                        <div className="flex flex-wrap gap-2">
-                          <input
-                            id="rtn-repoint"
-                            className="rtn-input num flex-1"
-                            value={repointThread}
-                            onChange={(e) => setRepointThread(e.target.value)}
-                            placeholder={t("Default agent inbox")}
-                          />
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => void saveRepointThread(activeRoutine)}
-                            disabled={busy}
-                          >
-                            {t("Save delivery")}
-                          </Button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {activeRoutine.target_kind !== "reminder" && !activeRoutine.once_at && (
-                    <div className="rtn-card-box" data-routine-guardrails>
-                      <span className="slabel">{t("Proactivity & guardrails")}</span>
-                      {canMutate ? (
-                        <>
-                          {isHeartbeatNotifyRoutine(activeRoutine) && (
-                            <div className="rtn-field">
-                              <label htmlFor="rtn-edit-notify">{t("Notification mode")}</label>
-                              <select
-                                id="rtn-edit-notify"
-                                className="rtn-input"
-                                value={editNotifyMode}
-                                disabled={busy}
-                                onChange={(e) => {
-                                  setEditNotifyMode(e.target.value as HeartbeatNotifyMode);
-                                  setGuardrailErr(null);
-                                }}
-                              >
-                                <option value="changes_only">{t("Only when changed (0-token skip)")}</option>
-                                <option value="escalations_only">{t("Only @guard escalations")}</option>
-                                <option value="always">{t("Always notify")}</option>
-                              </select>
-                            </div>
-                          )}
-                          {activeRoutine.trigger_kind === "schedule" && (
-                            <>
-                              <label className="rtn-check-row">
-                                <input
-                                  type="checkbox"
-                                  checked={editActiveEnabled}
-                                  disabled={busy}
-                                  onChange={(e) => {
-                                    setEditActiveEnabled(e.target.checked);
-                                    setGuardrailErr(null);
-                                  }}
-                                />
-                                <span>
-                                  {t("Limit to active hours")} ({activeRoutine.timezone ?? companyZone})
-                                </span>
-                              </label>
-                              {editActiveEnabled && (
-                                <div className="rtn-guardrails-hours">
-                                  <div className="rtn-field">
-                                    <label htmlFor="rtn-edit-active-start">{t("Start (HH:MM)")}</label>
-                                    <input
-                                      id="rtn-edit-active-start"
-                                      type="time"
-                                      className="rtn-input num"
-                                      value={editActiveStart}
-                                      disabled={busy}
-                                      onChange={(e) => {
-                                        setEditActiveStart(e.target.value);
-                                        setGuardrailErr(null);
-                                      }}
-                                    />
-                                  </div>
-                                  <div className="rtn-field">
-                                    <label htmlFor="rtn-edit-active-end">{t("End (HH:MM)")}</label>
-                                    <input
-                                      id="rtn-edit-active-end"
-                                      type="time"
-                                      className="rtn-input num"
-                                      value={editActiveEnd}
-                                      disabled={busy}
-                                      onChange={(e) => {
-                                        setEditActiveEnd(e.target.value);
-                                        setGuardrailErr(null);
-                                      }}
-                                    />
-                                  </div>
-                                </div>
-                              )}
-                              <label className="rtn-check-row">
-                                <input
-                                  type="checkbox"
-                                  checked={editIdleOnly}
-                                  disabled={busy}
-                                  onChange={(e) => {
-                                    setEditIdleOnly(e.target.checked);
-                                    setGuardrailErr(null);
-                                  }}
-                                />
-                                <span>{t("Only run when session is idle")}</span>
-                              </label>
-                            </>
-                          )}
-                          <div className="rtn-guardrails-caps">
-                            <div className="rtn-field">
-                              <label htmlFor="rtn-edit-max-day">{t("Max runs per day")}</label>
-                              <input
-                                id="rtn-edit-max-day"
-                                type="number"
-                                min={1}
-                                step={1}
-                                className="rtn-input num"
-                                value={editMaxPerDay}
-                                disabled={busy}
-                                placeholder={t("Unlimited")}
-                                onChange={(e) => {
-                                  setEditMaxPerDay(e.target.value);
-                                  setGuardrailErr(null);
-                                }}
-                              />
-                            </div>
-                            <div className="rtn-field">
-                              <label htmlFor="rtn-edit-max-total">{t("Max total runs")}</label>
-                              <input
-                                id="rtn-edit-max-total"
-                                type="number"
-                                min={1}
-                                step={1}
-                                className="rtn-input num"
-                                value={editMaxRuns}
-                                disabled={busy}
-                                placeholder={t("Unlimited")}
-                                onChange={(e) => {
-                                  setEditMaxRuns(e.target.value);
-                                  setGuardrailErr(null);
-                                }}
-                              />
-                              {(activeRoutine.bound_runs_used ?? 0) > 0 && (
-                                <span className="text-micro text-ink-500 num">
-                                  {t("Used {used} runs").replace("{used}", String(activeRoutine.bound_runs_used ?? 0))}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          {guardrailErr && (
-                            <p className="text-label text-fail" role="alert">
-                              {guardrailErr}
-                            </p>
-                          )}
-                          <div className="rtn-guardrails-foot">
-                            <Button
-                              size="sm"
-                              variant="primary"
-                              disabled={busy || !guardrailsDirty(activeRoutine)}
-                              loading={busy}
-                              onClick={() => void saveGuardrails(activeRoutine)}
-                            >
-                              {t("Save guardrails")}
-                            </Button>
-                          </div>
-                        </>
-                      ) : (
-                        <dl className="space-y-1">
-                          {isHeartbeatNotifyRoutine(activeRoutine) && (
-                            <div className="rtn-kv">
-                              <dt>{t("Notification mode")}</dt>
-                              <dd>{t(notifyModeLabel(readNotifyMode(activeRoutine)))}</dd>
-                            </div>
-                          )}
-                          {activeRoutine.trigger_kind === "schedule" && (
-                            <>
-                              <div className="rtn-kv">
-                                <dt>{t("Active hours")}</dt>
-                                <dd className="num">
-                                  {activeRoutine.active_hours
-                                    ? `${activeRoutine.active_hours.start}–${activeRoutine.active_hours.end}`
-                                    : t("Any time")}
-                                </dd>
-                              </div>
-                              <div className="rtn-kv">
-                                <dt>{t("Idle only")}</dt>
-                                <dd>{activeRoutine.idle_only ? t("On") : t("Off")}</dd>
-                              </div>
-                            </>
-                          )}
-                          <div className="rtn-kv">
-                            <dt>{t("Max runs per day")}</dt>
-                            <dd className="num">
-                              {activeRoutine.max_runs_per_day != null ? activeRoutine.max_runs_per_day : t("Unlimited")}
-                            </dd>
-                          </div>
-                          <div className="rtn-kv">
-                            <dt>{t("Max total runs")}</dt>
-                            <dd className="num">
-                              {activeRoutine.max_runs != null ? activeRoutine.max_runs : t("Unlimited")}
-                            </dd>
-                          </div>
-                        </dl>
-                      )}
-                    </div>
-                  )}
-
-                  {activeRoutine.target_kind !== "reminder" && activeRoutine.checklist.length > 0 && (
-                    <div className="rtn-card-box">
-                      <span className="slabel">{t("Checklist")}</span>
-                      <ul className="space-y-1.5 text-label">
-                        {activeRoutine.checklist.map((step) => (
-                          <li key={step.id} className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-ink-200">{step.label}</span>
-                            {step.requires_approval && (
-                              <span className="chip bg-warn/10 text-warn">
-                                {t("Ask for approval first")}
-                              </span>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </div>
-              ),
-            },
-            {
-              id: "runs",
-              label: t("Recent runs"),
-              panel: (
-                <RoutineRunsPanel
-                  routineId={activeRoutine.id}
-                  runs={activeRoutine.runs ?? []}
-                  viewerZone={viewerZone}
-                  writable={c.writable}
-                  busy={busy}
-                  onDecideRun={(runId, decision) => void decideRun(runId, decision)}
-                />
-              ),
-            },
-          ]}
-        >
-          {personalReminder && reminderDetails}
-        </DrawerShell>
+          onApprove={() => void approveRoutine(activeRoutine)}
+          onRunNow={() => void runRoutineNow(activeRoutine)}
+          onTogglePause={() => void togglePause(activeRoutine)}
+          onRemove={() => void removeRoutine(activeRoutine)}
+          onEditConnAccountChange={setEditConnAccount}
+          onRepointThreadChange={setRepointThread}
+          onSaveDelivery={() => void saveRepointThread(activeRoutine)}
+          onGuardrailEditChange={(patch) => {
+            setGuardrailEdits((cur) => ({ ...cur, ...patch }));
+            setGuardrailErr(null);
+          }}
+          onSaveGuardrails={() => void saveGuardrails(activeRoutine)}
+          onDecideRun={(runId, decision) => void decideRun(runId, decision)}
+          onReminderChange={(routine, action) => {
+            detailGeneration.current++;
+            if (routine && action === "repeat") {
+              if (routine.id !== activeRoutine.id) setRoutines((items) => items ? [...items.filter((item) => item.id !== routine.id), routine] : [routine]);
+            } else if (routine) {
+              setDetail(routine);
+              setRoutines((items) => items?.map((item) => item.id === routine.id ? routine : item) ?? null);
+            }
+            setDetailRefreshing(true);
+            setDetailRefresh((n) => n + 1);
+          }}
+          onCheckReminderStatus={() => {
+            detailGeneration.current++;
+            setDetailRefreshing(true);
+            setDetailRefresh((n) => n + 1);
+          }}
+        />
       )}
     </div>
   );
