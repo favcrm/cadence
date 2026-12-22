@@ -2,11 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocale } from "../../../lib/locale";
 import { useTextAssist } from "../../../lib/useTextAssist";
 import { useWhatsAppUnread } from "../../app-shell/whatsappUnread";
-import Button from "../../../ui/Button";
-import { formatMediaBytes, object, type LinkedStagedAttachment } from "./screenServices";
+import { object, type LinkedStagedAttachment } from "./screenServices";
 import {
-  LINKED_MEDIA_MAX_BYTES,
-  LINKED_MEDIA_MAX_IMAGE_BYTES,
   WHATSAPP_REPLY_INSET_MAX,
   type WhatsAppComposeProvider,
   type WhatsAppReplyBounds,
@@ -18,7 +15,6 @@ import {
   EFFECT,
   OFFICIAL_EFFECT,
   VERIFY_HINT_DELAY_MS,
-  classifyLocalAttachment,
   readWhatsAppDraft,
   receiptKey,
   recipientFor,
@@ -30,9 +26,21 @@ import {
   type Outcome,
   type Recipient,
   type RecipientCheck,
-  type StatusTone,
   type WhatsAppReplySelection,
 } from "./whatsappReplyStore";
+import {
+  attachmentBadge,
+  deriveReplyStatus,
+  replyTextareaPlaceholder,
+  stageRefusalMessage,
+  validateLocalAttachment,
+} from "./whatsappReplyView";
+import {
+  WhatsAppReplyAttachmentCard,
+  WhatsAppReplyRecipientBar,
+  WhatsAppReplyStatusBanner,
+  WhatsAppReplyToolbar,
+} from "./WhatsAppReplyStatusAndAttachment";
 import "./whatsAppReplyComposer.css";
 
 export type { WhatsAppReplySelection } from "./whatsappReplyStore";
@@ -297,21 +305,9 @@ export default function WhatsAppReplyComposer({ selection, bounds, inset }: { se
   async function pickFile(file: File | undefined) {
     if (!file || readOnly || staging || attachment || !selection.current()) return;
     if (fileInput.current) fileInput.current.value = "";
-    if (file.size < 1) {
-      setAttachError(zh ? "請選擇非空白檔案。" : "Select a non-empty file.");
-      return;
-    }
-    const localKind = classifyLocalAttachment(file);
-    if (localKind === null) {
-      setAttachError(zh ? "WhatsApp 回覆不支援此檔案格式。" : "That file type is not supported for WhatsApp replies.");
-      return;
-    }
-    if (localKind === "image" && file.size > LINKED_MEDIA_MAX_IMAGE_BYTES) {
-      setAttachError(zh ? "圖片大小不得超過 5 MB。" : "Images must be 5 MB or smaller.");
-      return;
-    }
-    if (file.size > LINKED_MEDIA_MAX_BYTES) {
-      setAttachError(zh ? "檔案大小不得超過 10 MB。" : "Files must be 10 MB or smaller.");
+    const localError = validateLocalAttachment(file, zh);
+    if (localError !== null) {
+      setAttachError(localError);
       return;
     }
     setStaging(true);
@@ -322,13 +318,7 @@ export default function WhatsAppReplyComposer({ selection, bounds, inset }: { se
       return;
     }
     if (!res.ok) {
-      const code = res.refusal.code;
-      setAttachError(
-        code === "unsupported_host" ? (zh ? "此工作區主機尚未支援附件上傳。" : "Attachment uploads are not supported on this workspace host yet.")
-          : code === "payload_too_large" ? (zh ? "所選檔案超過大小限制。" : "That attachment exceeds the size limit.")
-          : code === "unsupported_media_type" ? (zh ? "WhatsApp 回覆不支援此檔案格式。" : "That file type is not supported for WhatsApp replies.")
-          : res.refusal.text,
-      );
+      setAttachError(stageRefusalMessage(res.refusal.code, res.refusal.text, zh));
       setStaging(false);
       return;
     }
@@ -609,45 +599,17 @@ export default function WhatsAppReplyComposer({ selection, bounds, inset }: { se
     }
   }
 
-  const audioNote = audioHasCaption
-    ? (zh ? "音訊回覆不可包含說明文字。請清除文字或移除音訊。" : "Audio replies can’t include a caption. Clear the text or remove the audio.")
-    : null;
-  const windowClosedNote = windowClosed
-    ? (zh ? "24 小時自由回覆視窗已關閉，請改用已核准的範本訊息。" : "24-hour free-form reply window is closed. Send an approved template instead.")
-    : null;
-  const settledAttempt = sending || resolvingConfirm ? null : attempt;
-  const note = staleRecipient ? (zh ? "未有傳送。請清除草稿並重新開啟對話，以再次核對收件人。" : "Nothing sent. Clear the draft and reopen the conversation to verify the recipient again.")
-    : windowClosedNote ?? attachError ?? audioNote
-    ?? (settledAttempt?.outcome === "sent" || settledAttempt?.outcome === "accepted" ? null
-    : settledAttempt?.outcome === "uncertain" ? (zh ? "未能確認是否已傳送。請檢查狀態，不要重新傳送。" : "Send not confirmed. Check the status; don’t resend this reply.")
-    : settledAttempt ? (zh ? "未傳送。請檢查對話及連線後再試。" : "Not sent. Check the conversation and connection before trying again.") : null);
-  const statusTone: StatusTone | undefined = staleRecipient || windowClosed || !!attachError || audioHasCaption
-    ? "failed"
-    : settledAttempt?.outcome === "uncertain" ? "uncertain"
-    : settledAttempt?.outcome === "failed" ? "failed" : undefined;
-  const statusAlert = staleRecipient || windowClosed || !!attachError || audioHasCaption || settledAttempt?.outcome === "uncertain" || settledAttempt?.outcome === "failed";
-  const canCheckAction = !windowClosed && !attachError && !audioHasCaption && !sending && !resolvingConfirm && locked;
-  const sendSpinning = sending || resolvingConfirm;
-  const sendLabel = sending
-    ? (zh ? "正在傳送" : "Sending")
-    : resolvingConfirm
-      ? (zh ? "正在確認傳送狀態" : "Confirming send")
-      : (zh ? "傳送" : "Send");
-  const status = note && <div className="wa-reply-status" data-tone={statusTone}>
-    <p role={statusAlert ? "alert" : "status"}>
-      <span>{note}</span>
-    </p>
-    {canCheckAction && <Button size="sm" loading={checking} disabled={busy} onClick={() => { void check(); }}>
-      {zh ? "檢查狀態" : "Check status"}
-    </Button>}
-  </div>;
-
-  const attBadge = attachment
-    ? attachment.kind === "document"
-      ? attachment.mime_type === "application/pdf" ? "PDF" : "DOC"
-      : attachment.kind.toUpperCase()
-    : "";
-  const verifyingLabel = zh ? "正在核對收件人…" : "Verifying recipient…";
+  const { note, statusTone, statusAlert, canCheckAction, sendSpinning, sendLabel } = deriveReplyStatus({
+    zh,
+    audioHasCaption,
+    windowClosed,
+    attachError,
+    staleRecipient,
+    sending,
+    resolvingConfirm,
+    locked,
+    attempt,
+  });
 
   return <div ref={dock} className="wa-reply-dock" hidden={hidden} data-positioned={bounds || overlay ? "" : undefined} data-overlay={overlay ? "" : undefined}
     style={bounds ? {
@@ -655,38 +617,45 @@ export default function WhatsAppReplyComposer({ selection, bounds, inset }: { se
       // Leave room for the heading and a readable transcript when the keyboard is open.
       maxBlockSize: overlay ? `min(55%, ${WHATSAPP_REPLY_INSET_MAX}px, max(5rem, 100% - 12rem))` : undefined,
     } : undefined}>
-    {status}
+    {note && <WhatsAppReplyStatusBanner
+      note={note}
+      statusTone={statusTone}
+      statusAlert={statusAlert}
+      canCheckAction={canCheckAction}
+      checking={checking}
+      busy={busy}
+      zh={zh}
+      onCheck={() => { void check(); }}
+    />}
     <form noValidate className="app-chat-composer wa-reply-card" data-provider={provider} data-window-closed={windowClosed ? "true" : undefined} data-locked={locked ? "true" : undefined} aria-label={zh ? "傳送 WhatsApp 回覆" : "Send a WhatsApp reply"} onSubmit={e => e.preventDefault()}>
-      {(!overlay || recipient) && <p className="wa-reply-to" role={!recipient && !selection.announceAvailability ? "status" : undefined}>
-        {recipient ? <>{zh ? "收件人：" : "To: "}<bdi>{recipient.label || (group ? (zh ? "WhatsApp 群組" : "WhatsApp group") : (zh ? "未有電話號碼" : "Phone not available"))}</bdi>
-          {recipient.reference && <> · {zh ? "對話編號：" : "Chat ID: "}<bdi>{recipient.reference}</bdi></>}</>
-          : selection.announceAvailability ? (zh ? "WhatsApp 回覆" : "WhatsApp reply")
-          : availability === "checking" ? (showCheckingHint ? <span className="wa-reply-hint-busy"><span className="wa-reply-spinner" aria-hidden="true" />{verifyingLabel}</span> : (zh ? "WhatsApp 回覆" : "WhatsApp reply"))
-          : (zh ? "此對話暫時無法回覆，你仍可查看訊息。" : "Replies are unavailable for this chat. You can still read messages.")}
-      </p>}
-      {!isOfficial && attachment && <div className="wa-reply-attachment">
-        {previewUrl
-          ? <img className="wa-reply-thumb" src={previewUrl} alt={attachment.file_name ?? attachment.kind} />
-          : <span className="wa-reply-badge" aria-hidden="true">{attBadge}</span>}
-        <span className="wa-reply-att-meta">
-          <span className="wa-reply-att-name">{attachment.file_name ?? (zh ? attachment.kind : attachment.kind)}</span>
-          <span className="wa-reply-att-size">{formatMediaBytes(attachment.byte_length)}</span>
-        </span>
-        {!busy && !resolvingConfirm && !locked && <button type="button" className="wa-reply-att-remove" aria-label={zh ? "移除附件" : "Remove attachment"}
-          onClick={() => clearAttachment(true)}>×</button>}
-      </div>}
+      {(!overlay || recipient) && <WhatsAppReplyRecipientBar
+        recipient={recipient}
+        group={group}
+        hasAnnounceAvailability={Boolean(selection.announceAvailability)}
+        availability={availability}
+        showCheckingHint={showCheckingHint}
+        zh={zh}
+      />}
+      {!isOfficial && attachment && <WhatsAppReplyAttachmentCard
+        attachment={attachment}
+        previewUrl={previewUrl}
+        badge={attachmentBadge(attachment)}
+        canRemove={!busy && !resolvingConfirm && !locked}
+        zh={zh}
+        onRemove={() => clearAttachment(true)}
+      />}
       <div className="wa-reply-input-wrap" data-ghost={assist.suffix ? "" : undefined}>
       {assist.suffix && <div ref={mirror} className="app-chat-box wa-reply-mirror" aria-hidden="true">{text}<span ref={assist.ghost} className="text-assist-ghost">{assist.suffix}</span></div>}
       <textarea ref={input} className="app-chat-box" aria-label={zh ? "回覆" : "Reply"}
-        placeholder={isAudio && text === ""
-          ? (zh ? "音訊回覆不可包含說明文字" : "Audio replies can’t include a caption")
-          : windowClosed
-          ? (zh ? "24 小時自由回覆視窗已關閉" : "24-hour reply window closed")
-          : overlay && availability === "blocked"
-          ? (zh ? "此對話暫時無法回覆" : "Can’t reply in this conversation")
-          : overlay && availability === "checking" && showCheckingHint
-          ? verifyingLabel
-          : (zh ? "輸入回覆…" : "Write a reply…")}
+        placeholder={replyTextareaPlaceholder({
+          zh,
+          isAudio,
+          text,
+          windowClosed,
+          overlay,
+          availability,
+          showCheckingHint,
+        })}
         value={text} rows={1} maxLength={4096} readOnly={textareaReadOnly}
         {...assist.inputProps}
         onScroll={e => {
@@ -707,38 +676,26 @@ export default function WhatsAppReplyComposer({ selection, bounds, inset }: { se
       </div>
       {!isOfficial && <input ref={fileInput} type="file" hidden accept={ATTACH_ACCEPT}
         onChange={e => { void pickFile(e.target.files?.[0]); }} />}
-      <div className="app-chat-composer-tools wa-reply-tools">
-        {!isOfficial && <button type="button" className="wa-reply-attach" aria-label={zh ? "附加檔案" : "Attach file"}
-          data-loading={staging ? "true" : undefined} aria-busy={staging || undefined}
-          disabled={readOnly || staging || !!attachment}
-          onClick={() => fileInput.current?.click()}>
-          {staging
-            ? <span className="wa-reply-spinner" aria-hidden="true" />
-            : <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>}
-        </button>}
-        {(text || attachment) && !busy && !resolvingConfirm && !locked && !staging && <Button size="sm" variant="ghost" onClick={() => { setText(""); clearAttachment(true); input.current?.focus(); }}>{zh ? "清除草稿" : "Clear draft"}</Button>}
-        {verification?.retryable && <Button size="sm" variant="ghost" onClick={() => { setRetry({ bound: verification.bound }); setVerification(undefined); input.current?.focus(); }}>{zh ? "重新核對" : "Retry verification"}</Button>}
-        <span className="wa-reply-hint" aria-live="polite">
-          {staging ? <span className="wa-reply-hint-busy"><span className="wa-reply-spinner" aria-hidden="true" />{zh ? "正在上傳附件…" : "Uploading attachment…"}</span>
-            : checking ? (zh ? "正在檢查狀態…" : "Checking status…")
-            : sending || resolvingConfirm ? null
-            : !readOnly && <span className="wa-reply-shortcut">{zh ? "Enter 傳送 · Shift+Enter 換行" : "Enter to send · Shift+Enter for a new line"}</span>}
-        </span>
-        <button type="submit" className="wa-reply-send" aria-label={sendLabel}
-          data-loading={sendSpinning ? "true" : undefined} aria-busy={sendSpinning || undefined}
-          disabled={disabled}
-          onPointerDown={e => { pointer.current = e.nativeEvent.isTrusted && e.button === 0; }} onPointerCancel={() => { pointer.current = false; }}
-          onClick={e => {
-            e.preventDefault();
-            const deliberate = e.nativeEvent.isTrusted && (e.detail === 0 || pointer.current);
-            pointer.current = false;
-            if (deliberate) void send();
-          }}>
-          {sendSpinning
-            ? <span className="wa-reply-spinner" aria-hidden="true" />
-            : <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>}
-        </button>
-      </div>
+      <WhatsAppReplyToolbar
+        isOfficial={isOfficial}
+        staging={staging}
+        readOnly={readOnly}
+        hasAttachment={!!attachment}
+        canClearDraft={Boolean(text || attachment) && !busy && !resolvingConfirm && !locked && !staging}
+        canRetryVerification={Boolean(verification?.retryable)}
+        checking={checking}
+        sending={sending}
+        resolvingConfirm={resolvingConfirm}
+        sendLabel={sendLabel}
+        sendSpinning={sendSpinning}
+        disabled={disabled}
+        pointerRef={pointer}
+        zh={zh}
+        onAttachClick={() => fileInput.current?.click()}
+        onClearDraft={() => { setText(""); clearAttachment(true); input.current?.focus(); }}
+        onRetryVerification={() => { setRetry({ bound: verification?.bound }); setVerification(undefined); input.current?.focus(); }}
+        onSend={() => { void send(); }}
+      />
     </form>
   </div>;
 }
