@@ -2,18 +2,28 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fmtTime } from "../../lib/fmt";
 import { useLocaleTag, useTranslate } from "../../lib/locale";
 import Button from "../../ui/Button";
-import { IconArrowDown, IconPanelRight } from "../../ui/icons";
-import Md, { healStreamingMarkdown } from "../../ui/Md";
+import { IconArrowDown } from "../../ui/icons";
 import Composer from "../app-shell/chat/Composer";
 import CredentialRequestList from "../connections/CredentialRequestCard";
-import {
-  slugifyHandle,
-  startsWithNote,
-  type MentionCandidate,
-  type MentionOutcome,
-} from "../mentions/mentions";
+import { startsWithNote } from "../mentions/mentions";
 import AddToChannelDialog from "./AddToChannelDialog";
 import ChannelAttachments from "./ChannelAttachments";
+import {
+  buildMentionCandidates,
+  GROUP_WINDOW_MS,
+  mergeOlder,
+  mergePage,
+  senderIdentityKey,
+  toEpochMs,
+  type LiveAgentView,
+  type PendingChannelPost,
+} from "./humanRoomModel";
+import {
+  HumanRoomHeader,
+  LiveAgentRow,
+  MentionOutcomes,
+  PendingPostRow,
+} from "./HumanRoomParts";
 import { ChannelTurn } from "./ThreadChatParts";
 import { findFirstUnreadPostId } from "./channelsUnread";
 import {
@@ -33,10 +43,8 @@ import {
   markHumanRead,
   postHumanRoom,
   readHumanRoom,
-  type HumanActiveAgent,
   type HumanMe,
   type HumanPerson,
-  type HumanPost,
   type HumanRoomEvent,
   type HumanRoomPage,
 } from "./humanThreadsClient";
@@ -63,6 +71,7 @@ import {
 
 export { HUMAN_POLL_MS };
 export { HumanContextPanel } from "./HumanContextPanel";
+export { ChannelsBackButton } from "./HumanRoomParts";
 export {
   ChannelTimelineSkeleton,
   ConversationListSkeleton,
@@ -77,111 +86,6 @@ export {
   type BoardAgentHint,
   type HumanRoomState,
 } from "./humanThreadsShared";
-
-function mergePage(cur: HumanRoomPage | null, next: HumanRoomPage): HumanRoomPage {
-  if (!cur || cur.room !== next.room || cur.scope_id !== next.scope_id || next.posts.length === 0) return next;
-  const positions = new Map(cur.posts.map((post, index) => [post.id, index]));
-  const shared = next.posts.find((post) => positions.has(post.id));
-  if (!shared) return next;
-  const prefix = cur.posts.slice(0, positions.get(shared.id));
-  const posts = [...prefix, ...next.posts];
-  const sameOldest = posts[0]?.id === cur.posts[0]?.id;
-  return {
-    ...next,
-    before: sameOldest ? cur.before : next.before,
-    more_before: sameOldest ? cur.more_before : next.more_before,
-    posts,
-  };
-}
-
-function mergeOlder(cur: HumanRoomPage, older: HumanRoomPage): HumanRoomPage {
-  const currentIds = new Set(cur.posts.map((post) => post.id));
-  return {
-    ...cur,
-    before: older.before,
-    more_before: older.more_before,
-    posts: [...older.posts.filter((post) => !currentIds.has(post.id)), ...cur.posts],
-  };
-}
-
-interface PendingChannelPost {
-  client_id: string;
-  body: string;
-  silent: boolean;
-  attachmentIds: string[];
-  created: number;
-  status: "sending" | "failed";
-  error?: string;
-}
-
-const GROUP_WINDOW_MS = 3 * 60 * 1000;
-
-function toEpochMs(ts: number): number {
-  return ts < 1e12 ? ts * 1000 : ts;
-}
-
-function senderIdentityKey(sender: HumanPost["sender"]): string {
-  if (sender.id) return `${sender.kind ?? "unknown"}:${sender.id}`;
-  return `${sender.kind ?? "unknown"}:${sender.label.toLowerCase()}`;
-}
-
-function MentionOutcomes({
-  outcomes,
-}: {
-  outcomes: MentionOutcome[];
-}) {
-  const t = useTranslate();
-  const visible = useMemo(
-    () => outcomes.filter((o) => o.kind !== "notified" && o.kind !== "queued"),
-    [outcomes],
-  );
-  if (visible.length === 0) return null;
-  const labelFor = (o: MentionOutcome) => {
-    switch (o.kind) {
-      case "silent":
-        return `${o.handle} · ${t("silent")}`;
-      case "blocked_dm":
-        return `${o.handle} · ${t("blocked in DM")}`;
-      case "blocked_chain":
-        return `${o.handle} · ${t("paused (turn limit)")}`;
-      case "blocked_acl":
-        return `${o.handle} · ${t("not in channel")}`;
-      default:
-        return `${o.handle} · ${o.kind}`;
-    }
-  };
-  return (
-    <div className="threads-outcomes" aria-label={t("Mention routing outcomes")}>
-      {visible.map((o, idx) => (
-        <span
-          key={`${o.handle}-${o.kind}-${idx}`}
-          className="threads-outcome"
-          data-kind={o.kind}
-          title={o.reason ?? o.label}
-        >
-          {labelFor(o)}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-/** Mobile-only back button to return from an open room/conversation to the Channels list. */
-export function ChannelsBackButton({ onBack }: { onBack?: () => void }) {
-  const t = useTranslate();
-  if (!onBack) return null;
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      onClick={onBack}
-      aria-label={t("Back to channels")}
-      className="threads-back-btn"
-    >
-      <span aria-hidden="true">←</span> {t("Channels")}
-    </Button>
-  );
-}
 
 /** An open Channel or DM: header avatar stack, interleaved posts/events, `@mention` floating dock. */
 export function HumanRoomTimeline({
@@ -561,55 +465,10 @@ export function HumanRoomTimeline({
     return () => { live = false; };
   }, [currentPage, visibleId, shown, id, documentVisible, blockHistory]);
 
-  const mentionCandidates = useMemo<MentionCandidate[]>(() => {
-    if (!currentPage) return [];
-    const out: MentionCandidate[] = [];
-    const memberIds = new Set(currentPage.members.map((m) => `${m.kind}:${m.id}`));
-    for (const m of currentPage.members) {
-      if (m.kind === "human" && m.id === me.id) continue;
-      if (m.kind === "human") {
-        const handle = slugifyHandle(m.label) || m.id;
-        out.push({
-          id: m.id,
-          handle,
-          label: m.label,
-          kind: "human",
-          active: true,
-        });
-      } else {
-        out.push({
-          id: m.id,
-          handle: m.label,
-          label: m.label,
-          kind: "agent",
-          active: true,
-        });
-      }
-    }
-    for (const p of people ?? []) {
-      if (p.id === me.id || memberIds.has(`human:${p.id}`)) continue;
-      out.push({
-        id: p.id,
-        handle: slugifyHandle(p.name) || p.subject,
-        label: p.name,
-        kind: "human",
-        active: false,
-        unavailableReason: "Not in this channel",
-      });
-    }
-    for (const a of catalog) {
-      if (memberIds.has(`agent:${a.uid}`)) continue;
-      out.push({
-        id: a.uid,
-        handle: a.alias,
-        label: a.alias,
-        kind: "agent",
-        active: false,
-        unavailableReason: isDm ? "Not available in 1:1 DMs" : "Not added to this channel",
-      });
-    }
-    return out;
-  }, [currentPage, me.id, people, catalog, isDm]);
+  const mentionCandidates = useMemo(
+    () => buildMentionCandidates({ currentPage, myId: me.id, people, catalog, isDm }),
+    [currentPage, me.id, people, catalog, isDm],
+  );
 
   const timelineItems = useMemo(() => {
     if (!currentPage) return [];
@@ -688,18 +547,9 @@ export function HumanRoomTimeline({
     [currentPage?.members],
   );
 
-  const liveAgents = useMemo(() => {
-    type LiveAgentView = {
-      id: string;
-      alias: string;
-      look?: string | null;
-      state: "queued" | "working" | "streaming";
-      text: string | null;
-      step?: string;
-      startedAt: number;
-    };
+  const liveAgents = useMemo<LiveAgentView[]>(() => {
     const merged = new Map<string, LiveAgentView>();
-    const snapshotList: readonly HumanActiveAgent[] = currentPage?.active_agents ?? [];
+    const snapshotList = currentPage?.active_agents ?? [];
     for (const a of snapshotList) {
       const alias = cleanAgentAlias(a.alias);
       const look = a.look ?? agentIdentity.byId.get(a.id)?.look ?? agentIdentity.byAlias.get(alias.toLowerCase())?.look ?? null;
@@ -869,74 +719,30 @@ export function HumanRoomTimeline({
     setPendingPosts((current) => current.filter((item) => item.client_id !== clientId));
   }, []);
 
-  const previewMembers = currentPage?.members.slice(0, 4) ?? [];
   const existingMemberIds = useMemo(() => {
     const set = new Set<string>();
     for (const m of currentPage?.members ?? []) set.add(m.id);
     return set;
   }, [currentPage?.members]);
-  const overflowMembers = Math.max(0, memberCount - previewMembers.length);
 
   return (
     <div className="threads-timeline">
-      <header className="threads-head">
-        <ChannelsBackButton onBack={onBack} />
-        <div className="threads-head-title">
-          <h2>{headerTitle}</h2>
-          {headerSub !== null ? (
-            <div className="threads-kicker">{headerSub}</div>
-          ) : !denied && error === null ? (
-            <span className="threads-skel threads-skel-kicker threads-skel-pulse" aria-hidden="true" />
-          ) : null}
-        </div>
-        <div className="threads-head-actions">
-          {previewMembers.length > 0 && (
-            <div
-              className="threads-avatar-stack"
-              title={currentPage?.members.map((m) => m.label).join(", ")}
-              aria-label={`${memberCount} ${t(memberCount === 1 ? "member" : "members")}`}
-            >
-              {previewMembers.map((m) => {
-                const look = m.kind === "agent"
-                  ? (m.look ?? agentIdentity.byId.get(m.id)?.look ?? agentIdentity.byAlias.get(cleanAgentAlias(m.label).toLowerCase())?.look)
-                  : undefined;
-                return (
-                  <MemberAvatar
-                    key={`${m.kind}:${m.id}`}
-                    kind={m.kind}
-                    label={m.label}
-                    look={look}
-                    size={24}
-                  />
-                );
-              })}
-              {overflowMembers > 0 && <span className="threads-avatar-more">+{overflowMembers}</span>}
-            </div>
-          )}
-          {!isDm && currentPage?.can_manage && (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                setInviteOpen(true);
-                onInvite?.();
-              }}
-            >
-              {t("+ Invite")}
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={<IconPanelRight size={14} />}
-            onClick={onOpenContext}
-            aria-expanded={detailsOpen}
-            className="threads-context-toggle"
-          >
-            {t("Details")}
-          </Button>
-        </div>
-      </header>
+      <HumanRoomHeader
+        onBack={onBack}
+        headerTitle={headerTitle}
+        headerSub={headerSub}
+        denied={denied}
+        error={error}
+        currentPage={currentPage}
+        agentIdentity={agentIdentity}
+        isDm={isDm}
+        onInvite={() => {
+          setInviteOpen(true);
+          onInvite?.();
+        }}
+        onOpenContext={onOpenContext}
+        detailsOpen={detailsOpen}
+      />
       {denied ? (
         <p className="threads-note px-6 py-3" role="status">{t("You are not a member of this channel.")}</p>
       ) : error !== null ? (
@@ -1080,98 +886,22 @@ export function HumanRoomTimeline({
           );
         })}
         {pendingPosts.map((pending) => (
-          <div key={`pending:${pending.client_id}`}>
-            <article
-              className={`threads-msg threads-msg-pending is-${pending.status}`}
-              data-client-id={pending.client_id}
-              data-role="operator"
-            >
-              {pending.silent && (
-                <div className="threads-silent-row">
-                  <span className="threads-silent-badge">{t("Silent note")}</span>
-                </div>
-              )}
-              <ChannelTurn
-                who={t("You")}
-                at={fmtTime(pending.created)}
-                me
-                senderKind="human"
-                status={pending.status}
-                inlineFormat
-                mentionNames={roomMentionNames}
-                after={
-                  pending.status === "failed" ? (
-                    <div className="threads-pending-actions" role="status">
-                      <span className="threads-pending-err">{pending.error || t("Failed to send")}</span>
-                      <button
-                        type="button"
-                        className="threads-pending-btn is-retry"
-                        onClick={() => retryPendingPost(pending)}
-                      >
-                        {t("Retry")}
-                      </button>
-                      <button
-                        type="button"
-                        className="threads-pending-btn"
-                        onClick={() => removePendingPost(pending.client_id)}
-                      >
-                        {t("Remove")}
-                      </button>
-                    </div>
-                  ) : null
-                }
-              >
-                {pending.body}
-              </ChannelTurn>
-            </article>
-          </div>
+          <PendingPostRow
+            key={`pending:${pending.client_id}`}
+            pending={pending}
+            roomMentionNames={roomMentionNames}
+            onRetry={retryPendingPost}
+            onRemove={removePendingPost}
+          />
         ))}
-        {liveAgents.map((agent) => {
-          const secs = Math.max(0, Math.floor((nowMs - toEpochMs(agent.startedAt)) / 1000));
-          const hasPreview = typeof agent.text === "string" && agent.text.length > 0;
-          const healed = hasPreview ? healStreamingMarkdown(agent.text!) : "";
-          return (
-            <div key={`live:${agent.id}`}>
-              <article
-                className="threads-msg threads-msg-live"
-                data-live-agent={agent.id}
-                data-live-state={agent.state}
-                data-role="member"
-              >
-                <ChannelTurn
-                  who={`@${agent.alias}`}
-                  me={false}
-                  senderKind="agent"
-                  avatar={
-                    <MemberAvatar
-                      kind="agent"
-                      label={agent.alias}
-                      look={agent.look}
-                      size={28}
-                    />
-                  }
-                >
-                  {hasPreview ? (
-                    <div className="answer threads-live-stream">
-                      <div className="answer-body issue-reader">
-                        <Md text={healed} idTokens mentionNames={roomMentionNames} />
-                        <span className="preview-caret" aria-hidden />
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="threads-live-working">
-                      <span className="workdot live" aria-hidden />
-                      <span className="threads-live-status">
-                        {agent.step || t(agent.state === "queued" ? "Queued…" : "Thinking…")}
-                      </span>
-                      <span className="threads-live-elapsed num">{secs}s</span>
-                    </div>
-                  )}
-                </ChannelTurn>
-              </article>
-            </div>
-          );
-        })}
+        {liveAgents.map((agent) => (
+          <LiveAgentRow
+            key={`live:${agent.id}`}
+            agent={agent}
+            nowMs={nowMs}
+            roomMentionNames={roomMentionNames}
+          />
+        ))}
         {currentPage && timelineItems.length === 0 && pendingPosts.length === 0 && liveAgents.length === 0 && (
           <p className="threads-note py-6 text-center">{t("No messages yet.")}</p>
         )}
