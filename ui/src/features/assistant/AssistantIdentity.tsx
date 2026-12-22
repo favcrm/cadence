@@ -16,11 +16,8 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useId,
   useMemo,
-  useRef,
   useState,
-  type FormEvent,
   type ReactNode,
 } from "react";
 import { api, ApiError } from "../../lib/api";
@@ -36,16 +33,12 @@ import DrawerShell from "../app-shell/shared/DrawerShell";
 import { IconInfo } from "../../ui/icons";
 import AgentAvatar from "../agents/AgentAvatar";
 import {
-  AVATAR_LOOKS,
   decodeIdentity,
   displayName,
   identityLook,
   messageLabel,
   messagePlaceholder,
-  mutatePersonalProfile,
   readConversationIdentity,
-  readPersonalBootstrap,
-  readPersonalIdentity,
   scopeDescriptor,
   WORKSPACE_ALIAS,
   type AssistantScope,
@@ -53,68 +46,36 @@ import {
   type IdentityRead,
   type ConversationIdentityRead,
   type IdentityRecord,
-  type PersonalProfileMutation,
-  type PersonalProfileOutcome,
 } from "./identity";
+import {
+  postPersonalProfile,
+  toPersonalUpdateMutation,
+  type PersonalProfileSaveChange,
+  type PersonalProfileSaveResult,
+} from "./AssistantBootstrap";
+import {
+  WorkspaceIdentityDetails,
+  type WorkspaceIdentityChange,
+  type WorkspaceSaveResult,
+} from "./WorkspaceIdentityEditor";
 import "./assistant-identity.css";
 
-export type PersonalProfileSaveChange = {
-  expected_revision: number;
-  name?: string | null;
-  tone?: string | null;
-  look?: AvatarLook;
-};
-
-export type PersonalProfileSaveResult =
-  | { ok: true; identity: IdentityRecord }
-  | { ok: false; unsupported?: true; conflict?: true; error: string };
-
-export function postPersonalProfile(req: PersonalProfileMutation): Promise<PersonalProfileOutcome> {
-  return mutatePersonalProfile((body) => api.memberAssistProfileUpdate(body), req);
-}
-
-export function toPersonalUpdateMutation(change: PersonalProfileSaveChange): PersonalProfileMutation {
-  return {
-    expected_revision: change.expected_revision,
-    action: "update",
-    ...(change.name !== undefined ? { name: change.name ?? "" } : {}),
-    ...(change.tone !== undefined ? { tone: change.tone ?? "" } : {}),
-    ...(change.look !== undefined ? { look: change.look } : {}),
-  };
-}
-
-/** Stage 1 onboarding saves Avatar + Name while keeping `bootstrap_state`
- *  `"pending"` when a name is supplied so Stage 2 conversation (`BOOTSTRAP-OWNER`
- *  / `BOOTSTRAP-MEMBER`) starts right away with the Stage 1 card hidden. */
-export function toPersonalStage1Mutation(input: {
-  expected_revision: number;
-  name?: string;
-  look: AvatarLook;
-}): PersonalProfileMutation {
-  const trimmedName = input.name?.trim();
-  if (trimmedName) {
-    return {
-      expected_revision: input.expected_revision,
-      action: "update",
-      name: trimmedName,
-      look: input.look,
-    };
-  }
-  return toPersonalCompleteMutation(input);
-}
-
-export function toPersonalCompleteMutation(input: {
-  expected_revision: number;
-  name?: string;
-  look: AvatarLook;
-}): PersonalProfileMutation {
-  return {
-    expected_revision: input.expected_revision,
-    action: "complete",
-    ...(input.name !== undefined ? { name: input.name } : {}),
-    look: input.look,
-  };
-}
+export {
+  AssistantBootstrapCard,
+  LOOK_LABEL,
+  postPersonalProfile,
+  toPersonalCompleteMutation,
+  toPersonalStage1Mutation,
+  toPersonalUpdateMutation,
+  useHostedPersonalBootstrap,
+  type HostedPersonalBootstrap,
+  type PersonalProfileSaveChange,
+  type PersonalProfileSaveResult,
+} from "./AssistantBootstrap";
+export {
+  type WorkspaceIdentityChange,
+  type WorkspaceSaveResult,
+} from "./WorkspaceIdentityEditor";
 
 /** Personal identity controls. Hosted boards carry `saveProfile` (`POST /api/member-assistant/profile`);
  *  native boards (or boards predating AOS-570) use `requestLook` chat turns.
@@ -124,19 +85,6 @@ export interface PersonalLookRequest {
   pendingLook: AvatarLook | null;
   saveProfile?: (change: PersonalProfileSaveChange) => Promise<PersonalProfileSaveResult>;
 }
-
-export type WorkspaceIdentityChange = {
-  expected_revision: string;
-  name?: string | null;
-  tone?: string | null;
-  look?: AvatarLook;
-};
-
-export type WorkspaceSaveResult =
-  | { ok: true; identity: IdentityRecord }
-  /** Failed responses do not prove rollback across files and params. Read
-   *  persisted state before another attempt; never retry automatically. */
-  | { ok: false; error: string };
 
 export interface AssistantActorValue {
   scope: AssistantScope | null;
@@ -341,21 +289,6 @@ export function useAssistantComposerLabels(): { placeholder: string; ariaLabel: 
   );
 }
 
-export const LOOK_LABEL: Record<AvatarLook, string> = {
-  builder: "Builder",
-  guard: "Guard",
-  bookkeeper: "Bookkeeper",
-  content: "Content",
-  designer: "Designer",
-  reception: "Reception",
-  operations: "Operations",
-  support: "Support",
-  tester: "Tester",
-  robot: "Robot",
-  custom: "Custom",
-  "whatsapp-cs": "WhatsApp CS",
-};
-
 /** The info control beside or around the actor's identity. Opens the
  *  About drawer (read-only for personal scope; guarded editor for workspace). */
 export function AssistantAboutButton({
@@ -491,495 +424,11 @@ function AssistantAboutDialog({
           <>
             {profileHref && <Button href={profileHref}>{t("View assistant profile")}</Button>}
             {actor.scope === "workspace" ? (
-              <WorkspaceIdentityDetails actor={actor} identity={identity} />
+              <WorkspaceIdentityDetails workspace={actor.workspace} identity={identity} />
             ) : null}
           </>
         )}
       </div>
     </DrawerShell>
-  );
-}
-
-const QUICK_NAMES = ["Nova", "Atlas", "Kai", "Milo"] as const;
-
-export interface HostedPersonalBootstrap {
-  bootstrap: string | null;
-  identity: IdentityRecord | null;
-  resuming: boolean;
-  complete: (input: {
-    expected_revision: number;
-    name?: string;
-    look: AvatarLook;
-  }) => Promise<PersonalProfileOutcome>;
-  defer: (expected_revision: number) => Promise<PersonalProfileOutcome>;
-  resume: () => Promise<void>;
-}
-
-/** CAD-2269: single-flight personal bootstrap read + fenced mutations for hosted
- *  MasterHome (where `GET /api/master/state` projects `identity` without
- *  `bootstrap_state`). Scoped by session and conversation; disabled on native boards. */
-export function useHostedPersonalBootstrap(
-  enabled: boolean,
-  conversation: string | null,
-  observedRevision: number | null,
-): HostedPersonalBootstrap {
-  const scopeKey = `${sessionKey() ?? ""}:${privateSessionGeneration()}:${conversation ?? ""}`;
-  const [state, setState] = useState<{
-    scope: string;
-    bootstrap: string | null;
-    identity: IdentityRecord | null;
-  } | null>(null);
-  const [resuming, setResuming] = useState(false);
-  const gate = useRef<{ inflight: boolean; again: boolean; scope: string }>({
-    inflight: false,
-    again: false,
-    scope: "",
-  });
-  const alive = useRef(true);
-  const current = state !== null && state.scope === scopeKey ? state : null;
-
-  const refreshMaster = useCallback(() => {
-    void resources.masterState.refresh();
-    if (conversation !== null) void resources.masterConversation(conversation).refresh();
-  }, [conversation]);
-
-  const load = useCallback(() => {
-    if (!enabled) return;
-    const g = gate.current;
-    if (g.inflight && g.scope === scopeKey) {
-      g.again = true;
-      return;
-    }
-    g.inflight = true;
-    g.scope = scopeKey;
-    api
-      .memberAssistState()
-      .then((next) => {
-        if (!alive.current || gate.current.scope !== scopeKey) return;
-        const parsed = readPersonalIdentity(next);
-        const bootstrap = readPersonalBootstrap(next);
-        setState({
-          scope: scopeKey,
-          bootstrap,
-          identity: parsed.state === "ready" ? parsed.identity : null,
-        });
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (gate.current.scope !== scopeKey) return;
-        gate.current.inflight = false;
-        if (gate.current.again && alive.current) {
-          gate.current.again = false;
-          load();
-        }
-      });
-  }, [enabled, scopeKey]);
-
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!enabled) return;
-    load();
-  }, [enabled, load, observedRevision]);
-
-  const runMutation = useCallback(
-    async (req: PersonalProfileMutation): Promise<PersonalProfileOutcome> => {
-      const outcome = await postPersonalProfile(req);
-      if (outcome.ok) {
-        setState({
-          scope: scopeKey,
-          bootstrap: outcome.bootstrap,
-          identity: outcome.identity,
-        });
-        refreshMaster();
-        return outcome;
-      }
-      if (outcome.conflict) {
-        load();
-        refreshMaster();
-      }
-      return outcome;
-    },
-    [scopeKey, refreshMaster, load],
-  );
-
-  const complete = useCallback(
-    (input: { expected_revision: number; name?: string; look: AvatarLook }) =>
-      runMutation(toPersonalStage1Mutation(input)),
-    [runMutation],
-  );
-
-  const defer = useCallback(
-    (expected_revision: number) => runMutation({ expected_revision, action: "defer" }),
-    [runMutation],
-  );
-
-  const resume = useCallback(async () => {
-    if (current === null || current.identity === null || resuming) return;
-    setResuming(true);
-    await runMutation({ expected_revision: Number(current.identity.revision), action: "resume" });
-    setResuming(false);
-  }, [current, resuming, runMutation]);
-
-  return useMemo<HostedPersonalBootstrap>(
-    () => ({
-      bootstrap: current?.bootstrap ?? null,
-      identity: current?.identity ?? null,
-      resuming,
-      complete,
-      defer,
-      resume,
-    }),
-    [current, resuming, complete, defer, resume],
-  );
-}
-
-/** CAD-2269: minimal first-entry setup card for the user's personal assistant.
- *  Avatar + Name + Skip for now — zero required chat turns. */
-export function AssistantBootstrapCard({
-  identity,
-  onComplete,
-  onDefer,
-}: {
-  identity: IdentityRecord;
-  onComplete: (input: {
-    expected_revision: number;
-    name?: string;
-    look: AvatarLook;
-  }) => Promise<PersonalProfileOutcome>;
-  onDefer: (expected_revision: number) => Promise<PersonalProfileOutcome>;
-}) {
-  const t = useTranslate();
-  const headingId = useId();
-  const [base, setBase] = useState(identity);
-  const [name, setName] = useState(identity.name ?? "");
-  const [look, setLook] = useState<AvatarLook>(identity.look);
-  const [busy, setBusy] = useState<"complete" | "defer" | null>(null);
-  const [unsupported, setUnsupported] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const trimmed = name.trim();
-  const dirty = (trimmed === "" ? null : trimmed) !== base.name || look !== base.look;
-  const stale = Number(identity.revision) > Number(base.revision);
-
-  useEffect(() => {
-    if (stale && !dirty) {
-      setBase(identity);
-      setName(identity.name ?? "");
-      setLook(identity.look);
-    }
-  }, [stale, dirty, identity]);
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (busy !== null || stale || unsupported) return;
-    setBusy("complete");
-    setError(null);
-    const outcome = await onComplete({
-      expected_revision: Number(base.revision),
-      ...(trimmed !== "" ? { name: trimmed } : {}),
-      look,
-    });
-    setBusy(null);
-    if (!outcome.ok) {
-      if (outcome.unsupported) setUnsupported(true);
-      setError(t(outcome.error));
-    }
-  };
-
-  const skip = async () => {
-    if (busy !== null || unsupported) return;
-    setBusy("defer");
-    setError(null);
-    const outcome = await onDefer(Number(identity.revision));
-    setBusy(null);
-    if (!outcome.ok) {
-      if (outcome.unsupported) setUnsupported(true);
-      setError(t(outcome.error));
-    }
-  };
-
-  return (
-    <section
-      className="card assistant-bootstrap"
-      aria-labelledby={headingId}
-      data-assistant-bootstrap="pending"
-    >
-      <div className="assistant-bootstrap-head">
-        <span className="assistant-face">
-          <AgentAvatar slug={look} size={36} still />
-        </span>
-        <div className="min-w-0">
-          <h2 id={headingId} className="assistant-bootstrap-title">
-            {t("Name your assistant")}
-          </h2>
-          <p className="assistant-scope">{t("Private to you in this workspace.")}</p>
-        </div>
-      </div>
-
-      <form noValidate className="assistant-edit" onSubmit={(event) => void submit(event)}>
-        <fieldset className="assistant-looks" disabled={busy !== null || unsupported}>
-          <legend className="text-label text-ink-300">{t("Avatar")}</legend>
-          <div className="assistant-look-grid">
-            {AVATAR_LOOKS.map((option) => (
-              <button
-                key={option}
-                type="button"
-                className="assistant-look"
-                aria-pressed={look === option}
-                aria-label={t(LOOK_LABEL[option])}
-                title={t(LOOK_LABEL[option])}
-                data-assistant-look={option}
-                onClick={() => setLook(option)}
-              >
-                <span className="assistant-face">
-                  <AgentAvatar slug={option} size={34} still />
-                </span>
-              </button>
-            ))}
-          </div>
-        </fieldset>
-
-        <div className="assistant-field">
-          <label className="assistant-field">
-            <span>{t("Name")}</span>
-            <input
-              className="field"
-              value={name}
-              maxLength={80}
-              disabled={busy !== null || unsupported}
-              autoComplete="off"
-              placeholder={t("e.g. Nova")}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </label>
-          <div className="assistant-name-chips">
-            {QUICK_NAMES.map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                className="chip assistant-name-chip"
-                aria-pressed={trimmed === preset}
-                disabled={busy !== null || unsupported}
-                onClick={() => setName(preset)}
-              >
-                {preset}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {stale && (
-          <>
-            <p className="assistant-about-pending" role="status">
-              {t("Your assistant identity changed elsewhere. Reload before saving.")}
-            </p>
-            <div>
-              <Button
-                type="button"
-                size="sm"
-                disabled={busy !== null || unsupported}
-                onClick={() => {
-                  setBase(identity);
-                  setName(identity.name ?? "");
-                  setLook(identity.look);
-                  setError(null);
-                }}
-              >
-                {t("Reload identity")}
-              </Button>
-            </div>
-          </>
-        )}
-
-        {error !== null && (
-          <p className="assistant-about-error" role="alert">
-            {error}
-          </p>
-        )}
-
-        <div className="assistant-bootstrap-actions">
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            loading={busy === "defer"}
-            disabled={busy !== null || unsupported}
-            onClick={() => void skip()}
-          >
-            {t("Skip for now")}
-          </Button>
-          <Button
-            type="submit"
-            size="sm"
-            variant="primary"
-            loading={busy === "complete"}
-            disabled={busy !== null || stale || unsupported}
-          >
-            {busy === "complete"
-              ? t("Saving…")
-              : trimmed !== ""
-                ? t("Start with {name}").replace("{name}", trimmed)
-                : t("Save assistant")}
-          </Button>
-        </div>
-      </form>
-    </section>
-  );
-}
-
-function WorkspaceIdentityDetails({
-  actor,
-  identity,
-}: {
-  actor: AssistantActorValue;
-  identity: IdentityRecord | null;
-}) {
-  const t = useTranslate();
-  const workspace = actor.workspace;
-  return (
-    <>
-      <p className="assistant-about-note">
-        {t("This identity belongs to the workspace, not to its current owner. Changing it never changes permissions.")}
-      </p>
-      {workspace?.canEdit === true && identity !== null ? (
-        <WorkspaceIdentityEditor actor={actor} identity={identity} />
-      ) : identity === null ? null : (
-        <p className="assistant-about-note">{t("Only an operator can change the workspace identity.")}</p>
-      )}
-    </>
-  );
-}
-
-function WorkspaceIdentityEditor({ actor, identity }: { actor: AssistantActorValue; identity: IdentityRecord }) {
-  const t = useTranslate();
-  const [base, setBase] = useState(identity);
-  const [name, setName] = useState(identity.name ?? "");
-  const [tone, setTone] = useState(identity.tone ?? "");
-  const [look, setLook] = useState<AvatarLook>(identity.look);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  // Keep the editor's revision with its draft. A live resource update must
-  // never discard unsaved text or silently authorize it against a newer base.
-  const stale = String(identity.revision) !== String(base.revision);
-
-  const nextName = name.trim() === "" ? null : name.trim();
-  const nextTone = tone.trim() === "" ? null : tone.trim();
-  const dirty = nextName !== base.name || nextTone !== base.tone || look !== base.look;
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    const workspace = actor.workspace;
-    if (workspace === null || pending || !dirty) return;
-    setPending(true);
-    setError(null);
-    setNotice(null);
-    const result = await workspace.save({
-      expected_revision: String(base.revision),
-      ...(nextName !== base.name ? { name: nextName ?? "" } : {}),
-      ...(nextTone !== base.tone ? { tone: nextTone ?? "" } : {}),
-      ...(look !== base.look ? { look } : {}),
-    });
-    setPending(false);
-    if (!result.ok) {
-      setError(result.error);
-      return;
-    }
-    setBase(result.identity);
-    setName(result.identity.name ?? "");
-    setTone(result.identity.tone ?? "");
-    setLook(result.identity.look);
-    setNotice(t("Saved. The new identity applies to the next turn."));
-  };
-
-  return (
-    <form noValidate className="assistant-edit" onSubmit={(event) => void submit(event)}>
-      <p className="text-label text-ink-400">
-        {t("Operator-only edit. Your personal assistant keeps its own name and preferences.")}
-      </p>
-      <label className="assistant-field">
-        <span>{t("Personality")}</span>
-        <textarea
-          className="field"
-          value={tone}
-          rows={3}
-          maxLength={240}
-          disabled={pending}
-          onChange={(event) => setTone(event.target.value)}
-          placeholder={t("Neutral, clear and practical")}
-        />
-      </label>
-      <fieldset className="assistant-looks" disabled={pending}>
-        <legend className="text-label text-ink-300">{t("Avatar")}</legend>
-        <div className="assistant-look-grid">
-          {AVATAR_LOOKS.map((option) => (
-            <button
-              key={option}
-              type="button"
-              className="assistant-look"
-              aria-pressed={look === option}
-              aria-label={t(LOOK_LABEL[option])}
-              title={t(LOOK_LABEL[option])}
-              data-assistant-look={option}
-              onClick={() => setLook(option)}
-            >
-              <span className="assistant-face">
-                <AgentAvatar slug={option} size={34} still />
-              </span>
-            </button>
-          ))}
-        </div>
-      </fieldset>
-      {stale && (
-        <>
-          <p className="assistant-about-pending" role="status">
-            {t("The workspace identity changed elsewhere. Your draft has been kept. Reload the saved identity before editing again.")}
-          </p>
-          <Button type="button" size="sm" disabled={pending} onClick={() => {
-            setBase(identity);
-            setName(identity.name ?? "");
-            setTone(identity.tone ?? "");
-            setLook(identity.look);
-            setError(null);
-            setNotice(null);
-          }}>
-            {t("Reload identity")}
-          </Button>
-        </>
-      )}
-      {error !== null && (
-        <p className="assistant-about-error" role="alert">
-          {`${t("The save could not be confirmed. Refresh to check the saved identity; it was not retried.")} ${error}`}
-        </p>
-      )}
-      {notice !== null && (
-        <p className="assistant-about-pending" role="status">
-          {notice}
-        </p>
-      )}
-      <div className="assistant-name-row">
-        <label className="assistant-field">
-          <span>{t("Display name")}</span>
-          <input
-            className="field"
-            value={name}
-            maxLength={80}
-            disabled={pending}
-            autoComplete="off"
-            onChange={(event) => setName(event.target.value)}
-            placeholder={t("Not named yet")}
-          />
-        </label>
-        <Button type="submit" variant="primary" loading={pending} disabled={pending || !dirty}>
-          {pending ? t("Saving…") : t("Save identity")}
-        </Button>
-      </div>
-    </form>
   );
 }
