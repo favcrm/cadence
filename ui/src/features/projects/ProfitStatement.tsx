@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { api } from "../../lib/api";
 import { useLocale } from "../../lib/locale";
 import Button from "../../ui/Button";
@@ -10,29 +10,20 @@ import {
   type ProfitCostLine,
   type ProfitStatementData,
 } from "./profitStatementModel";
-
-const COST_PRESETS = [
-  { id: "trade", label: "Direct trade", suffix: "TRADE", category: "" },
-  { id: "labor", label: "Internal labor", suffix: "LABOR", category: "Internal Labor" },
-  { id: "overhead", label: "Overhead", suffix: "OVERHEAD", category: "Project Overhead" },
-  { id: "contingency", label: "Contingency", suffix: "CONTING", category: "Contingency" },
-  { id: "fees", label: "Permits & fees", suffix: "FEES", category: "Permits & Fees" },
-] as const;
+import {
+  ProfitCostAddRow,
+  ProfitCostEditRow,
+  ProfitRevenueAddRow,
+} from "./ProfitStatementForms";
+import {
+  ProfitCashWipCard,
+  ProfitSummaryTiles,
+  profitTone,
+  varianceTone,
+} from "./ProfitStatementSummary";
 
 function toMinor(raw: string): number {
   return Math.round((Number.parseFloat(raw) || 0) * 100);
-}
-
-function profitTone(value: number): string {
-  if (value > 0) return "text-ok";
-  if (value < 0) return "text-fail";
-  return "text-ink-200";
-}
-
-function varianceTone(varianceMinor: number): string {
-  if (varianceMinor < 0) return "text-fail";
-  if (varianceMinor > 0) return "text-ok";
-  return "text-ink-400";
 }
 
 export default function ProfitStatement({
@@ -68,7 +59,6 @@ export default function ProfitStatement({
   const [revTitle, setRevTitle] = useState("");
   const [revAmt, setRevAmt] = useState("");
   const [revAcceptNow, setRevAcceptNow] = useState(true);
-  const revAcceptId = useId();
 
   // Inline cost line creation
   const [addingCost, setAddingCost] = useState(false);
@@ -261,13 +251,6 @@ export default function ProfitStatement({
     URL.revokeObjectURL(url);
   };
 
-  const wipLabel =
-    statement.wipDeltaMinor > 0
-      ? t("Under-billed")
-      : statement.wipDeltaMinor < 0
-        ? t("Over-billed")
-        : t("Balanced");
-
   return (
     <div className="fin-statement-root space-y-4">
       <div className="fin-card space-y-4">
@@ -302,48 +285,11 @@ export default function ProfitStatement({
           </div>
         </div>
 
-        <div className="fin-statement-summary-grid">
-          <div className="fin-statement-tile">
-            <div className="text-micro text-ink-500">{t("Projected Revenue")}</div>
-            <div className="mt-1 text-cardtitle font-semibold text-ink-100 num">
-              {fmtMoney(statement.projectedRevenueMinor, cur)}
-            </div>
-            <div className="mt-1 text-micro text-ink-400 num">
-              {t("Base")} {fmtMoney(statement.baseContractMinor, cur)}
-              {statement.approvedVariationRevMinor !== 0 &&
-                ` · ${t("VOs")} ${fmtDelta(statement.approvedVariationRevMinor, cur)}`}
-              {includePending &&
-                statement.pendingVariationRevMinor !== 0 &&
-                ` · ${t("Pending")} ${fmtDelta(statement.pendingVariationRevMinor, cur)}`}
-            </div>
-          </div>
-
-          <div className="fin-statement-tile">
-            <div className="text-micro text-ink-500">{t("Forecast Cost (EAC)")}</div>
-            <div className="mt-1 text-cardtitle font-semibold text-ink-100 num">
-              {fmtMoney(statement.totalForecastCostMinor, cur)}
-            </div>
-            <div className="mt-1 text-micro text-ink-400 num">
-              {t("Budget")} {fmtMoney(statement.totalRevisedBudgetMinor, cur)} · {t("Actual")}{" "}
-              {fmtMoney(statement.totalActualMinor, cur)}
-            </div>
-          </div>
-
-          <div className="fin-statement-tile">
-            <div className="text-micro text-ink-500">{t("Estimated Gross Profit")}</div>
-            <div
-              className={`mt-1 text-cardtitle font-semibold num ${profitTone(statement.estimatedProfitMinor)}`}
-            >
-              {fmtMoney(statement.estimatedProfitMinor, cur)}
-            </div>
-            <div className="mt-1 text-micro text-ink-400 num">
-              {statement.estimatedMarginPct.toFixed(1)}% {t("margin")} ·{" "}
-              {statement.estimatedMarkupPct.toFixed(1)}% {t("markup")}
-              {statement.marginDriftPts !== 0 &&
-                ` (${statement.marginDriftPts > 0 ? "+" : ""}${statement.marginDriftPts.toFixed(1)} pts)`}
-            </div>
-          </div>
-        </div>
+        <ProfitSummaryTiles
+          statement={statement}
+          currency={cur}
+          includePending={includePending}
+        />
 
         <div className="overflow-x-auto">
           <table className="fin-table fin-statement-table">
@@ -379,68 +325,17 @@ export default function ProfitStatement({
               </tr>
 
               {addingRev && (
-                <tr className="fin-no-print">
-                  <td colSpan={6}>
-                    <form
-                      noValidate
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        void submitRevenue(false);
-                      }}
-                      className="fin-form space-y-2.5"
-                    >
-                      <div className="grid gap-2 sm:grid-cols-3 items-end">
-                        <input
-                          className="field sm:col-span-2"
-                          placeholder={t("Revenue item (e.g. Base Contract, Design Fee, Phase 2)")}
-                          value={revTitle}
-                          onChange={(e) => setRevTitle(e.target.value)}
-                          required
-                        />
-                        <input
-                          className="field"
-                          type="number"
-                          step="0.01"
-                          placeholder={t("Amount")}
-                          value={revAmt}
-                          onChange={(e) => setRevAmt(e.target.value)}
-                          required
-                        />
-                      </div>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label
-                          htmlFor={revAcceptId}
-                          className="flex items-center gap-2 text-micro text-ink-300 cursor-pointer"
-                        >
-                          <input
-                            id={revAcceptId}
-                            type="checkbox"
-                            checked={revAcceptNow}
-                            onChange={(e) => setRevAcceptNow(e.target.checked)}
-                          />
-                          {t("Include in contract (mark accepted)")}
-                        </label>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Button type="submit" size="sm" variant="primary" loading={busyId === "add-rev"}>
-                            {t("Save")}
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            disabled={busyId === "add-rev"}
-                            onClick={() => void submitRevenue(true)}
-                          >
-                            {t("Save & add another")}
-                          </Button>
-                          <Button type="button" size="sm" variant="ghost" onClick={() => setAddingRev(false)}>
-                            {t("Cancel")}
-                          </Button>
-                        </div>
-                      </div>
-                    </form>
-                  </td>
-                </tr>
+                <ProfitRevenueAddRow
+                  title={revTitle}
+                  onTitleChange={setRevTitle}
+                  amount={revAmt}
+                  onAmountChange={setRevAmt}
+                  acceptNow={revAcceptNow}
+                  onAcceptNowChange={setRevAcceptNow}
+                  busy={busyId === "add-rev"}
+                  onSubmit={(keepOpen) => void submitRevenue(keepOpen)}
+                  onCancel={() => setAddingRev(false)}
+                />
               )}
 
               {statement.baseRevenueLines.length === 0 &&
@@ -569,80 +464,20 @@ export default function ProfitStatement({
               </tr>
 
               {addingCost && (
-                <tr className="fin-no-print">
-                  <td colSpan={6}>
-                    <form
-                      noValidate
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        void submitCostLine(false);
-                      }}
-                      className="fin-form space-y-2.5"
-                    >
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-micro text-ink-400 mr-1">{t("Preset:")}</span>
-                        {COST_PRESETS.map((p) => (
-                          <button
-                            key={p.id}
-                            type="button"
-                            className="fin-preset-chip"
-                            onClick={() => applyPreset(p.suffix, p.category)}
-                          >
-                            {t(p.label)}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="grid gap-2 sm:grid-cols-4 items-end">
-                        <input
-                          className="field"
-                          placeholder={t("Code (e.g. 04-LABOR)")}
-                          value={costCode}
-                          onChange={(e) => setCostCode(e.target.value)}
-                          required
-                        />
-                        <input
-                          className="field"
-                          placeholder={t("Line item description")}
-                          value={costCat}
-                          onChange={(e) => setCostCat(e.target.value)}
-                          required
-                        />
-                        <input
-                          className="field"
-                          type="number"
-                          step="0.01"
-                          placeholder={t("Estimated cost")}
-                          value={costAmt}
-                          onChange={(e) => setCostAmt(e.target.value)}
-                          required
-                        />
-                        <input
-                          className="field"
-                          placeholder={t("Vendor / owner (opt)")}
-                          value={costVendor}
-                          onChange={(e) => setCostVendor(e.target.value)}
-                        />
-                      </div>
-                      <div className="flex flex-wrap items-center justify-end gap-2">
-                        <Button type="submit" size="sm" variant="primary" loading={busyId === "add-cost"}>
-                          {t("Save")}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          disabled={busyId === "add-cost"}
-                          onClick={() => void submitCostLine(true)}
-                        >
-                          {t("Save & add another")}
-                        </Button>
-                        <Button type="button" size="sm" variant="ghost" onClick={() => setAddingCost(false)}>
-                          {t("Cancel")}
-                        </Button>
-                      </div>
-                    </form>
-                  </td>
-                </tr>
+                <ProfitCostAddRow
+                  code={costCode}
+                  onCodeChange={setCostCode}
+                  category={costCat}
+                  onCategoryChange={setCostCat}
+                  amount={costAmt}
+                  onAmountChange={setCostAmt}
+                  vendor={costVendor}
+                  onVendorChange={setCostVendor}
+                  busy={busyId === "add-cost"}
+                  onApplyPreset={applyPreset}
+                  onSubmit={(keepOpen) => void submitCostLine(keepOpen)}
+                  onCancel={() => setAddingCost(false)}
+                />
               )}
 
               {statement.costLines.length === 0 ? (
@@ -656,69 +491,20 @@ export default function ProfitStatement({
                   const isEditing = editingCode === c.code && !c.isUnallocated;
                   if (isEditing) {
                     return (
-                      <tr key={c.id} className="fin-no-print">
-                        <td colSpan={6}>
-                          <form
-                            noValidate
-                            onSubmit={(e) => void saveEditCost(e, c)}
-                            className="fin-form space-y-2"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-micro text-ink-400">
-                              <span>
-                                {t("Editing")} <strong className="text-ink-200 num">{c.code}</strong>
-                              </span>
-                              {c.addsVoExternally && c.approvedVarCostMinor !== 0 && (
-                                <span className="num">
-                                  {t("Base budget")} ({t("Approved VOs")}{" "}
-                                  {fmtDelta(c.approvedVarCostMinor, cur)} {t("added automatically")})
-                                </span>
-                              )}
-                            </div>
-                            <div className="grid gap-2 sm:grid-cols-4 items-end">
-                              <input
-                                className="field sm:col-span-2"
-                                placeholder={t("Line item description")}
-                                value={editCat}
-                                onChange={(e) => setEditCat(e.target.value)}
-                                required
-                              />
-                              <input
-                                className="field"
-                                type="number"
-                                step="0.01"
-                                placeholder={t("Base budget amount")}
-                                value={editAmt}
-                                onChange={(e) => setEditAmt(e.target.value)}
-                                required
-                              />
-                              <input
-                                className="field"
-                                placeholder={t("Vendor / owner (opt)")}
-                                value={editVendor}
-                                onChange={(e) => setEditVendor(e.target.value)}
-                              />
-                            </div>
-                            <div className="flex items-center justify-end gap-2">
-                              <Button
-                                type="submit"
-                                size="sm"
-                                variant="primary"
-                                loading={busyId === `edit-${c.code}`}
-                              >
-                                {t("Save")}
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => setEditingCode(null)}
-                              >
-                                {t("Cancel")}
-                              </Button>
-                            </div>
-                          </form>
-                        </td>
-                      </tr>
+                      <ProfitCostEditRow
+                        key={c.id}
+                        line={c}
+                        currency={cur}
+                        category={editCat}
+                        onCategoryChange={setEditCat}
+                        amount={editAmt}
+                        onAmountChange={setEditAmt}
+                        vendor={editVendor}
+                        onVendorChange={setEditVendor}
+                        busy={busyId === `edit-${c.code}`}
+                        onSubmit={(e) => void saveEditCost(e, c)}
+                        onCancel={() => setEditingCode(null)}
+                      />
                     );
                   }
 
@@ -834,64 +620,7 @@ export default function ProfitStatement({
       </div>
 
       {/* Cash Flow & WIP Strip */}
-      <div className="fin-card space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h4 className="text-label font-semibold text-ink-100">
-            {t("Cash Flow & Work-in-Progress (WIP)")}
-          </h4>
-          <span className="text-micro text-ink-400 num">
-            {statement.costProgressPct.toFixed(1)}% {t("cost incurred")}
-          </span>
-        </div>
-        <div className="fin-cash-grid">
-          <div className="fin-statement-tile">
-            <div className="text-micro text-ink-500">{t("Billed & Collected")}</div>
-            <div className="mt-1 text-label font-semibold text-ink-100 num">
-              {fmtMoney(statement.billedMinor, cur)}
-            </div>
-            <div className="mt-1 text-micro text-ink-400 num">
-              {t("Collected")} {fmtMoney(statement.collectedMinor, cur)} · {t("Unbilled")}{" "}
-              {fmtMoney(statement.unbilledMinor, cur)}
-            </div>
-          </div>
-
-          <div className="fin-statement-tile">
-            <div className="text-micro text-ink-500">{t("Payables & Paid")}</div>
-            <div className="mt-1 text-label font-semibold text-ink-100 num">
-              {fmtMoney(statement.billsApprovedMinor, cur)}
-            </div>
-            <div className="mt-1 text-micro text-ink-400 num">
-              {t("Paid")} {fmtMoney(statement.paidOutMinor, cur)} · {t("Unpaid")}{" "}
-              {fmtMoney(statement.payableMinor, cur)}
-            </div>
-          </div>
-
-          <div className="fin-statement-tile">
-            <div className="text-micro text-ink-500">{t("Net Cash Position")}</div>
-            <div
-              className={`mt-1 text-label font-semibold num ${
-                statement.netCashMinor >= 0 ? "text-ok" : "text-warn"
-              }`}
-            >
-              {fmtDelta(statement.netCashMinor, cur)}
-            </div>
-            <div className="mt-1 text-micro text-ink-400">
-              {t("Collected minus paid out")}
-            </div>
-          </div>
-
-          <div className="fin-statement-tile">
-            <div className="text-micro text-ink-500">{t("WIP Position")}</div>
-            <div className="mt-1 text-label font-semibold text-ink-100 num">
-              {wipLabel}
-              {statement.wipDeltaMinor !== 0 && ` ${fmtMoney(Math.abs(statement.wipDeltaMinor), cur)}`}
-            </div>
-            <div className="mt-1 text-micro text-ink-400 num">
-              {t("Earned revenue")} {fmtMoney(statement.earnedRevenueMinor, cur)}
-            </div>
-          </div>
-        </div>
-      </div>
+      <ProfitCashWipCard statement={statement} currency={cur} />
     </div>
   );
 }
