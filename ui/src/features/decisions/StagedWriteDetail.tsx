@@ -6,15 +6,15 @@ import { READ_ONLY_COPY } from "../home/AnswerForm";
 import { useTranslate } from "../../lib/localeText";
 import { mcpActivityTitle } from "./mcpActivity";
 import { ageText, approvable, askedBy, isExternalToolDecision, isLegacyExternalRequest, knowledgeConflictChange, stagedDomain, stagedDomainLabel, titleOf, visible, type ReminderInput } from "./stagedWrite";
-import type { DecideResult, DecisionsState, DecisionsStore, Verb } from "./useDecisions";
-import { partitionGroupQueue } from "./stagedBatchSelect";
+import type { DecisionsState, DecisionsStore, Verb } from "./useDecisions";
 import AccessRequestDrawer from "./AccessRequestDrawer";
 import { isBatchActive } from "./actionBatch";
 import ActionBatchDrawer, { BatchDetailPane } from "./ActionBatchDrawer";
 import ShareRequestDrawer from "./ShareRequestDrawer";
 import CheckActionStatus from "./CheckActionStatus";
-import { fmtInZone } from "../../lib/timeZone";
-import { reminderNextOccurrence, ticketReminderCondition } from "./reminderPreview";
+import { reminderNextOccurrence } from "./reminderPreview";
+import { StagedReminderForm, StagedReviewModeToggle } from "./StagedReminderForm";
+import { useStagedGroupBatch } from "./useStagedGroupBatch";
 import { ApprovalsTab } from "./StagedWriteApprovalsTab";
 import { StagedWriteGroupDrawer } from "./StagedWriteGroupDrawer";
 import { AuditTab, EvidenceTab, OverviewTab, toolReceipt } from "./StagedWriteInfoTabs";
@@ -120,127 +120,36 @@ export default function StagedWriteDetail({
     };
   }, []);
 
-  const canShowGroupOverview = queue.length > 1 && !batchInPane;
-  const groupSessionKey = `${initialView}:${batchInPane ? "pane" : "modal"}:${queue.join("\u0000")}`;
-  const groupPartition = useMemo(
-    () => (canShowGroupOverview ? partitionGroupQueue(queue, decisions) : { ready: [], guarded: [] }),
-    [canShowGroupOverview, queue, decisions],
-  );
-  const canStartOverview = canShowGroupOverview && initialView === "overview" && groupPartition.ready.length > 0;
-  const [batchView, setBatchView] = useState<"overview" | "single">(() =>
-    canStartOverview ? "overview" : "single",
-  );
-  const [deselectedIds, setDeselectedIds] = useState<Set<string>>(() => new Set());
-  const [batchRunning, setBatchRunning] = useState(false);
-  const [batchOutcomes, setBatchOutcomes] = useState<Record<string, { verb: Verb; status: "running" | DecideResult }>>({});
-  const [batchProgress, setBatchProgress] = useState<{
-    verb: Verb;
-    done: number;
-    total: number;
-    stoppedReason: string | null;
-  } | null>(null);
-
-  const canStartOverviewRef = useRef(canStartOverview);
-  canStartOverviewRef.current = canStartOverview;
-  const prevGroupSessionKey = useRef(groupSessionKey);
-  useEffect(() => {
-    if (prevGroupSessionKey.current === groupSessionKey) return;
-    prevGroupSessionKey.current = groupSessionKey;
-    setBatchView(canStartOverviewRef.current ? "overview" : "single");
-    setDeselectedIds(new Set());
-    setBatchRunning(false);
-    setBatchOutcomes({});
-    setBatchProgress(null);
-  }, [groupSessionKey]);
-  const readyRows = useMemo(() => {
-    if (!canShowGroupOverview) return [];
-    const out: typeof groupPartition.ready = [];
-    const seen = new Set<string>();
-    for (const item of groupPartition.ready) {
-      seen.add(item.id);
-      out.push(item);
-    }
-    for (const item of groupPartition.guarded) {
-      if (batchOutcomes[item.id] !== undefined && !seen.has(item.id)) {
-        out.push({ id: item.id, index: item.index, write: item.write });
-      }
-    }
-    return out.sort((a, b) => a.index - b.index);
-  }, [canShowGroupOverview, groupPartition, batchOutcomes]);
-  const guardRows = useMemo(
-    () => (canShowGroupOverview ? groupPartition.guarded.filter((item) => batchOutcomes[item.id] === undefined) : []),
-    [canShowGroupOverview, groupPartition, batchOutcomes],
-  );
-  const pendingReadyRows = useMemo(
-    () => readyRows.filter((item) => item.write?.status === "pending" && batchOutcomes[item.id] === undefined),
-    [readyRows, batchOutcomes],
-  );
-  const selectedPending = useMemo(
-    () => pendingReadyRows.filter((item) => !deselectedIds.has(item.id)),
-    [pendingReadyRows, deselectedIds],
-  );
-
-  const toggleGroupItem = (itemId: string) => {
-    if (block !== null || readOnly || batchRunning) return;
-    setDeselectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(itemId)) next.delete(itemId);
-      else next.add(itemId);
-      return next;
-    });
-  };
-
-  const selectAllReady = () => {
-    if (block !== null || readOnly || batchRunning) return;
-    setDeselectedIds(new Set());
-  };
-
-  const clearAllReady = () => {
-    if (block !== null || readOnly || batchRunning) return;
-    setDeselectedIds(new Set(pendingReadyRows.map((item) => item.id)));
-  };
-
-  const jumpToItem = (index: number) => {
-    if (batchRunning) return;
-    onAt(index);
-    setBatchView("single");
-  };
-
-  const runGroupBatch = async (verb: Verb, clicks = 1) => {
-    if (clicks > 1 || block !== null || readOnly || batchRunning || busy !== undefined) return;
-    const targets = selectedPending.map((item) => ({
-      id: item.id,
-      label: item.write ? titleOf(item.write, t) : item.id,
-    }));
-    if (targets.length === 0) return;
-    setBatchRunning(true);
-    setBatchProgress({ verb, done: 0, total: targets.length, stoppedReason: null });
-    let stopped: string | null = null;
-    for (let i = 0; i < targets.length; i += 1) {
-      if (!alive.current) return;
-      const target = targets[i]!;
-      setBatchOutcomes((prev) => ({ ...prev, [target.id]: { verb, status: "running" } }));
-      const outcome = await store.decide(target.id, verb);
-      if (!alive.current) return;
-      setBatchOutcomes((prev) => ({ ...prev, [target.id]: { verb, status: outcome } }));
-      if (outcome !== "decided") {
-        stopped =
-          outcome === "unconfirmed"
-            ? t("Stopped on \"{title}\": outcome unconfirmed. Inspect it individually before continuing.").replace("{title}", target.label)
-            : outcome === "elsewhere"
-              ? t("Stopped on \"{title}\": already decided elsewhere.").replace("{title}", target.label)
-              : outcome === "access"
-                ? t("Only the workspace owner can decide this batch.")
-                : outcome === "refused"
-                  ? t("Stopped on \"{title}\": request was refused by the board.").replace("{title}", target.label)
-                  : t("Decisions are currently unavailable.");
-        setBatchProgress({ verb, done: i + 1, total: targets.length, stoppedReason: stopped });
-        break;
-      }
-      setBatchProgress({ verb, done: i + 1, total: targets.length, stoppedReason: null });
-    }
-    if (alive.current) setBatchRunning(false);
-  };
+  const {
+    canShowGroupOverview,
+    batchView,
+    setBatchView,
+    deselectedIds,
+    batchRunning,
+    batchOutcomes,
+    batchProgress,
+    readyRows,
+    guardRows,
+    pendingReadyRows,
+    selectedPending,
+    toggleGroupItem,
+    selectAllReady,
+    clearAllReady,
+    jumpToItem,
+    runGroupBatch,
+  } = useStagedGroupBatch({
+    decisions,
+    store,
+    queue,
+    initialView,
+    batchInPane,
+    block,
+    readOnly,
+    busy,
+    alive,
+    t,
+    onAt,
+  });
   useEffect(() => {
     if (!reminderDraft && write?.reminder) setReminder(write.reminder);
   }, [write?.reminder, reminderDraft]);
@@ -687,85 +596,19 @@ export default function StagedWriteDetail({
           panel: (
             <>
               {canShowGroupOverview && initialView === "overview" && (
-                <div className="dx-view-seg dx-view-seg-inline" role="group" aria-label={t("Review mode")}>
-                  <button
-                    type="button"
-                    className="dx-view-btn"
-                    data-batch-view="overview"
-                    aria-pressed="false"
-                    disabled={busy !== undefined || undefined}
-                    onClick={() => setBatchView("overview")}
-                  >
-                    {t("Group summary")}
-                  </button>
-                  <button
-                    type="button"
-                    className="dx-view-btn"
-                    data-batch-view="single"
-                    aria-pressed="true"
-                    onClick={() => setBatchView("single")}
-                  >
-                    {t("Step 1-by-1")}
-                  </button>
-                </div>
+                <StagedReviewModeToggle busy={busy !== undefined} t={t} onSetView={setBatchView} />
               )}
               {write.kind === "reminder_propose" && reminder && (
-                <section className="dx-sec rtn-drawer-form" aria-label={t("Review reminder")}>
-                  <h4 className="rv-h">{t("Review reminder")}</h4>
-                  <div className="rtn-field">
-                    <label htmlFor="reminder-text">{t("Reminder text")}</label>
-                    <textarea id="reminder-text" className="rtn-input" maxLength={2000} value={reminder.text} disabled={off} onChange={(e) => editReminder({ ...reminder, text: e.target.value })} />
-                  </div>
-                  {"when" in reminder ? (
-                    <>
-                      <p className="text-label">{ticketReminderCondition(reminder.when, t)}</p>
-                      <p className="text-label">{t("Once")}</p>
-                      {reminder.already_at_target && <p className="text-label">{t("Already at this status. The reminder waits for the next change into it.")}</p>}
-                    </>
-                  ) : (<>
-                  <div className="rtn-field">
-                    <label htmlFor="reminder-zone">{t("Timezone (IANA)")}</label>
-                    <input id="reminder-zone" className="rtn-input" value={reminder.timezone} disabled={off} onChange={(e) => editReminder({ ...reminder, timezone: e.target.value })} />
-                  </div>
-                  {"at" in reminder ? (
-                    <div className="rtn-field">
-                      <label htmlFor="reminder-at">{t("Date and time with offset")}</label>
-                      <input id="reminder-at" className="rtn-input" value={reminder.at} disabled={off} onChange={(e) => editReminder({ ...reminder, at: e.target.value })} aria-describedby="reminder-at-hint" />
-                      <small id="reminder-at-hint">{t("Use ISO local time with an explicit offset, for example 2030-02-01T09:00+08:00.")}</small>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="rtn-field">
-                        <label htmlFor="reminder-day">{t("Every week on")}</label>
-                        <select id="reminder-day" className="rtn-input" value={reminder.weekday} disabled={off} onChange={(e) => editReminder({ ...reminder, weekday: Number(e.target.value) })}>
-                          {["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((day, i) => <option key={day} value={i}>{t(day)}</option>)}
-                        </select>
-                      </div>
-                      <div className="rtn-field">
-                        <label htmlFor="reminder-time">{t("Time")}</label>
-                        <input id="reminder-time" type="time" className="rtn-input" value={`${String(reminder.hour).padStart(2, "0")}:${String(reminder.minute).padStart(2, "0")}`} disabled={off} onChange={(e) => {
-                          const match = /^(\d\d):(\d\d)$/.exec(e.target.value);
-                          if (match) editReminder({ ...reminder, hour: Number(match[1]), minute: Number(match[2]) });
-                        }} />
-                      </div>
-                    </>
-                  )}
-                  </>)}
-                  <p className="text-label">
-                    {t("Delivers to this private chat.")}
-                  </p>
-                  {pending && !("when" in reminder) && (
-                    <p className="text-label" role="status">
-                      {reminderDue === null
-                        ? t("Enter a valid future schedule to preview the next occurrence.")
-                        : <>{t("Next occurrence:")} {fmtInZone(reminderDue, reminder.timezone)} ({reminder.timezone})</>}
-                    </p>
-                  )}
-                  {reminderError && <p className="text-label text-fail" role="alert">{t("when" in reminder ? "Enter reminder text." : "Enter reminder text and a valid IANA timezone. A one-time reminder must be in the future and its offset must match that timezone.")}</p>}
-                  {!reminderError && attempt?.phase === "refused" && (
-                    <p className="text-label text-fail" role="alert">{t(attempt.message)}</p>
-                  )}
-                </section>
+                <StagedReminderForm
+                  reminder={reminder}
+                  reminderDue={reminderDue}
+                  reminderError={reminderError}
+                  pending={pending}
+                  off={off}
+                  attempt={attempt}
+                  t={t}
+                  onChange={editReminder}
+                />
               )}
               {approvalPanel}
             </>
@@ -889,27 +732,7 @@ export default function StagedWriteDetail({
       {homeMcp ? (
         <>
           {canShowGroupOverview && initialView === "overview" && (
-            <div className="dx-view-seg dx-view-seg-inline" role="group" aria-label={t("Review mode")}>
-              <button
-                type="button"
-                className="dx-view-btn"
-                data-batch-view="overview"
-                aria-pressed="false"
-                disabled={busy !== undefined || undefined}
-                onClick={() => setBatchView("overview")}
-              >
-                {t("Group summary")}
-              </button>
-              <button
-                type="button"
-                className="dx-view-btn"
-                data-batch-view="single"
-                aria-pressed="true"
-                onClick={() => setBatchView("single")}
-              >
-                {t("Step 1-by-1")}
-              </button>
-            </div>
+            <StagedReviewModeToggle busy={busy !== undefined} t={t} onSetView={setBatchView} />
           )}
           {approvalPanel}
         </>
