@@ -3,7 +3,6 @@ import type { Route } from "../../lib/router";
 import { fmtBytes } from "../../lib/fmt";
 import { useLocale, useTranslate } from "../../lib/locale";
 import Button from "../../ui/Button";
-import Link from "../../ui/Link";
 import PageState from "../../ui/PageState";
 import { IconLock, IconRestore, IconWarning } from "../../ui/icons";
 import { wiki, WikiError, type TrashEntry, type TrashLanding } from "./api";
@@ -19,11 +18,16 @@ import {
   mergeEntries,
   mergeLandings,
   restoreBlock,
-  retentionWindow,
-  TRASH_RETENTION_DAYS,
   type TrashScopeFilter,
 } from "./trash";
 import { EmptyCard, Failure, KindIcon, Loading, Note } from "./shared";
+import { RetentionBadge, TrashBar, TrashDenied, TrashTable, TrashToolbar } from "./TrashListViews";
+import {
+  classifyRestoreRefusal,
+  errorMessage,
+  isAbortError,
+  type TrashOutcome,
+} from "./trashRestoreOutcome";
 
 /**
  * The wiki's Trash (CAD-2018), the operator's one screen for deleted
@@ -37,29 +41,6 @@ import { EmptyCard, Failure, KindIcon, Loading, Note } from "./shared";
  * digest checkpoint as custody. A board without the listing route reports
  * it unavailable instead of breaking wiki browsing.
  */
-
-type Tone = "ok" | "warn" | "fail";
-
-interface Outcome {
-  tone: Tone;
-  title: string;
-  body: string;
-  /** The board's own refusal text, shown verbatim and never reworded. */
-  detail?: string;
-  /** A stable board code (e.g. `custody_unverified`), shown as data. */
-  code?: string | null;
-  retry?: boolean;
-  reload?: boolean;
-}
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function aborted(error: unknown): boolean {
-  if (typeof error !== "object" || error === null || !("name" in error)) return false;
-  return error.name === "AbortError";
-}
 
 export interface TrashPaneProps {
   /** The proven operator, a proven non-operator, or unknown (never guessed). */
@@ -78,43 +59,6 @@ export default function TrashPane(props: TrashPaneProps) {
   // route a board serves.
   if (props.operator === false) return <TrashDenied navHref={props.navHref} />;
   return <TrashBrowser {...props} />;
-}
-
-function TrashDenied({ navHref }: { navHref: (route: Route) => string }) {
-  const t = useTranslate();
-  return (
-    <>
-      <TrashBar navHref={navHref} leaf={t("Trash")} />
-      <PageState
-        title={t("Trash is operator-only")}
-        icon={<IconLock size={32} />}
-        actions={<Button href={navHref({ screen: "wiki", mode: "browse", path: null, query: null })}>{t("Back to Wiki")}</Button>}
-      >
-        {t("Restoring from .trash/ is the workspace owner’s. Ask an operator to inspect a deletion and restore it when its stored files are available.")}
-      </PageState>
-    </>
-  );
-}
-
-function TrashBar({ navHref, leaf }: {
-  navHref: (route: Route) => string;
-  leaf: string;
-}) {
-  const t = useTranslate();
-  return (
-    <div className="wk-bar">
-      <div className="wk-crumbs">
-        <Link href={navHref({ screen: "wiki", mode: "browse", path: null, query: null })}>{t("Wiki")}</Link>
-        <span className="wk-crumb">
-          <span className="wk-sep">/</span>
-          <b>{leaf}</b>
-        </span>
-      </div>
-      <div className="wk-tools">
-        <Button href={navHref({ screen: "wiki", mode: "browse", path: null, query: null })}>{t("Back to Wiki")}</Button>
-      </div>
-    </div>
-  );
 }
 
 function TrashBrowser({ operator, navHref, readOnly, readOnlyReason, onToast, onRefresh }: TrashPaneProps) {
@@ -150,9 +94,9 @@ function TrashBrowser({ operator, navHref, readOnly, readOnlyReason, onToast, on
       setMoreError(null);
       setAnnounce(t("Trash landings loaded."));
     } catch (caught) {
-      if (run !== generation.current || aborted(caught)) return;
+      if (run !== generation.current || isAbortError(caught)) return;
       if (append) {
-        setMoreError(message(caught));
+        setMoreError(errorMessage(caught));
         return;
       }
       setLandings(null);
@@ -168,7 +112,7 @@ function TrashBrowser({ operator, navHref, readOnly, readOnlyReason, onToast, on
         setStatus("unavailable");
       } else {
         setStatus("error");
-        setError(message(caught));
+        setError(errorMessage(caught));
       }
     }
   }, [t]);
@@ -346,196 +290,6 @@ function TrashBrowser({ operator, navHref, readOnly, readOnlyReason, onToast, on
   );
 }
 
-function TrashToolbar({
-  counts,
-  filter,
-  query,
-  onFilterChange,
-  onQueryChange,
-  onClear,
-}: {
-  counts: { all: number; knowledge: number; other: number };
-  filter: TrashScopeFilter;
-  query: string;
-  onFilterChange: (next: TrashScopeFilter) => void;
-  onQueryChange: (next: string) => void;
-  onClear: () => void;
-}) {
-  const t = useTranslate();
-  const filters: { id: TrashScopeFilter; label: string; count: number }[] = [
-    { id: "all", label: t("All"), count: counts.all },
-    { id: "knowledge", label: t("Knowledge snapshots"), count: counts.knowledge },
-    { id: "other", label: t("Other files"), count: counts.other },
-  ];
-  return (
-    <div className="wk-trash-toolbar">
-      <div className="wk-trash-filters" role="group" aria-label={t("Filter deleted landings")}>
-        {filters.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={`wk-trash-filter${filter === item.id ? " on" : ""}`}
-            data-trash-filter={item.id}
-            aria-pressed={filter === item.id}
-            onClick={() => onFilterChange(item.id)}
-          >
-            <span>{item.label}</span>
-            <span className="wk-trash-filter-count num">{item.count}</span>
-          </button>
-        ))}
-      </div>
-      <div className="wk-trash-searchwrap">
-        <input
-          type="search"
-          className="field wk-trash-search"
-          aria-label={t("Filter by name, path, or actor…")}
-          placeholder={t("Filter by name, path, or actor…")}
-          value={query}
-          onChange={(event) => onQueryChange(event.target.value)}
-        />
-        {(filter !== "all" || query.trim() !== "") && (
-          <button type="button" className="wk-trash-clear" onClick={onClear}>
-            {t("Clear")}
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function RetentionBadge({
-  deletedAt,
-  long = false,
-}: {
-  deletedAt: number | null;
-  long?: boolean;
-}) {
-  const t = useTranslate();
-  if (deletedAt === null) return <span className="wk-trash-quiet">{t("unknown")}</span>;
-  const retention = retentionWindow(deletedAt);
-  if (!retention) return <span className="wk-trash-quiet">{t("unknown")}</span>;
-  const fullLabel = retention.expired
-    ? t("30-day window elapsed")
-    : t("{n}d left in 30-day archive").replace("{n}", String(retention.daysRemaining));
-  const compactLabel = retention.expired
-    ? t("Expired")
-    : t("{n}d left").replace("{n}", String(retention.daysRemaining));
-  const pct = Math.max(0, Math.min(100, Math.round((retention.daysRemaining / TRASH_RETENTION_DAYS) * 100)));
-  const toneClass = retention.expired || retention.daysRemaining <= 5 ? " wk-badge-warn" : "";
-  return (
-    <div className="wk-trash-retention" data-trash-retention title={fullLabel}>
-      <span className={`wk-badge num${toneClass}`}>{long ? fullLabel : compactLabel}</span>
-      {!long && (
-        <span className="wk-trash-meter" aria-hidden="true">
-          <span
-            className={`wk-trash-meter-fill${toneClass ? " warn" : ""}`}
-            style={{ width: `${pct}%` }}
-          />
-        </span>
-      )}
-    </div>
-  );
-}
-
-function TrashTable({ landings, onOpen }: {
-  landings: TrashLanding[];
-  onOpen: (landing: TrashLanding) => void;
-}) {
-  const t = useTranslate();
-  const { formatRelativeTime } = useLocale();
-  return (
-    <div
-      className="wk-trash-tablewrap"
-      role="region"
-      aria-label={t("Deleted landings")}
-      tabIndex={0}
-    >
-      <table className="wk-trash-table">
-        <caption className="sr-only">{t("Deleted landings")}</caption>
-        <thead>
-          <tr>
-            <th scope="col">{t("Item")}</th>
-            <th scope="col">{t("Deleted")}</th>
-            <th scope="col">{t("Retention")}</th>
-            <th scope="col">{t("By")}</th>
-            <th scope="col" className="wk-num">{t("Stored")}</th>
-            <th scope="col">{t("State")}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {landings.map((landing) => {
-            const blocked = restoreBlock(landing);
-            const unknownOrigin = landing.from === null;
-            const display = describeTrashPath(landing.path);
-            const knowledgeSnapshot = isSupersededKnowledgePath(landing.path);
-            return (
-              <tr key={landing.landing_id}>
-                <td>
-                  <div className="wk-trash-item-head">
-                    {landing.kind && <span className="wk-tkind"><KindIcon kind={landing.kind} /></span>}
-                    <button
-                      type="button"
-                      className="wk-trash-open"
-                      data-landing={landing.landing_id}
-                      title={landing.path ?? landing.landing_id}
-                      onClick={() => onOpen(landing)}
-                    >
-                      {display.title || t("Original path unknown")}
-                    </button>
-                    {knowledgeSnapshot && (
-                      <span className="wk-badge wk-badge-accent" data-knowledge-snapshot>
-                        {t("Knowledge snapshot")}
-                      </span>
-                    )}
-                    {landing.item_count !== null && landing.item_count > 1 && (
-                      <span className="wk-badge num">
-                        {t("{n} items").replace("{n}", String(landing.item_count))}
-                      </span>
-                    )}
-                  </div>
-                  <div
-                    className="wk-trash-parent num"
-                    title={landing.path ?? landing.landing_id}
-                  >
-                    {display.parent ?? landing.landing_id}
-                  </div>
-                </td>
-                <td data-label={t("Deleted")} className="wk-trash-date">
-                  {landing.deleted_at === null ? (
-                    <span className="wk-trash-quiet">{t("unknown")}</span>
-                  ) : (
-                    <time dateTime={new Date(landing.deleted_at).toISOString()} title={new Date(landing.deleted_at).toLocaleString()}>
-                      {formatRelativeTime(new Date(landing.deleted_at))}
-                    </time>
-                  )}
-                </td>
-                <td data-label={t("Retention")}>
-                  <RetentionBadge deletedAt={landing.deleted_at} />
-                </td>
-                <td data-label={t("By")} className="wk-trash-actor">
-                  {landing.actor ?? <span className="wk-trash-quiet">{t("unknown")}</span>}
-                </td>
-                <td data-label={t("Stored")} className="wk-num">
-                  {landing.size === null ? <span className="wk-trash-quiet">{t("unknown")}</span> : fmtBytes(landing.size)}
-                </td>
-                <td data-label={t("State")}>
-                  {unknownOrigin ? (
-                    <span className="wk-badge wk-badge-warn" title={blocked?.code ?? undefined}>{t("origin unknown")}</span>
-                  ) : landing.restorable ? (
-                    <span className="wk-badge wk-badge-ok">{t("restorable")}</span>
-                  ) : (
-                    <span className="wk-badge wk-badge-warn" title={blocked?.code ?? undefined}>{t("not restorable")}</span>
-                  )}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 function LandingDetail({ landing, navHref, readOnly, readOnlyReason, onBack, onRestored, onReload }: {
   landing: TrashLanding;
   navHref: (route: Route) => string;
@@ -557,7 +311,7 @@ function LandingDetail({ landing, navHref, readOnly, readOnlyReason, onBack, onR
   const [destination, setDestination] = useState(landing.path ?? "");
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [outcome, setOutcome] = useState<TrashOutcome | null>(null);
   const [serverBlock, setServerBlock] = useState<{ text: string; code: string | null } | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [consumed, setConsumed] = useState<{ to: string; items: number | null } | null>(null);
@@ -596,9 +350,9 @@ function LandingDetail({ landing, navHref, readOnly, readOnlyReason, onBack, onR
         setItemsStatus("ready");
       })
       .catch((caught) => {
-        if (cancelled || aborted(caught)) return;
+        if (cancelled || isAbortError(caught)) return;
         setItemsStatus("error");
-        setItemsError(message(caught));
+        setItemsError(errorMessage(caught));
       });
     return () => {
       cancelled = true;
@@ -623,7 +377,7 @@ function LandingDetail({ landing, navHref, readOnly, readOnlyReason, onBack, onR
       setEntries((current) => mergeEntries(current ?? [], page.entries));
       setItemsCursor(page.next_cursor);
     } catch (caught) {
-      if (!aborted(caught)) setItemsError(message(caught));
+      if (!isAbortError(caught)) setItemsError(errorMessage(caught));
     } finally {
       setItemsMore(false);
     }
@@ -663,90 +417,10 @@ function LandingDetail({ landing, navHref, readOnly, readOnlyReason, onBack, onR
       setConsumed({ to: restoredTo, items: landing.item_count });
       onRestored(restoredTo);
     } catch (caught) {
-      const refusal = caught instanceof WikiError ? caught : null;
-      if (refusal?.status === 403) {
-        setOutcome({
-          tone: "fail",
-          title: "Restore is operator-only",
-          body: "The board refused the restore before any write.",
-          detail: refusal.message,
-          code: refusal.code ?? null,
-        });
-      } else if (refusal?.code === "custody_unverified") {
-        const next = {
-          code: "custody_unverified",
-          text: "The board cannot prove custody of this landing’s stored bytes, so it refused the restore. A digest checkpoint from an older board is not custody; this screen will not treat one as permission.",
-        };
-        setServerBlock(next);
-        setOutcome({
-          tone: "warn",
-          title: "Restore blocked — custody not verified",
-          body: next.text,
-          detail: refusal.message,
-          code: next.code,
-        });
-      } else if (refusal?.code === "verification_required") {
-        const next = {
-          code: "verification_required",
-          text: "This board wants a digest checkpoint before a large restore. A checkpoint counts files once; it does not prove their bytes are still there, so this screen does not use one as permission to restore.",
-        };
-        setServerBlock(next);
-        setOutcome({
-          tone: "warn",
-          title: "Restore blocked — a checkpoint is not custody",
-          body: next.text,
-          detail: refusal.message,
-          code: next.code,
-        });
-      } else if (refusal?.status === 409) {
-        setOutcome({
-          tone: "warn",
-          title: refusal.code === "path_conflict" ? "That destination already exists" : "The board refused the restore",
-          body: refusal.code === "path_conflict"
-            ? "Nothing was written. Choose another destination and restore again."
-            : "The board refused this request. Reload Trash before retrying if the result is uncertain.",
-          detail: refusal.message,
-          code: refusal.code ?? null,
-          ...(refusal.code === "path_conflict" ? {} : { reload: true }),
-        });
-      } else if (refusal?.status === 404) {
-        setOutcome({
-          tone: "fail",
-          title: "The landing or stored bytes are unavailable",
-          body: "The board refused the restore. Reload Trash to check whether the landing is still available.",
-          detail: refusal.message,
-          code: refusal.code ?? null,
-          reload: true,
-        });
-      } else if (refusal?.status === 503 && refusal.code === "capability_unavailable") {
-        setOutcome({
-          tone: "warn",
-          title: "The stored bytes could not be checked",
-          body: "The board could not verify the landing, so nothing was restored. Retry when storage answers.",
-          detail: refusal.message,
-          code: refusal.code ?? null,
-          retry: true,
-        });
-      } else if (refusal?.status === 400) {
-        setOutcome({
-          tone: "fail",
-          title: "That destination was refused",
-          body: "The board refused this request. Reload Trash before retrying if the result is uncertain.",
-          detail: refusal.message,
-          code: refusal.code ?? null,
-          ...(refusal.code === "invalid_request" ? {} : { reload: true }),
-        });
-      } else {
-        // A failed or malformed answer is not proof that the move did not happen.
-        setOutcome({
-          tone: "warn",
-          title: "The restore was not confirmed",
-          body: "The board did not confirm whether the landing moved. Reload Trash and check the list before trying again.",
-          ...(refusal ? { detail: refusal.message, code: refusal.code ?? null } : { detail: message(caught) }),
-          reload: true,
-        });
-      }
-      if (refusal?.status === 409 || refusal?.status === 400) input.current?.focus();
+      const classified = classifyRestoreRefusal(caught);
+      if (classified.serverBlock) setServerBlock(classified.serverBlock);
+      setOutcome(classified.outcome);
+      if (classified.focusInput) input.current?.focus();
     } finally {
       inFlight.current = false;
       setBusy(false);
