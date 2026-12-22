@@ -4,7 +4,6 @@ import Button from "../../ui/Button";
 import { useLocale, useTranslate } from "../../lib/locale";
 import { ApiError } from "../../lib/apiError";
 import { localizedAppTitle } from "../workspace-apps/appLocale";
-import PostInstallSpecialistCard from "./PostInstallSpecialistCard";
 import {
   onPrivateReadsPaused,
   onPrivateSessionReset,
@@ -44,7 +43,16 @@ import {
   type PanelNote,
   type Receipt,
 } from "./releasePanelModel";
-import { AccessReview, CompatibilityLines } from "./ReleasePanelReview";
+import {
+  ReleaseInstallReviewDialog,
+  type AppliedSuccess,
+  type ReviewAction,
+} from "./ReleaseInstallReviewDialog";
+import {
+  ReleasePanelStatusNotices,
+  ReleaseVersionPicker,
+  type ReleaseMode,
+} from "./ReleasePanelStatusNotices";
 import "./publicDirectory.css";
 
 export type { PanelNote, Receipt } from "./releasePanelModel";
@@ -149,17 +157,13 @@ export default function ReleasePanel({
   const serial = useRef(0);
   const reconciliationSerial = useRef(0);
   const mounted = useRef(true);
-  type ReviewAction = "install" | "reinstall" | "replace_private" | "update";
   const [checking, setChecking] = useState(false);
   const [reconciling, setReconciling] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewAction, setReviewAction] = useState<ReviewAction>("install");
-  const [appliedSuccess, setAppliedSuccess] = useState<{
-    installId: string;
-    version: string;
-    action: ReviewAction;
-    pairedAlias?: string | null;
-  } | null>(null);
+  const [appliedSuccess, setAppliedSuccess] = useState<AppliedSuccess | null>(
+    null,
+  );
   const justAppliedId = useRef<string | null>(null);
   const [flow, setFlow] = useState<Flow>({ kind: "none" });
   const retainedLock = useSyncExternalStore(
@@ -245,18 +249,7 @@ export default function ReleasePanel({
     };
   }, []);
 
-  const relation = ():
-    | "removed"
-    | "reinstall"
-    | "replace_private"
-    | "missing"
-    | "unavailable"
-    | "downgrade"
-    | "same"
-    | "update"
-    | "unversioned"
-    | "unordered"
-    | "install" => {
+  const relation = (): ReleaseMode => {
     if (removed) {
       if (!release) return "missing";
       if (!release.installable) return "unavailable";
@@ -820,400 +813,74 @@ export default function ReleasePanel({
           </div>
         )}
       </dl>
-      {removed && (
-        <p className="pub-note" role="status">
-          {mode === "replace_private"
-            ? operator
-              ? t(
-                  "Previously installed as a private app ({version}). Restore it from Add private app on Apps, or switch to the public store release below.",
-                ).replace("{version}", install?.version ?? "—")
-              : t("This installation was removed. Ask a workspace owner to reinstall it.")
-            : mode === "reinstall"
-              ? operator
-                ? t(
-                    "Previously removed ({version}). Reinstalling keeps retained workspace data; connection grants must be set up again.",
-                  ).replace("{version}", install?.version ?? "—")
-                : t("This installation was removed. Ask a workspace owner to reinstall it.")
-              : t("This installation was removed and cannot be opened or changed here.")}
-        </p>
-      )}
-
-      {installParamMissing && (
-        <p className="pub-note" role="status">
-          {t("The linked installation is not in this workspace.")}
-        </p>
-      )}
-      {chooser && (
-        <div className="pub-note" role="status">
-          <p>
-            {t(
-              "This app has more than one installation. Choose which one to review — none is picked for you.",
-            )}
-          </p>
-          <ul className="pub-chooser">
-            {chooser.map((row) => (
-              <li key={row.install_id}>
-                <Link
-                  replace
-                  href={`/apps/catalog/${encodeURIComponent(app.id)}?${new URLSearchParams({ installation: row.install_id, ...(selected ? { version: selected } : {}) })}`}
-                >
-                  {row.title} · {row.version ?? "—"}
-                  {row.project ? ` · ${row.project}` : ""}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {installsError && !installParamMissing && (
-        <p className="pub-note" role="alert">
-          {t("Installed apps could not be checked. Retry before installing.")}{" "}
-          <Button size="sm" onClick={onRetryInstalls}>
-            {t("Retry")}
-          </Button>
-        </p>
-      )}
-      {signedIn && !installsReady && !installsError && (
-        <p className="pub-note" role="status">
-          {t("Checking this board…")}
-        </p>
-      )}
-      {versionsError && (
-        <p className="pub-note" role="alert">
-          {t(versionsError)}{" "}
-          <Button size="sm" onClick={onRetryVersions}>
-            {t("Retry")}
-          </Button>
-        </p>
-      )}
-      {versions === null && !versionsError && (
-        <p className="pub-note" role="status">
-          {t("Loading published versions…")}
-        </p>
-      )}
-      {note && !showReviewDialog && (
-        <p
-          ref={outcomeNote}
-          tabIndex={-1}
-          className="pub-note"
-          data-tone={note.tone}
-          role={note.tone === "alert" ? "alert" : "status"}
-        >
-          {note.text}
-        </p>
-      )}
-
-      {mode === "downgrade" && install?.version && (
-        <p className="pub-note">
-          {t(
-            "{title} {installed} is already installed. An older release cannot replace it. There is no rollback, and this workspace does not update automatically.",
-          )
-            .replace("{title}", displayTitle)
-            .replace("{installed}", install.version)}
-        </p>
-      )}
-      {mode === "unordered" && install?.version && (
-        <p className="pub-note">
-          {t(
-            "The installed version and this release cannot be ordered. The update is refused rather than guessed.",
-          )}
-        </p>
-      )}
-      {mode === "unversioned" && (
-        <p className="pub-note">
-          {t(
-            "The installed version is not readable here, so no catalogue update can be checked.",
-          )}
-        </p>
-      )}
-      {mode === "unavailable" && release && (
-        <p className="pub-note">
-          {release.unavailableReason === "host_incompatible"
-            ? t(
-                "This release did not pass its target Cadence host's compatibility check. {version} was not installed.",
-              ).replace("{version}", release.version)
-            : t(
-                "{version} is not available to install or update. The installation was not changed.",
-              ).replace("{version}", release.version)}
-        </p>
-      )}
-      {isLocked && !note && (
-        <p className="pub-note" data-tone="alert">
-          {t(
-            applying
-              ? "The package is being applied. Another apply stays blocked even if you leave this page."
-              : "The result has not been confirmed. Check the installation before trying again; this page will not guess or retry.",
-          )}
-        </p>
-      )}
-      {!operator && signedIn && !chooser && !removed && (
-        <p className="pub-note">
-          {t(
-            install
-              ? "An operator has to check and apply catalogue updates. You can still open the installed app."
-              : "An operator has to install apps. You can browse releases.",
-          )}
-        </p>
-      )}
-      {!signedIn && (
-        <p className="pub-note">
-          <a
-            className="btn btn-primary"
-            href={`/__platform/login?to=${encodeURIComponent(window.location.href)}`}
-          >
-            {t("Sign in to install")}
-          </a>
-        </p>
-      )}
+      <ReleasePanelStatusNotices
+        appId={app.id}
+        displayTitle={displayTitle}
+        release={release}
+        selected={selected}
+        versions={versions}
+        versionsError={versionsError}
+        onRetryVersions={onRetryVersions}
+        install={install}
+        installsReady={installsReady}
+        installsError={installsError}
+        onRetryInstalls={onRetryInstalls}
+        chooser={chooser}
+        installParamMissing={installParamMissing}
+        removed={removed}
+        mode={mode}
+        operator={operator}
+        signedIn={signedIn}
+        isLocked={isLocked}
+        applying={applying}
+        note={note}
+        showReviewDialog={showReviewDialog}
+        outcomeNoteRef={outcomeNote}
+        t={t}
+      />
 
       {showReviewDialog && (
-        <dialog
-          ref={installDialog}
-          className="pub-review pub-install-review-dialog"
-          aria-labelledby="pub-install-review-title"
-          aria-live="polite"
-          onCancel={(event) => {
-            event.preventDefault();
-            cancelInstallReview();
-          }}
-          data-version={appliedSuccess?.version ?? release?.version}
-          data-digest={release?.digest}
-        >
-          {appliedSuccess ? (
-            <div className="pub-dialog-success">
-              <div className="pub-dialog-head">
-                <span className="pub-dialog-badge pub-dialog-badge-ok">{t("Ready")}</span>
-                <h2 id="pub-install-review-title" ref={reviewHeading} tabIndex={-1}>
-                  {t(
-                    appliedSuccess.action === "update"
-                      ? "{title} updated to {version}"
-                      : appliedSuccess.action === "replace_private"
-                        ? "{title} switched to {version}"
-                        : appliedSuccess.action === "reinstall"
-                          ? "{title} {version} reinstalled"
-                          : "{title} {version} installed",
-                  )
-                    .replace("{title}", () => displayTitle)
-                    .replace("{version}", () => appliedSuccess.version)}
-                </h2>
-              </div>
-              <p className="pub-dialog-summary">
-                {appliedSuccess.pairedAlias
-                  ? t(
-                      "Default AI set to @{alias}. Connections and execution keep their own approval checks.",
-                    ).replace("{alias}", () => appliedSuccess.pairedAlias!)
-                  : t("Connections and execution keep their own approval checks.")}
-              </p>
-              {appliedSuccess.action === "install" && (
-                <PostInstallSpecialistCard
-                  installId={appliedSuccess.installId}
-                  appKeys={[app.app, app.id]}
-                  appTitle={displayTitle}
-                  operator={operator}
-                  onPaired={(alias) => {
-                    setAppliedSuccess((prev) =>
-                      prev ? { ...prev, pairedAlias: alias } : prev,
-                    );
-                    setNote((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            text: t(
-                              "Installed package {version} and bound @{alias} as default AI.",
-                            )
-                              .replace("{version}", () => appliedSuccess.version)
-                              .replace("{alias}", () => alias),
-                          }
-                        : prev,
-                    );
-                  }}
-                />
-              )}
-              <div className="pub-actions">
-                <Button onClick={cancelInstallReview}>{t("Close")}</Button>
-                <Link
-                  className="btn"
-                  href={`/apps/manage/${encodeURIComponent(appliedSuccess.installId)}`}
-                >
-                  {t("Manage")}
-                </Link>
-                {openHref && (
-                  <Link className="btn btn-primary" href={openHref}>
-                    {t("Open {title}").replace("{title}", () => displayTitle)}
-                  </Link>
-                )}
-              </div>
-            </div>
-          ) : (
-            release && (
-              <>
-                <div className="pub-dialog-head">
-                  <h2 id="pub-install-review-title" ref={reviewHeading} tabIndex={-1}>
-                    {t(
-                      reviewAction === "update"
-                        ? "Update {title} to {version}?"
-                        : reviewAction === "replace_private"
-                          ? "Switch {title} to store release {version}?"
-                          : reviewAction === "reinstall"
-                            ? "Reinstall {title} {version}?"
-                            : "Install {title} {version}?",
+        <ReleaseInstallReviewDialog
+          dialogRef={installDialog}
+          headingRef={reviewHeading}
+          outcomeNoteRef={outcomeNote}
+          app={app}
+          displayTitle={displayTitle}
+          release={release}
+          install={install}
+          openHref={openHref}
+          operator={operator}
+          reviewAction={reviewAction}
+          appliedSuccess={appliedSuccess}
+          checking={checking}
+          applying={applying}
+          checkable={checkable}
+          offered={offered}
+          proposalMatches={proposalMatches}
+          flow={flow}
+          note={note}
+          onCancel={cancelInstallReview}
+          onRetryCheck={startCheck}
+          onApply={startApply}
+          onPaired={(alias, version) => {
+            setAppliedSuccess((prev) =>
+              prev ? { ...prev, pairedAlias: alias } : prev,
+            );
+            setNote((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    text: t(
+                      "Installed package {version} and bound @{alias} as default AI.",
                     )
-                      .replace("{title}", () => displayTitle)
-                      .replace("{version}", () => release.version)}
-                  </h2>
-                  <p className="pub-dialog-summary">
-                    {reviewAction === "update"
-                      ? t(
-                          "Update the package from {from} to {version}. Connections and execution keep their own approval checks. Later releases will not install automatically.",
-                        )
-                          .replace("{from}", () => install?.version ?? "—")
-                          .replace("{version}", () => release.version)
-                      : reviewAction === "replace_private"
-                        ? t(
-                            "Replace the removed private app ({from}) with verified store release {version}. Retained workspace data stays intact; private update policies are cleared and connection grants must be approved again.",
-                          )
-                            .replace("{from}", () => install?.version ?? "—")
-                            .replace("{version}", () => release.version)
-                        : reviewAction === "reinstall"
-                          ? t(
-                              "Reinstall package {version}. Retained workspace data stays intact, and connection grants must be approved again.",
-                            ).replace("{version}", () => release.version)
-                          : t(
-                              "Install exactly package {version}. Connections and execution need their own approval checks. Later releases will not install automatically.",
-                            ).replace("{version}", () => release.version)}
-                  </p>
-                </div>
-                {checking && <p role="status">{t("Checking…")}</p>}
-                {note && (
-                  <p
-                    ref={outcomeNote}
-                    tabIndex={-1}
-                    className="pub-note"
-                    data-tone={note.tone}
-                    role={note.tone === "alert" ? "alert" : "status"}
-                  >
-                    {note.text}
-                  </p>
-                )}
-                {proposalMatches && flow.kind === "checked" && (
-                  <>
-                    {release.release_notes && (
-                      <div>
-                        <h3>{t("Release notes")}</h3>
-                        <p>{release.release_notes}</p>
-                      </div>
-                    )}
-                    <AccessReview
-                      diff={flow.receipt.proposal.access_diff}
-                      fresh={reviewAction !== "update"}
-                      t={t}
-                    />
-                    <div>
-                      <h3>{t("Compatibility")}</h3>
-                      {!flow.receipt.compatible && (
-                        <p className="pub-note" data-tone="alert">
-                          {t(
-                            "Not compatible with this workspace. This release cannot be applied.",
-                          )}
-                        </p>
-                      )}
-                      <CompatibilityLines
-                        proposal={flow.receipt.proposal}
-                        compatible={flow.receipt.compatible}
-                        t={t}
-                      />
-                    </div>
-                    {!!flow.receipt.proposal.notes?.length && (
-                      <div>
-                        <h3>{t("Notes")}</h3>
-                        <ul>
-                          {flow.receipt.proposal.notes.map((item, i) => (
-                            <li key={i}>{item}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    {flow.receipt.secrets.length > 0 && (
-                      <p className="pub-note" data-tone="alert">
-                        {t(
-                          "Package validation reported secret warnings; this release cannot be applied from here.",
-                        )}
-                      </p>
-                    )}
-                    {flow.receipt.kind === "update" && (
-                      <div>
-                        <h3>{t("Package changes")}</h3>
-                        <ul>
-                          {(["added", "changed", "removed"] as const).map((kind) => (
-                            <li key={kind}>
-                              {t(
-                                kind === "added"
-                                  ? "Added"
-                                  : kind === "removed"
-                                    ? "Removed"
-                                    : "Changed",
-                              )}
-                              :{" "}
-                              {(flow.receipt.proposal as UpgradeProposal).structural_diff[
-                                kind
-                              ].join(", ") || t("none")}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    <details className="pub-package">
-                      <summary>{t("Package details")}</summary>
-                      <p className="pub-digest">
-                        {t("Digest")}: {release.digest}
-                      </p>
-                      <p className="pub-digest">
-                        {t("Catalogue")}: {app.id}
-                      </p>
-                    </details>
-                  </>
-                )}
-                <div className="pub-actions">
-                  <Button onClick={cancelInstallReview} disabled={applying}>
-                    {t("Cancel")}
-                  </Button>
-                  {!checking && !proposalMatches && (
-                    <Button onClick={startCheck} disabled={!checkable}>
-                      {t("Retry")}
-                    </Button>
-                  )}
-                  {offered && (
-                    <Button
-                      variant="primary"
-                      disabled={applying}
-                      onClick={startApply}
-                    >
-                      {applying
-                        ? t(
-                            reviewAction === "update"
-                              ? "Updating…"
-                              : reviewAction === "replace_private"
-                                ? "Switching…"
-                                : reviewAction === "reinstall"
-                                  ? "Reinstalling…"
-                                  : "Installing…",
-                          )
-                        : t(
-                            reviewAction === "update"
-                              ? "Update to {version}"
-                              : reviewAction === "replace_private"
-                                ? "Switch to {version}"
-                                : reviewAction === "reinstall"
-                                  ? "Reinstall {version}"
-                                  : "Install {version}",
-                          ).replace("{version}", () => release.version)}
-                    </Button>
-                  )}
-                </div>
-              </>
-            )
-          )}
-        </dialog>
+                      .replace("{version}", () => version)
+                      .replace("{alias}", () => alias),
+                  }
+                : prev,
+            );
+          }}
+          t={t}
+        />
       )}
 
       {!chooser && (
@@ -1271,44 +938,17 @@ export default function ReleasePanel({
       </p>
 
       {versions && versions.releases.length > 0 && (
-        <details className="pub-versions">
-          <summary>{t("Other versions")}</summary>
-          <fieldset
-            className="pub-version-list"
-            disabled={applying || reconciling}
-          >
-            <legend className="sr-only">{t("Other versions")}</legend>
-            {versions.releases.map((item) => {
-              const marks: string[] = [];
-              if (recommended === item.version) marks.push(t("Recommended"));
-              if (install?.version === item.version) marks.push(t("Installed"));
-              if (
-                !removed &&
-                install?.version &&
-                item.installable &&
-                compareVersions(item.version, install.version) === -1
-              )
-                marks.push(t("Older eligible release"));
-              if (!item.installable) marks.push(t("Unavailable"));
-              const checked = item.version === selected;
-              return (
-                <label className="pub-version" key={item.version}>
-                  <input
-                    type="radio"
-                    name={`release-${app.id}`}
-                    value={item.version}
-                    checked={checked}
-                    onChange={() => onSelectVersion(item.version)}
-                  />
-                  <span>
-                    <b>{item.version}</b>
-                    <small>{marks.join(" · ")}</small>
-                  </span>
-                </label>
-              );
-            })}
-          </fieldset>
-        </details>
+        <ReleaseVersionPicker
+          app={app}
+          versions={versions}
+          recommended={recommended}
+          install={install}
+          removed={removed}
+          selected={selected}
+          disabled={applying || reconciling}
+          onSelectVersion={onSelectVersion}
+          t={t}
+        />
       )}
     </aside>
   );
