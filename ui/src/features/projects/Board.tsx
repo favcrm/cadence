@@ -7,16 +7,11 @@ import { agentOn } from "../../lib/agentOn";
 import type { ResourceState } from "../../lib/cache";
 import type { Resource } from "../../lib/cacheCore";
 import { useMaybeResource } from "../../lib/useResource";
-import type { AgentProfile } from "../../lib/generated/board-api";
-import { issuePath } from "../issues/model";
-import { formatTicketOwner } from "../issues/ownerFormat";
-import { STATUS_CHIP } from "../issues/chips";
-import { prefetchIssue } from "../../lib/resources";
-import Link from "../../ui/Link";
 import { agentIsUnassigned, agentMatchesProject, issueIndex } from "../../lib/scope";
 import type { AgentsPayload, Health, IssueCard, Project } from "../../lib/types";
-import { needsApproval } from "./work";
 import type { ProjectView } from "../../lib/urlState";
+import { BoardGalleryView, BoardScheduleView } from "./BoardAltViews";
+import { byPriority, IssueList } from "./BoardIssueList";
 import Card, { noDragReason } from "./Card";
 import FilterBar from "./FilterBar";
 import NewIssueForm from "./NewIssueForm";
@@ -49,163 +44,7 @@ const AGENT_DOT: Record<string, string> = {
 };
 
 
-// The list's default order is attention-first — work in flight, then what
-// could start, then the pile — rather than the kanban's column order.
-const LIST_ORDER = new Map(
-  ["doing", "review", "ready", "backlog", "done", "dropped"].map(
-    (key, index) => [key, index],
-  ),
-);
-
-const byPriority = (a: IssueCard, b: IssueCard) =>
-  a.priority.localeCompare(b.priority) ||
-  a.id.localeCompare(b.id, undefined, { numeric: true });
-
-export function IssueList({ issues, project, onOpen, sourceEmpty, profiles }: { issues: IssueCard[]; project: string; onOpen: (id: string) => void; sourceEmpty: boolean; profiles?: readonly AgentProfile[] | null }) {
-  const { t, formatNumber } = useLocale();
-  const [sort, setSort] = useState<{ key: "id" | "title" | "status" | "priority" | "owner"; direction: "asc" | "desc" }>({ key: "status", direction: "asc" });
-  const sortRows = (key: typeof sort.key) => setSort((current) => ({
-    key,
-    direction: current.key === key && current.direction === "asc" ? "desc" : "asc",
-  }));
-  const rows = issues.slice().sort((a, b) => {
-    const av =
-      sort.key === "status"
-        ? LIST_ORDER.get(a.status) ?? 99
-        : sort.key === "priority"
-          ? a.priority
-          : sort.key === "owner"
-            ? formatTicketOwner(a.owner, profiles) ?? ""
-            : (a[sort.key] ?? "");
-    const bv =
-      sort.key === "status"
-        ? LIST_ORDER.get(b.status) ?? 99
-        : sort.key === "priority"
-          ? b.priority
-          : sort.key === "owner"
-            ? formatTicketOwner(b.owner, profiles) ?? ""
-            : (b[sort.key] ?? "");
-    const result = typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv), undefined, { numeric: true });
-    return (sort.direction === "asc" ? result : -result) || byPriority(a, b);
-  });
-  const header = (key: typeof sort.key, label: string) => (
-    <button className="inline-flex items-center gap-1 hover:text-ink-200" onClick={() => sortRows(key)}>
-      {label}<span className="text-ink-600">{sort.key === key ? (sort.direction === "asc" ? "↑" : "↓") : "↕"}</span>
-    </button>
-  );
-  return (
-    <section className="card board-list-card overflow-hidden reveal" aria-label={t("Project issue list")}>
-      <div className="sm:hidden divide-y divide-ink-700/70">
-        {rows.map((issue) => (
-          <div key={issue.id} className="w-full text-left px-3.5 py-3.5 hover:bg-ink-850">
-            <div className="flex items-center gap-2">
-              <span className="num text-label text-ink-400">{issue.id}</span>
-              <span className={`chip ${STATUS_CHIP[issue.status] ?? "bg-ink-800 text-ink-400"}`}>{t(issue.status)}</span>
-              {needsApproval(issue) && (
-                <span
-                  className="badge-approval"
-                  title={issue.pending_approval?.summary ?? issue.deliverable?.summary ?? t("Needs approval")}
-                >
-                  {t("Needs approval")}
-                </span>
-              )}
-              <span className="num text-micro text-ink-500 ml-auto">{t(issue.priority)}</span>
-            </div>
-            <Link
-              href={issuePath(issue.project, issue.id)}
-              className="board-issue-title block text-left text-ink-100 mt-1.5 leading-[1.4] font-medium hover:text-accent"
-              onMouseEnter={() => prefetchIssue(issue.id)}
-              onFocus={() => prefetchIssue(issue.id)}
-            >
-              {issue.title}
-            </Link>
-            <div className="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-micro text-ink-500">
-              <span>{formatTicketOwner(issue.owner, profiles) ?? t("unassigned")}</span>
-              <span>{issue.component ?? t("no component")}</span>
-              <span>{formatNumber(issue.checks.done)}/{formatNumber(issue.checks.total)} {t("checks")}</span>
-              {project === "all" && <span>{issue.project}</span>}
-              <button type="button" className="board-preview-link ml-auto" aria-label={`${t("Preview")} ${issue.id}`} onClick={() => onOpen(issue.id)}>{t("Preview")}</button>
-            </div>
-          </div>
-        ))}
-        {rows.length === 0 && !sourceEmpty && <div className="px-4 py-10 text-center text-ink-500">{t("No issues match this view.")}</div>}
-      </div>
-      <div className="hidden sm:block overflow-x-auto">
-        <table className="w-full min-w-[46rem] text-label">
-          <thead>
-            <tr className="border-b border-ink-700 text-left">
-              <th className="slabel font-normal px-4 py-2.5">{header("id", t("issue"))}</th>
-              {project === "all" && <th className="slabel font-normal px-3 py-2.5">{t("project")}</th>}
-              <th className="slabel font-normal px-3 py-2.5">{header("status", t("status"))}</th>
-              <th className="slabel font-normal px-3 py-2.5">{header("priority", t("priority"))}</th>
-              <th className="slabel font-normal px-3 py-2.5">{header("owner", t("owner"))}</th>
-              <th className="slabel font-normal px-3 py-2.5">{t("component / tags")}</th>
-              <th className="slabel font-normal px-3 py-2.5 text-right">{t("checks")}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-ink-700/70">
-            {rows.map((issue) => (
-              <tr key={issue.id} className="hover:bg-ink-850 transition-colors">
-                <td className="px-4 py-3 min-w-0 max-w-[28rem]">
-                  <div className="min-w-0">
-                    <span className="num text-ink-500">{issue.id}</span>
-                    <Link
-                      href={issuePath(issue.project, issue.id)}
-                      className="block text-left text-ink-200 hover:text-accent truncate mt-0.5 max-w-full"
-                      title={issue.title}
-                      onMouseEnter={() => prefetchIssue(issue.id)}
-                      onFocus={() => prefetchIssue(issue.id)}
-                    >
-                      {issue.title}
-                    </Link>
-                    <button type="button" className="board-preview-link mt-1" aria-label={`${t("Preview")} ${issue.id}`} onClick={() => onOpen(issue.id)}>{t("Preview")}</button>
-                  </div>
-                </td>
-                {project === "all" && <td className="px-3 py-3 align-top num text-ink-400">{issue.project}</td>}
-                <td className="px-3 py-3 align-top">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className={`chip ${STATUS_CHIP[issue.status] ?? "bg-ink-800 text-ink-400"}`}>{t(issue.status)}</span>
-                    {needsApproval(issue) && (
-                      <span
-                        className="badge-approval"
-                        title={issue.pending_approval?.summary ?? issue.deliverable?.summary ?? t("Needs approval")}
-                      >
-                        {t("Needs approval")}
-                      </span>
-                    )}
-                  </div>
-                </td>
-                <td className="px-3 py-3 align-top num text-ink-300">{t(issue.priority)}</td>
-                <td
-                  className="px-3 py-3 align-top num text-ink-400"
-                  title={(() => {
-                    const label = formatTicketOwner(issue.owner, profiles);
-                    return label && issue.owner && label !== issue.owner ? issue.owner : undefined;
-                  })()}
-                >
-                  {formatTicketOwner(issue.owner, profiles) ?? t("unassigned")}
-                </td>
-                <td className="px-3 py-3 align-top min-w-[11rem]">
-                  <span className="text-ink-400">{issue.component ?? "—"}</span>
-                  {(issue.tags ?? []).length > 0 && (
-                    <div className="flex flex-wrap gap-1 mt-1">
-                      {issue.tags!.map((tag) => <span key={tag} className="chip bg-ink-800 text-ink-500">#{tag}</span>)}
-                    </div>
-                  )}
-                </td>
-                <td className="px-3 py-3 align-top text-right num text-ink-400">
-                  {formatNumber(issue.checks.done)}/{formatNumber(issue.checks.total)}
-                  {issue.blocked && <span className="block text-fail text-micro">{t("blocked")}</span>}
-                </td>
-              </tr>
-            ))}
-            {rows.length === 0 && !sourceEmpty && <tr><td colSpan={project === "all" ? 7 : 6} className="px-4 py-10 text-center text-ink-500">{t("No issues match this view.")}</td></tr>}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  );
-}
+export { IssueList } from "./BoardIssueList";
 
 interface Props {
   issues: ResourceState<IssueCard[]>;
@@ -718,53 +557,9 @@ export default function Board({
       )}
 
       {!loaded ? null : altView === "schedule" ? (
-        <section className="card p-4 space-y-3" aria-label={t("Schedule view")}>
-          {visible.filter((i) => i.due_date || i.start_date).length === 0 ? (
-            <p className="text-label text-ink-500">{t("No dated tasks yet. Add a start or due date on any task to see it on the schedule.")}</p>
-          ) : (
-            visible
-              .filter((i) => i.due_date || i.start_date)
-              .slice()
-              .sort((a, b) => (a.due_date ?? a.start_date ?? "").localeCompare(b.due_date ?? b.start_date ?? ""))
-              .map((item) => (
-                <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-edge/60 pb-2 text-label">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="num text-micro text-ink-400">{item.start_date ? `${item.start_date} → ` : ""}{item.due_date ?? "—"}</span>
-                    <button type="button" className="lnk font-medium text-ink-100 truncate" onClick={() => onOpen(item.id)}>
-                      {item.id} · {item.title}
-                    </button>
-                  </div>
-                  <span className={`chip ${STATUS_CHIP[item.status] ?? "bg-ink-800 text-ink-400"}`}>{t(item.status)}</span>
-                </div>
-              ))
-          )}
-        </section>
+        <BoardScheduleView visible={visible} onOpen={onOpen} />
       ) : altView === "gallery" ? (
-        <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label={t("Deliverables gallery")}>
-          {visible.filter((i) => i.deliverable).length === 0 ? (
-            <p className="card p-4 text-label text-ink-500 sm:col-span-2 lg:col-span-3">
-              {t("No deliverables submitted yet. Submitted agent and team deliverables appear here for visual review.")}
-            </p>
-          ) : (
-            visible
-              .filter((i) => i.deliverable)
-              .map((item) => (
-                <article key={item.id} className="card p-4 space-y-2 cursor-pointer hover:border-accent/40" onClick={() => onOpen(item.id)}>
-                  <div className="flex items-center justify-between gap-2 text-micro">
-                    <span className="num text-ink-400">{item.id} · v{item.deliverable!.version}</span>
-                    <span className={`pill ${item.deliverable!.status === "approved" ? "text-ok" : "text-accent"}`}>
-                      {item.deliverable!.status.replace("_", " ")}
-                    </span>
-                  </div>
-                  <h3 className="text-cardtitle font-medium text-ink-100">{item.title}</h3>
-                  <p className="text-label text-ink-400 line-clamp-3">{item.deliverable!.summary}</p>
-                  {item.deliverable!.artifact && (
-                    <div className="text-micro num text-ink-500">{item.deliverable!.artifact}</div>
-                  )}
-                </article>
-              ))
-          )}
-        </section>
+        <BoardGalleryView visible={visible} onOpen={onOpen} />
       ) : view === "list" ? (
         <IssueList issues={visible} project={project} onOpen={onOpen} sourceEmpty={issues.length === 0} profiles={agents?.profiles} />
       ) : !filters.groupByEpic ? (
