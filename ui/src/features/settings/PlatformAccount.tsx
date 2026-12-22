@@ -10,14 +10,9 @@ import { ScreenLoading } from "../../ui/ScreenLoading";
 import { sessionHeaders } from "../../lib/sessionKey";
 import { privateFetch, withPrivateOperation } from "../../lib/privateSession";
 import {
-  formatApproxHkdFromMinor,
-  formatApproxHkdFromScaled,
-  formatUsdFromMinor,
   formatUsdFromScaled,
-  packCapacityLabel,
   parseCheckoutUrlResponse,
   parseHostedBilling,
-  planCapacityLabel,
   readBillingReturnParams,
   resolveUsageSummary,
   safeStripeCheckoutUrl,
@@ -28,7 +23,9 @@ import {
 import "./account.css";
 import { parseUpgradeSurface, trackUpgradeEvent, type UpgradeSurface } from "./upgradeTelemetry";
 import { useLocale } from "../../lib/locale";
-import { BillingModal, NativePlatformAccount } from "./NativePlatformAccount";
+import { NativePlatformAccount } from "./NativePlatformAccount";
+import { HostedBillingSummaryCards } from "./HostedBillingSummaryCards";
+import { HostedExtraUsageModal, HostedPlansModal } from "./HostedBillingModals";
 import { HostedUsageActivitySection } from "./HostedUsageActivitySection";
 
 export default function PlatformAccount({
@@ -239,10 +236,6 @@ function HostedBilling({
       : offer?.plan
         ? [offer.plan]
         : [];
-  const hasMonthly = allPlans.some((p) => p.period === "month");
-  const hasYearly = allPlans.some((p) => p.period === "year");
-  const showIntervalToggle = hasMonthly && hasYearly;
-  const visiblePlans = showIntervalToggle ? allPlans.filter((p) => p.period === interval) : allPlans;
   const planProvider = account?.plan?.provider ?? offer?.subscription.provider;
   const isIapManaged = planProvider === "apple" || planProvider === "google";
   const subActive = account?.plan?.status === "active" || account?.plan?.status === "past_due";
@@ -438,199 +431,16 @@ function HostedBilling({
                 </div>
               )}
 
-              {(() => {
-                const planTitle =
-                  subActive && account.plan
-                    ? account.plan.name
-                    : account.trial?.status === "active"
-                      ? t("Free trial")
-                      : t("No active plan");
-                const planUsedPct = summary.cycle
-                  ? summary.cycle.usedPercent
-                  : summary.mode === "depleted"
-                    ? 100
-                    : 0;
-                const planRemPct = summary.cycle
-                  ? summary.cycle.remainingPercent
-                  : summary.mode === "depleted"
-                    ? 0
-                    : 100;
-                const planFillTone =
-                  summary.mode === "depleted"
-                    ? "fail"
-                    : summary.mode === "overflow"
-                      ? "muted"
-                      : planUsedPct >= 80
-                        ? "warn"
-                        : "ok";
-                const planBadge =
-                  account.plan?.status === "past_due"
-                    ? { label: t("Past due"), tone: "warn" as const }
-                    : summary.mode === "overflow"
-                      ? { label: t("100% used"), tone: undefined }
-                      : summary.mode === "depleted"
-                        ? { label: t("100% used"), tone: "fail" as const }
-                        : account.plan?.status === "active"
-                          ? { label: t("Active"), tone: "ok" as const }
-                          : account.trial?.status === "active"
-                            ? { label: t("Trial active"), tone: "info" as const }
-                            : summary.mode === "refill_only"
-                              ? { label: t("Pay-as-you-go"), tone: undefined }
-                              : { label: t("No active subscription"), tone: undefined };
-
-                return (
-                  <section className="account-summary" aria-label={t("Account summary")}>
-                    <article className="card account-summary-card billing-hero-card" data-testid="billing-usage-summary">
-                      <div className="billing-card-head" data-testid="billing-plan-card">
-                        <div className="billing-hero-title-group">
-                          <div className="billing-head-left">
-                            <h2 className="billing-hero-heading">{planTitle}</h2>
-                            <span className="billing-status-pill" data-tone={planBadge.tone}>
-                              {planBadge.label}
-                            </span>
-                          </div>
-                          <p className="billing-hero-sub">
-                            {summary.mode === "trial"
-                              ? t("Included trial allowance · Upgrade anytime")
-                              : !subActive
-                                ? t("No active monthly subscription")
-                                : t("Included monthly allowance")}
-                          </p>
-                        </div>
-                        {allPlans.length > 0 && (
-                          <Button
-                            id="billing-open-plans"
-                            size="sm"
-                            variant={subActive || summary.mode === "trial" ? "primary" : "secondary"}
-                            onClick={() => openModal("plans")}
-                          >
-                            {subActive ? t("Upgrade") : t("Choose plan")}
-                          </Button>
-                        )}
-                      </div>
-
-                      <div>
-                        <div className="billing-usage-row">
-                          <p className="account-balance" data-testid="billing-usage-percent">
-                            {planUsedPct}%
-                          </p>
-                          <span className="billing-usage-sub">{t("used")}</span>
-                          {summary.cycle?.resetsAt && (
-                            <span className="billing-usage-right">
-                              {summary.mode === "trial"
-                                ? `${t("Trial ends")} ${new Date(summary.cycle.resetsAt).toLocaleDateString()}`
-                                : t("Resets {date}").replace("{date}", new Date(summary.cycle.resetsAt).toLocaleDateString())}
-                            </span>
-                          )}
-                        </div>
-                        <div className="billing-usage-track" aria-hidden="true">
-                          <div className="billing-usage-fill" data-tone={planFillTone} style={{ width: `${planUsedPct}%` }} />
-                        </div>
-                      </div>
-
-                      <div className="billing-usage-meta">
-                        <span>{t("{pct}% remaining").replace("{pct}", String(planRemPct))}</span>
-                        {account.trial?.status === "active" ? (
-                          <span>
-                            {account.trial.tokensUsed.toLocaleString()} / {account.trial.tokenCap.toLocaleString()} {t("tokens")}
-                          </span>
-                        ) : (
-                          <span>{t("Cycle allowance")}</span>
-                        )}
-                      </div>
-
-                      {openCheckoutUrl && (
-                        <div className="billing-card-actions">
-                          <a className="btn btn-primary btn-sm" href={openCheckoutUrl}>
-                            {t("Resume checkout")}
-                          </a>
-                        </div>
-                      )}
-                    </article>
-
-                    <article className="card account-summary-card billing-hero-card" data-testid="billing-extra-card">
-                      <div className="billing-card-head">
-                        <div className="billing-hero-title-group">
-                          <div className="billing-head-left">
-                            <h2 className="billing-hero-heading">{t("Extra usage")}</h2>
-                            {isExtraPrimary ? (
-                              <span className="billing-status-pill" data-tone="info">{t("Active")}</span>
-                            ) : summary.extra.hasReserve ? (
-                              <span className="billing-status-pill" data-tone="ok">{t("Standby")}</span>
-                            ) : null}
-                          </div>
-                          <p className="billing-hero-sub">
-                            {isExtraPrimary
-                              ? t("Active overflow — drawing from prepaid reserve")
-                              : summary.extra.hasReserve
-                                ? t("Applies automatically when monthly hits 100%")
-                                : t("Optional prepaid buffer for overflow at 100%")}
-                          </p>
-                        </div>
-                        {account.packs.length > 0 && (
-                          <Button
-                            id="billing-open-extra"
-                            size="sm"
-                            variant={summary.mode === "depleted" ? "primary" : "secondary"}
-                            onClick={() => openModal("extra")}
-                          >
-                            {t("Add extra usage")}
-                          </Button>
-                        )}
-                      </div>
-
-                      {!summary.extra.hasReserve ? (
-                        <p className="billing-empty-reserve">
-                          {t("No prepaid extra usage added. Add a pack so runs continue automatically if your monthly allowance reaches 100%.")}
-                        </p>
-                      ) : isExtraPrimary ? (
-                        <div>
-                          <div className="billing-usage-row">
-                            <p className="account-balance" data-testid="billing-extra-percent">
-                              {summary.extra.poolUsedPercent}%
-                            </p>
-                            <span className="billing-usage-sub">{t("of reserve used")}</span>
-                            <span className="billing-usage-right">
-                              {t("{pct}% remaining").replace("{pct}", String(summary.extra.poolRemainingPercent))}
-                            </span>
-                          </div>
-                          <div className="billing-usage-track" aria-hidden="true">
-                            <div
-                              className="billing-usage-fill"
-                              data-tone="info"
-                              style={{ width: `${summary.extra.poolUsedPercent}%` }}
-                            />
-                          </div>
-                        </div>
-                      ) : (
-                        <div data-testid="billing-extra-standby">
-                          <div className="billing-usage-row">
-                            <p className="account-balance" data-testid="billing-extra-percent">
-                              {summary.extra.poolRemainingPercent}%
-                            </p>
-                            <span className="billing-usage-sub">{t("left in reserve")}</span>
-                            <span className="billing-usage-right">
-                              {t("{pct}% used").replace("{pct}", String(summary.extra.poolUsedPercent))}
-                            </span>
-                          </div>
-                          <div className="billing-usage-track" aria-hidden="true">
-                            <div
-                              className="billing-usage-fill"
-                              data-tone="info"
-                              style={{ width: `${summary.extra.poolRemainingPercent}%` }}
-                            />
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="billing-usage-meta">
-                        <span>{t("Prepaid · Never expires")}</span>
-                        <span>{t("No surprise overage bills")}</span>
-                      </div>
-                    </article>
-                  </section>
-                );
-              })()}
+              <HostedBillingSummaryCards
+                account={account}
+                summary={summary}
+                allPlans={allPlans}
+                subActive={subActive}
+                isExtraPrimary={isExtraPrimary}
+                openCheckoutUrl={openCheckoutUrl}
+                onOpenModal={openModal}
+                t={t}
+              />
 
               {(subActive || isIapManaged) && (
                 <section className="card billing-manage-strip" data-testid="billing-manage-strip">
@@ -658,208 +468,39 @@ function HostedBilling({
               )}
 
               {activeModal === "plans" && allPlans.length > 0 && (
-                <BillingModal
-                  title={t("Subscription plans")}
-                  sizeClass="billing-modal-plans"
-                  testId="billing-plans-modal"
-                  busy={busyAction !== null}
-                  closeLabel={t("Close")}
-                  headerControls={
-                    showIntervalToggle ? (
-                      <div className="billing-interval-toggle" role="group" aria-label={t("Billing interval")}>
-                        <button
-                          type="button"
-                          className="billing-interval-btn"
-                          aria-pressed={interval === "month"}
-                          onClick={() => setInterval("month")}
-                        >
-                          {t("Monthly billing")}
-                        </button>
-                        <button
-                          type="button"
-                          className="billing-interval-btn"
-                          aria-pressed={interval === "year"}
-                          onClick={() => setInterval("year")}
-                        >
-                          {t("Yearly billing")}
-                        </button>
-                      </div>
-                    ) : undefined
-                  }
+                <HostedPlansModal
+                  account={account}
+                  offer={offer}
+                  allPlans={allPlans}
+                  interval={interval}
+                  onIntervalChange={setInterval}
+                  subActive={subActive}
+                  isIapManaged={isIapManaged}
+                  planProvider={planProvider}
+                  busyAction={busyAction}
+                  actionError={actionError}
+                  numLocale={numLocale}
+                  isZh={isZh}
+                  onRunAction={runAction}
                   onClose={closeModal}
-                >
-                  {actionError && (
-                    <div className="account-notice" data-tone="fail" role="alert">
-                      <strong>{t("Billing action failed")}</strong>
-                      <p>{actionError}</p>
-                    </div>
-                  )}
-                  {isIapManaged && (
-                    <div className="account-notice" role="status">
-                      <strong>
-                        {planProvider === "apple" ? t("Managed via App Store") : t("Managed via Google Play")}
-                      </strong>
-                      <p>
-                        {planProvider === "apple"
-                          ? t("This workspace subscription is billed through the Apple App Store. Manage or cancel it in your Apple ID subscriptions.")
-                          : t("This workspace subscription is billed through Google Play. Manage or cancel it in Google Play subscriptions.")}
-                      </p>
-                    </div>
-                  )}
-                  <div className="billing-catalog-grid">
-                    {visiblePlans.map((plan) => {
-                      const currentPlan =
-                        subActive &&
-                        (account.plan?.planId ? account.plan.planId === plan.id : account.plan?.name === plan.label);
-                      const usd = formatUsdFromScaled(plan.amount, numLocale) ?? plan.amount;
-                      const hkd = isZh ? formatApproxHkdFromScaled(plan.amount) : null;
-                      const capacity = planCapacityLabel(allPlans, plan);
-                      const actionKey = `sub:${plan.id}`;
-                      return (
-                        <article
-                          key={plan.id}
-                          className="card billing-catalog-card"
-                          data-current={currentPlan || undefined}
-                          data-plan-id={plan.id}
-                        >
-                          <div>
-                            <div className="billing-plan-card-head">
-                              <strong>{plan.label}</strong>
-                              <span className="billing-multiplier-badge">{capacity}</span>
-                            </div>
-                            <div className="billing-price-row">
-                              <span className="billing-price-usd">{usd}</span>
-                              <span className="billing-price-period">
-                                {plan.period === "year" ? t("/ yr") : t("/ mo")}
-                              </span>
-                              {hkd && <span className="billing-price-hkd">{hkd}</span>}
-                            </div>
-                            <p className="billing-included-credits">
-                              {capacity} {t("monthly usage capacity")}
-                            </p>
-                          </div>
-                          <div>
-                            {currentPlan ? (
-                              <Button full size="sm" disabled>
-                                {t("Current plan")}
-                              </Button>
-                            ) : subActive || isIapManaged ? (
-                              <Button
-                                full
-                                size="sm"
-                                disabled={isIapManaged || busyAction !== null}
-                                loading={busyAction === "portal"}
-                                onClick={() => void runAction("portal", "/api/account/billing/portal", {})}
-                              >
-                                {t("Manage subscription")}
-                              </Button>
-                            ) : (
-                              <Button
-                                full
-                                size="sm"
-                                variant="primary"
-                                disabled={offer?.checkout.available === false || busyAction !== null}
-                                loading={busyAction === actionKey}
-                                onClick={() => void runAction(actionKey, "/api/account/billing/subscribe", { planId: plan.id })}
-                              >
-                                {t("Choose plan")}
-                              </Button>
-                            )}
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-                  {isZh && (
-                    <p className="billing-disclosure">
-                      {t("Billed in USD via Stripe. HKD figures are approximate references only.")}
-                    </p>
-                  )}
-                </BillingModal>
+                  t={t}
+                />
               )}
 
               {activeModal === "extra" && account.packs.length > 0 && (
-                <BillingModal
-                  title={t("Add extra usage")}
-                  sizeClass="billing-modal-extra"
-                  testId="billing-extra-modal"
-                  busy={busyAction !== null}
-                  closeLabel={t("Close")}
+                <HostedExtraUsageModal
+                  account={account}
+                  allPlans={allPlans}
+                  summary={summary}
+                  isExtraPrimary={isExtraPrimary}
+                  busyAction={busyAction}
+                  actionError={actionError}
+                  numLocale={numLocale}
+                  isZh={isZh}
+                  onRunAction={runAction}
                   onClose={closeModal}
-                >
-                  {actionError && (
-                    <div className="account-notice" data-tone="fail" role="alert">
-                      <strong>{t("Billing action failed")}</strong>
-                      <p>{actionError}</p>
-                    </div>
-                  )}
-                  <div className="billing-extra-reserve-box">
-                    <div className="billing-extra-reserve-row">
-                      <strong>{t("Current prepaid reserve")}</strong>
-                      <span
-                        className="billing-status-pill"
-                        data-tone={!summary.extra.hasReserve ? undefined : isExtraPrimary ? "info" : "ok"}
-                      >
-                        {!summary.extra.hasReserve
-                          ? t("Not added")
-                          : `${t("{pct}% remaining").replace("{pct}", String(summary.extra.poolRemainingPercent))} · ${isExtraPrimary ? t("Active") : t("Standby")}`}
-                      </span>
-                    </div>
-                    {summary.extra.hasReserve && (
-                      <div className="billing-usage-track" aria-hidden="true">
-                        <div
-                          className="billing-usage-fill"
-                          data-tone="info"
-                          style={{ width: `${summary.extra.poolRemainingPercent}%` }}
-                        />
-                      </div>
-                    )}
-                  </div>
-                  <div id="billing-packs" className="billing-catalog-grid">
-                    {account.packs.map((pack) => {
-                      const usd = formatUsdFromMinor(pack.chargeMinor, numLocale) ?? `${pack.chargeMinor}`;
-                      const hkd = isZh ? formatApproxHkdFromMinor(pack.chargeMinor) : null;
-                      const capacity = packCapacityLabel(account.packs, allPlans, pack);
-                      const actionKey = `pack:${pack.id}`;
-                      return (
-                        <article key={pack.id} className="card billing-catalog-card" data-pack-id={pack.id}>
-                          <div>
-                            <div className="billing-plan-card-head">
-                              <strong>{pack.label}</strong>
-                              <span className="billing-multiplier-badge">{capacity}</span>
-                            </div>
-                            <div className="billing-price-row">
-                              <span className="billing-price-usd">{usd}</span>
-                              {hkd && <span className="billing-price-hkd">{hkd}</span>}
-                            </div>
-                            <p className="billing-included-credits">
-                              {t("{capacity} standard monthly capacity").replace("{capacity}", capacity)}
-                            </p>
-                          </div>
-                          <Button
-                            full
-                            size="sm"
-                            variant="primary"
-                            disabled={!pack.available || busyAction !== null}
-                            loading={busyAction === actionKey}
-                            onClick={() => void runAction(actionKey, "/api/account/billing/topup", { pack: pack.id })}
-                          >
-                            {pack.available ? t("Buy pack") : t("Unavailable")}
-                          </Button>
-                        </article>
-                      );
-                    })}
-                  </div>
-                  <ul className="billing-explainer-list">
-                    <li>{t("Monthly or trial allowance is always used first; extra usage activates automatically at 100%.")}</li>
-                    <li>{t("Prepaid · Never expires · No surprise overage bills")}</li>
-                  </ul>
-                  {isZh && (
-                    <p className="billing-disclosure">
-                      {t("Billed in USD via Stripe. HKD figures are approximate references only.")}
-                    </p>
-                  )}
-                </BillingModal>
+                  t={t}
+                />
               )}
 
               <HostedUsageActivitySection
