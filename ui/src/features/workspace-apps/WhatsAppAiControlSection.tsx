@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useId, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import Button from "../../ui/Button";
 import { IconCheck, IconWarning } from "../../ui/icons";
 import { ApiError } from "../../lib/apiError";
 import { useTranslate } from "../../lib/locale";
-import { navigate } from "../../lib/useLocation";
 import {
   workspaceApps,
   type AgentProfileSummary,
@@ -17,11 +16,22 @@ import {
   upsertWabaAiRule,
   type WabaAiControlState,
   type WabaChatMode,
-  type WabaChatRuleView,
   type WabaRuleScope,
   type WabaUnknownFallback,
   type WhatsAppProvider,
 } from "./whatsappSettings";
+import {
+  HIRE_WHATSAPP_CS_HREF,
+  handleSpaNavigation,
+  WhatsAppAgentStatusCard,
+  WhatsAppMissingAgentCard,
+} from "./WhatsAppAiAgentStatusCard";
+import {
+  defaultRuleMode,
+  teachKnowledgeGapPrompt,
+  WhatsAppAiAdvancedAccordion,
+  WhatsAppAiModePolicyCard,
+} from "./WhatsAppAiPolicyPanels";
 import WhatsAppAiDebugSection, {
   formatErr,
   isProfileRequiredError,
@@ -30,60 +40,9 @@ import WhatsAppAiOnboardHero from "./WhatsAppAiOnboardHero";
 
 export type WhatsAppSettingsTab = "ai" | "connection" | "debug";
 
-const HIRE_WHATSAPP_CS_HREF = "/agents?recruit=1&role=whatsapp-cs";
-
 type AppAgentReadState =
   | { supported: true; selection: AppAgentSelection }
   | { supported: false };
-
-function handleSpaNavigation(href: string) {
-  return (event: MouseEvent<HTMLAnchorElement>) => {
-    if (
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey ||
-      event.button !== 0
-    ) {
-      return;
-    }
-    event.preventDefault();
-    navigate(href);
-  };
-}
-
-const MODE_OPTIONS: ReadonlyArray<{ value: WabaChatMode; label: string; hint: string }> = [
-  { value: "auto", label: "Auto-Reply", hint: "Replies automatically from grounded FAQs; escalates unknowns." },
-  { value: "assist", label: "Copilot", hint: "Drafts suggested replies in Inbox for review." },
-  { value: "mention", label: "@Mention", hint: "Replies only when mentioned." },
-  { value: "read_only", label: "Read-only", hint: "Reads context without sending." },
-  { value: "off", label: "Off", hint: "AI stays silent on inbound chats." },
-];
-
-function defaultRuleMode(rules: readonly WabaChatRuleView[]): WabaChatMode {
-  const def = rules.find((r) => r.scope === "default");
-  return def ? def.mode : "auto";
-}
-
-function modeLabel(mode: WabaChatMode): string {
-  return MODE_OPTIONS.find((item) => item.value === mode)?.label ?? mode;
-}
-
-function modeHint(mode: WabaChatMode): string {
-  return MODE_OPTIONS.find((item) => item.value === mode)?.hint ?? "";
-}
-
-function safeConversationId(raw: string): string | null {
-  const trimmed = raw.trim();
-  return /^[A-Za-z0-9_.:@+-]{1,120}$/.test(trimmed) ? trimmed : null;
-}
-
-function teachKnowledgeGapPrompt(conversationId: string): string {
-  const safe = safeConversationId(conversationId);
-  return safe
-    ? `Teach FAQ for ${safe} (knowledge gap) and resume AI`
-    : "Teach FAQ for a paused WhatsApp chat (knowledge gap) and resume AI";
-}
 
 export default function WhatsAppAiControlSection({
   installId,
@@ -217,48 +176,6 @@ export default function WhatsAppAiControlSection({
     return null;
   }
 
-  const renderMissingAgentCard = (alertMessage?: string) => (
-    <section
-      className="wa-conn-card wa-agent-status-card is-empty"
-      data-waba-agent-status="missing"
-    >
-      <div className="wa-conn-head">
-        <div className="wa-conn-identity">
-          <span className="wa-section-icon wa-section-icon--warn" aria-hidden="true">
-            <IconWarning size={18} />
-          </span>
-          <div className="wa-conn-identity-text">
-            <div className="wa-agent-status-title-row">
-              <h3>{t("Add a WhatsApp AI specialist (@whatsapp-cs)")}</h3>
-              <span className="wa-badge warn">{t("No WABA agent profile")}</span>
-            </div>
-            <p>
-              {alertMessage ??
-                t(
-                  "WhatsApp AI auto-reply requires a dedicated WhatsApp CS Agent profile rather than your Personal Assistant.",
-                )}
-            </p>
-          </div>
-        </div>
-        <div className="wa-conn-head-right">
-          {isOwner ? (
-            <a
-              className="btn btn-primary btn-sm"
-              href={HIRE_WHATSAPP_CS_HREF}
-              onClick={handleSpaNavigation(HIRE_WHATSAPP_CS_HREF)}
-            >
-              {t("Add @whatsapp-cs")}
-            </a>
-          ) : (
-            <span className="wa-badge muted">
-              {t("Ask a workspace owner to add @whatsapp-cs in Agents.")}
-            </span>
-          )}
-        </div>
-      </div>
-    </section>
-  );
-
   if (loadError && !state) {
     if (loadErrorCode === "waba_agent_profile_required") {
       return (
@@ -266,7 +183,7 @@ export default function WhatsAppAiControlSection({
           <h2 id={headingId} className="sr-only">
             {t("AI Agent & Auto-Response")}
           </h2>
-          {renderMissingAgentCard(loadError)}
+          <WhatsAppMissingAgentCard isOwner={isOwner} alertMessage={loadError} />
         </section>
       );
     }
@@ -419,329 +336,54 @@ export default function WhatsAppAiControlSection({
     onOpenSetupChat?.(prompt);
   };
 
-  const fallbackTarget = state.policy?.escalation_channel?.trim() || t("workspace owner");
-  const fallbackSummary =
-    (state.policy?.unknown_fallback ?? unknownFallback) === "silent"
-      ? t("Stay silent & notify {target}").replace("{target}", () => fallbackTarget)
-      : t("Acknowledge politely & notify {target}").replace("{target}", () => fallbackTarget);
-
   const renderModeAndPolicyList = (isPendingSetup: boolean) => (
-    <div className="wa-list-card">
-      <div className="wa-list-row">
-        <div className="wa-list-row-top">
-          <div className="wa-row-info">
-            <strong className="wa-row-title-inline">
-              <span>{t("Reply mode")}</span>
-              {isPendingSetup && (
-                <span className="wa-badge warn">{t("Pending onboarding")}</span>
-              )}
-            </strong>
-            <span>{t(modeHint(currentDefaultMode))}</span>
-          </div>
-          <div className="wa-seg" role="radiogroup" aria-label={t("Reply mode")}>
-            {MODE_OPTIONS.map((opt) => {
-              const selected = currentDefaultMode === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  className="wa-seg-btn"
-                  data-selected={selected ? "true" : undefined}
-                  disabled={!isOwner || busy !== null}
-                  title={t(opt.hint)}
-                  onClick={() => void handleModeChange(opt.value)}
-                >
-                  {t(opt.label)}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      <div className="wa-list-row">
-        <div className="wa-list-row-top">
-          <div className="wa-row-info">
-            <strong>{t("When AI doesn’t know")}</strong>
-            <span>{fallbackSummary}</span>
-          </div>
-          {isOwner && (
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              aria-expanded={editFallbackOpen}
-              onClick={() => {
-                if (!editFallbackOpen && state.policy) syncPolicyDraft(state);
-                setEditFallbackOpen((open) => !open);
-              }}
-            >
-              {editFallbackOpen ? t("Close") : t("Edit")}
-            </Button>
-          )}
-        </div>
-
-        {editFallbackOpen && isOwner && (
-          <div className="wa-inline-drawer">
-            <div className="wa-ai-policy-grid">
-              <label className="wa-ai-field">
-                <span>{t("Fallback action")}</span>
-                <select
-                  aria-label={t("Fallback action")}
-                  value={unknownFallback}
-                  disabled={busy !== null}
-                  onChange={(e) => setUnknownFallback(e.target.value as WabaUnknownFallback)}
-                >
-                  <option value="acknowledge">{t("Acknowledge politely & notify owner")}</option>
-                  <option value="silent">{t("Stay silent & notify owner")}</option>
-                </select>
-              </label>
-              <label className="wa-ai-field">
-                <span>{t("Escalation target (optional)")}</span>
-                <input
-                  type="text"
-                  aria-label={t("Escalation target")}
-                  placeholder={t("e.g. Owner approval card or #cs-escalations")}
-                  value={escalationChannel}
-                  disabled={busy !== null}
-                  onChange={(e) => setEscalationChannel(e.target.value)}
-                />
-              </label>
-              {unknownFallback === "acknowledge" && (
-                <label className="wa-ai-field wa-ai-field--wide">
-                  <span>{t("Holding reply template")}</span>
-                  <input
-                    type="text"
-                    aria-label={t("Holding reply template")}
-                    value={ackTemplate}
-                    disabled={busy !== null}
-                    onChange={(e) => setAckTemplate(e.target.value)}
-                  />
-                </label>
-              )}
-            </div>
-            <div className="wa-inline-drawer-actions">
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={busy !== null}
-                onClick={() => setEditFallbackOpen(false)}
-              >
-                {t("Cancel")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                loading={busy === "policy"}
-                disabled={busy !== null}
-                onClick={() => void handleSavePolicy()}
-              >
-                {t("Save policy")}
-              </Button>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {!isPendingSetup && activeRoutine && (
-        <div className="wa-list-row">
-          <div className="wa-list-row-top">
-            <div className="wa-row-info">
-              <strong>{t("Knowledge & routine")}</strong>
-              <span>
-                {activeRoutine.name} (@{activeRoutine.agent_alias}) ·{" "}
-                {anyAutoReplyTool
-                  ? t("WhatsApp Auto-Reply enabled")
-                  : t("Enable WhatsApp Auto-Reply in Agent Profile → Tools")}
-              </span>
-            </div>
-            {isOwner && (
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                onClick={() =>
-                  launchOnboardingChat("Update my WhatsApp CS Agent knowledge, FAQs, and tone")
-                }
-              >
-                {t("Update in Chat")}
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
-    </div>
+    <WhatsAppAiModePolicyCard
+      isPendingSetup={isPendingSetup}
+      isOwner={isOwner}
+      state={state}
+      currentDefaultMode={currentDefaultMode}
+      activeRoutine={activeRoutine}
+      anyAutoReplyTool={anyAutoReplyTool}
+      busy={busy}
+      editFallbackOpen={editFallbackOpen}
+      unknownFallback={unknownFallback}
+      ackTemplate={ackTemplate}
+      escalationChannel={escalationChannel}
+      onModeChange={(mode) => void handleModeChange(mode)}
+      onToggleEditFallback={() => {
+        if (!editFallbackOpen && state.policy) syncPolicyDraft(state);
+        setEditFallbackOpen((open) => !open);
+      }}
+      onUnknownFallbackChange={setUnknownFallback}
+      onAckTemplateChange={setAckTemplate}
+      onEscalationChannelChange={setEscalationChannel}
+      onSavePolicy={() => void handleSavePolicy()}
+      onCancelEditFallback={() => setEditFallbackOpen(false)}
+      onOpenOnboardingChat={launchOnboardingChat}
+    />
   );
 
-  const renderAdvancedAccordion = () => {
-    const meta = t("{pauses} paused · {rules} overrides · 3/10m cap")
-      .replace("{pauses}", () => String(state.pauses.length))
-      .replace("{rules}", () => String(scopedRules.length));
-
-    return (
-      <div className="wa-accordion" data-open={advancedOpen ? "true" : "false"}>
-        <button
-          type="button"
-          className="wa-accordion-trigger"
-          aria-expanded={advancedOpen}
-          onClick={() => setAdvancedOpen((open) => !open)}
-        >
-          <span className="wa-accordion-left">
-            <span className="wa-accordion-chevron" aria-hidden="true">▸</span>
-            <span>{t("Advanced rules, paused chats & safety limits")}</span>
-          </span>
-          <span className="wa-accordion-meta">{meta}</span>
-        </button>
-
-        {advancedOpen && (
-          <div className="wa-accordion-body">
-            <div className="wa-ai-section-block">
-              <div className="wa-ai-row-meta">
-                <strong>{t("Paused Chats")} ({state.pauses.length})</strong>
-                <span>{t("Chats temporarily paused for human takeover or missing FAQ knowledge.")}</span>
-              </div>
-              {state.pauses.length > 0 ? (
-                <ul className="wa-ai-list">
-                  {state.pauses.map((pause) => {
-                    const isGap = pause.reason === "knowledge_gap";
-                    return (
-                      <li
-                        key={pause.conversation_id}
-                        className="wa-ai-list-item"
-                        data-pause-reason={pause.reason}
-                      >
-                        <div className="wa-ai-list-main">
-                          <code>{pause.conversation_id}</code>
-                          <span className={isGap ? "wa-badge warn" : "wa-badge muted"}>
-                            {isGap ? t("Knowledge gap") : pause.reason || t("Paused")}
-                          </span>
-                        </div>
-                        {isOwner && (
-                          <div className="wa-actions-row">
-                            {isGap && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="secondary"
-                                onClick={() =>
-                                  launchOnboardingChat(teachKnowledgeGapPrompt(pause.conversation_id))
-                                }
-                              >
-                                {t("Teach & Resume")}
-                              </Button>
-                            )}
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              disabled={busy !== null}
-                              onClick={() => void handleResumeChat(pause.conversation_id)}
-                            >
-                              {t("Resume AI")}
-                            </Button>
-                          </div>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                <p className="wa-empty-hint">{t("No paused chats.")}</p>
-              )}
-            </div>
-
-            <div className="wa-ai-section-block">
-              <div className="wa-ai-row-meta">
-                <strong>{t("Per-Chat & Channel Overrides")}</strong>
-                <span>{t("Override the default reply mode for specific phone JIDs, tags, or channels.")}</span>
-              </div>
-              {scopedRules.length > 0 && (
-                <ul className="wa-ai-list">
-                  {scopedRules.map((rule) => (
-                    <li key={rule.rule_id} className="wa-ai-list-item">
-                      <div className="wa-ai-list-main">
-                        <span className="wa-badge muted">{rule.scope}</span>
-                        <code>{rule.scope_key}</code>
-                        <span className="wa-badge accent">{t(modeLabel(rule.mode))}</span>
-                      </div>
-                      {isOwner && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          disabled={busy !== null}
-                          onClick={() => void handleDeleteRule(rule.rule_id)}
-                        >
-                          {t("Remove")}
-                        </Button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {isOwner && (
-                <div className="wa-ai-add-rule">
-                  <select
-                    aria-label={t("Override scope")}
-                    value={overrideScope}
-                    disabled={busy !== null}
-                    onChange={(e) => setOverrideScope(e.target.value as Exclude<WabaRuleScope, "default">)}
-                  >
-                    <option value="chat">{t("Chat JID")}</option>
-                    <option value="channel">{t("Channel")}</option>
-                    <option value="tag">{t("Tag")}</option>
-                  </select>
-                  <input
-                    type="text"
-                    aria-label={t("Override target")}
-                    placeholder={t("e.g. 85290000001@s.whatsapp.net or linked")}
-                    value={overrideKey}
-                    disabled={busy !== null}
-                    onChange={(e) => setOverrideKey(e.target.value)}
-                  />
-                  <select
-                    aria-label={t("Override mode")}
-                    value={overrideMode}
-                    disabled={busy !== null}
-                    onChange={(e) => setOverrideMode(e.target.value as WabaChatMode)}
-                  >
-                    {MODE_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {t(opt.label)}
-                      </option>
-                    ))}
-                  </select>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    disabled={busy !== null || !overrideKey.trim()}
-                    onClick={() => void handleAddOverride()}
-                  >
-                    {t("Add rule")}
-                  </Button>
-                </div>
-              )}
-            </div>
-
-            <div className="wa-mini-row">
-              <span>
-                <strong>{t("Safety bounds")}:</strong>{" "}
-                {t("Auto-pause 30m after human reply · Max 3 auto-replies / 10m · Grounded answers only")}
-              </span>
-              <span className={anyAutoReplyTool ? "wa-badge ok" : "wa-badge warn"}>
-                {anyAutoReplyTool ? t("Auto-Reply Tool On") : t("Auto-Reply Tool Off")}
-              </span>
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  };
+  const renderAdvancedAccordion = () => (
+    <WhatsAppAiAdvancedAccordion
+      isOwner={isOwner}
+      pauses={state.pauses}
+      scopedRules={scopedRules}
+      anyAutoReplyTool={anyAutoReplyTool}
+      advancedOpen={advancedOpen}
+      busy={busy}
+      overrideScope={overrideScope}
+      overrideKey={overrideKey}
+      overrideMode={overrideMode}
+      onToggleOpen={() => setAdvancedOpen((open) => !open)}
+      onOverrideScopeChange={setOverrideScope}
+      onOverrideKeyChange={setOverrideKey}
+      onOverrideModeChange={setOverrideMode}
+      onAddOverride={() => void handleAddOverride()}
+      onDeleteRule={(ruleId) => void handleDeleteRule(ruleId)}
+      onResumeChat={(conversationId) => void handleResumeChat(conversationId)}
+      onOpenOnboardingChat={launchOnboardingChat}
+    />
+  );
 
   const boundAgent =
     appAgentState?.supported && !appAgentState.selection.stale
@@ -756,110 +398,6 @@ export default function WhatsAppAiControlSection({
     wabaProfileRequired ||
     (profileSummaries !== null && !activeWhatsappProfile && !boundAgent) ||
     (appAgentState?.supported === true && !boundAgent && !activeWhatsappProfile && !activeRoutine);
-
-  const renderWabaAgentStatusCard = () => {
-    if (boundAgent) {
-      const manageHref = `/apps/manage/${encodeURIComponent(installId)}`;
-      return (
-        <section
-          className="wa-conn-card wa-agent-status-card is-bound"
-          data-waba-agent-status="bound"
-        >
-          <div className="wa-conn-head">
-            <div className="wa-conn-identity">
-              <span className="wa-section-icon" aria-hidden="true">
-                <IconCheck size={18} />
-              </span>
-              <div className="wa-conn-identity-text">
-                <div className="wa-agent-status-title-row">
-                  <h3>{t("WhatsApp AI specialist")}</h3>
-                  <span className="wa-badge ok">{t("Bound")}</span>
-                </div>
-                <p>
-                  @{boundAgent.name}
-                  {boundProfile?.catalogue === "whatsapp-cs"
-                    ? " · @whatsapp-cs"
-                    : activeRoutine
-                      ? ` · ${activeRoutine.name}`
-                      : ""}
-                </p>
-              </div>
-            </div>
-            {isOwner && (
-              <div className="wa-conn-head-right">
-                <a
-                  className="btn btn-secondary btn-sm"
-                  href={manageHref}
-                  onClick={handleSpaNavigation(manageHref)}
-                >
-                  {t("Manage agent")}
-                </a>
-              </div>
-            )}
-          </div>
-        </section>
-      );
-    }
-
-    if (activeWhatsappProfile) {
-      const manageHref = `/apps/manage/${encodeURIComponent(installId)}`;
-      return (
-        <section
-          className="wa-conn-card wa-agent-status-card is-unbound"
-          data-waba-agent-status="unbound"
-        >
-          <div className="wa-conn-head">
-            <div className="wa-conn-identity">
-              <span className="wa-section-icon wa-section-icon--warn" aria-hidden="true">
-                <IconWarning size={18} />
-              </span>
-              <div className="wa-conn-identity-text">
-                <div className="wa-agent-status-title-row">
-                  <h3>{t("No specialist bound to WhatsApp")}</h3>
-                  <span className="wa-badge warn">{t("Unassigned")}</span>
-                </div>
-                <p>
-                  {t(
-                    "@{name} is ready in your workspace. Bind it as the default WhatsApp AI agent so auto-replies use your CS specialist instead of Personal Assistant.",
-                  ).replace("{name}", () => activeWhatsappProfile.name)}
-                </p>
-              </div>
-            </div>
-            {isOwner && (
-              <div className="wa-conn-head-right">
-                {appAgentState?.supported ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="primary"
-                    loading={bindingBusy}
-                    disabled={busy !== null || bindingBusy}
-                    onClick={() => void handleBindAgent(activeWhatsappProfile.id)}
-                  >
-                    {t("Bind @{name}").replace("{name}", () => activeWhatsappProfile.name)}
-                  </Button>
-                ) : (
-                  <a
-                    className="btn btn-primary btn-sm"
-                    href={manageHref}
-                    onClick={handleSpaNavigation(manageHref)}
-                  >
-                    {t("Manage agent")}
-                  </a>
-                )}
-              </div>
-            )}
-          </div>
-        </section>
-      );
-    }
-
-    if (noWabaProfile) {
-      return renderMissingAgentCard();
-    }
-
-    return null;
-  };
 
   const debugSection = isOwner ? (
     <WhatsAppAiDebugSection
@@ -907,7 +445,19 @@ export default function WhatsAppAiControlSection({
         </div>
       )}
 
-      {renderWabaAgentStatusCard()}
+      <WhatsAppAgentStatusCard
+        installId={installId}
+        isOwner={isOwner}
+        boundAgent={boundAgent}
+        boundProfile={boundProfile}
+        activeWhatsappProfile={activeWhatsappProfile}
+        activeRoutine={activeRoutine}
+        noWabaProfile={noWabaProfile}
+        appAgentSupported={appAgentState?.supported === true}
+        bindingBusy={bindingBusy}
+        actionBusy={busy !== null}
+        onBindAgent={(profileId) => void handleBindAgent(profileId)}
+      />
 
       {!activeRoutine ? (
         <>
