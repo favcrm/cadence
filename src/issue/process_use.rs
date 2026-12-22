@@ -946,8 +946,16 @@ fn remember_pid_error(
     error: io::Error,
     allow_zombie_resolution: bool,
 ) {
-    let kind = error.kind();
-    let only_gone_resolves = is_resolvable_pid_error(kind) && !allow_zombie_resolution;
+    // Reading an already-open status file after reap returns ESRCH, not
+    // ENOENT. Neither errno is proof: require the PID directory to be gone
+    // for ESRCH, including when another error has already been recorded.
+    let reaped = error.raw_os_error() == Some(libc::ESRCH);
+    let kind = if reaped {
+        io::ErrorKind::NotFound
+    } else {
+        error.kind()
+    };
+    let only_gone_resolves = reaped || (is_resolvable_pid_error(kind) && !allow_zombie_resolution);
     match pending {
         None => {
             *pending = Some(PendingPidError {
@@ -1015,6 +1023,45 @@ fn pid_is_gone_or_dead(view: &ProcView, pid: u32, allow_zombie: bool) -> io::Res
     }
 }
 
+/// During do_exit, cwd and fd can become unreadable before status reports
+/// a zombie. Wait only for that PID, never for a whole scan or a fixed sleep.
+#[cfg(target_os = "linux")]
+fn wait_for_exit(pid: u32, timeout_ms: u16) -> bool {
+    // SAFETY: pidfd_open takes scalar arguments and returns an owned fd.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0u32) };
+    if fd < 0 {
+        return io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+    }
+    // SAFETY: successful pidfd_open above transferred ownership to us.
+    let fd = unsafe { File::from_raw_fd(fd as libc::c_int) };
+    let mut event = libc::pollfd {
+        fd: fd.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one initialized pollfd remains valid for the duration of poll.
+    let ready = unsafe { libc::poll(&mut event, 1, timeout_ms.into()) };
+    ready == 1 && event.revents & (libc::POLLIN | libc::POLLHUP) != 0
+}
+
+#[cfg(target_os = "linux")]
+fn confirm_pid_exit(
+    view: &ProcView,
+    pid: u32,
+    allow_zombie: bool,
+    wait: impl FnOnce() -> bool,
+) -> io::Result<bool> {
+    if pid_is_gone_or_dead(view, pid, allow_zombie)? {
+        return Ok(true);
+    }
+    // A pidfd wakeup is only a hint. A live or reused PID, an inconclusive
+    // scan, and errors that require disappearance still block deletion.
+    if !allow_zombie || !wait() {
+        return Ok(false);
+    }
+    pid_is_gone_or_dead(view, pid, true)
+}
+
 #[cfg(target_os = "linux")]
 fn aggregate_pid_error(use_: &mut ProcessUse, pid: u32, pending: Option<PendingPidError>) {
     if let Some(error) = pending {
@@ -1042,7 +1089,13 @@ fn finish_pid_scan(
         aggregate_pid_error(use_, pid, pending);
         return;
     };
-    match pid_is_gone_or_dead(view, pid, allow_zombie) {
+    match confirm_pid_exit(view, pid, allow_zombie, || {
+        !view.synthetic
+            && use_.enumeration_error.is_none()
+            && !use_.cwd.contains(&pid)
+            && !use_.fd.contains(&pid)
+            && wait_for_exit(pid, 50)
+    }) {
         Ok(true) => {
             pending = None;
             use_.cwd.retain(|holder| *holder != pid);

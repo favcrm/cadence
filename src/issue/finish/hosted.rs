@@ -121,20 +121,23 @@ pub fn release_hosted_lane(
                 path.display()
             )));
         }
-        match process_use_under(path) {
-            Err(error) => Err(refuse(&format!(
+        let incomplete = |error: &str| {
+            refuse(&format!(
                 "Cannot revalidate process use of {} ({error})",
                 path.display()
-            ))),
-            Ok(uses)
-                if uses.enumeration_error.is_some()
-                    || !uses.cwd.is_empty()
-                    || !uses.fd.is_empty() =>
-            {
-                Err(refuse(&format!("A process is using {}", path.display())))
-            }
-            Ok(_) => Ok(()),
+            ))
+        };
+        let uses = process_use_under(path).map_err(|error| incomplete(&error.to_string()))?;
+        if let Some(error) = uses.enumeration_error {
+            return Err(incomplete(&error));
         }
+        if let Some(pid) = uses.cwd.first().or_else(|| uses.fd.first()) {
+            return Err(refuse(&format!(
+                "Process {pid} is using {}",
+                path.display()
+            )));
+        }
+        Ok(())
     };
     let _assignment_ledger = lock_and_validate()?;
     verify_hosted_checkout_ownership(root, path, issue, Some(branch))?;
