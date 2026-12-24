@@ -187,9 +187,13 @@ const SAFE_APP_AUTH_CODES: &[&str] = &[
     "challenge_invalid",
 ];
 
-/// CAD-2713: the allowlist and next steps for project-scoped HTTP 403 refusals.
-fn project_scoped_403_next_action(code: &str) -> Option<&'static str> {
+/// Next steps for allowlisted workspace and project HTTP 403 refusals.
+fn scoped_403_next_action(code: &str) -> Option<&'static str> {
     match code {
+         "membership_changed" => Some(
+             "the board could not verify the caller's membership — check your current workspace role \
+              and the acting identity for the selected org",
+         ),
         "reviewer_not_bound" => Some(
             "this principal is not bound as a reviewer for the project — ask the workspace owner \
              to check `cadence --org <workspace> audit reviewers --project <key>` for the workspace \
@@ -367,8 +371,8 @@ pub(super) fn decode_refusal(status: u16, body: Option<&Value>) -> (Refusal, Opt
     }
     let known_reason =
         reason.filter(|r| POLICY_REASONS.contains(r) || ENVELOPE_REASONS.contains(r));
-    let project_code = code.filter(|code| project_scoped_403_next_action(code).is_some());
-    if let Some(code) = project_code.filter(|_| status == 403 && known_reason.is_none()) {
+    let scoped_code = code.filter(|code| scoped_403_next_action(code).is_some());
+    if let Some(code) = scoped_code.filter(|_| status == 403 && known_reason.is_none()) {
         return (Refusal::Authorization, Some(code.to_owned()));
     }
     let category = match status {
@@ -404,7 +408,7 @@ pub(super) fn decode_refusal(status: u16, body: Option<&Value>) -> (Refusal, Opt
     // safe `error.code` on a non-auth refusal (a payload-size or validation code).
     // Auth-class codes are never shown as a free reason.
     let shown = match status {
-        400 | 404 | 409 | 413 | 422 | 429 if project_code.is_none() => code.map(str::to_owned),
+        400 | 404 | 409 | 413 | 422 | 429 if scoped_code.is_none() => code.map(str::to_owned),
         403 if code == Some(CONTAINER_SCOPE_CODE) => Some(CONTAINER_SCOPE_CODE.to_owned()),
         403 if code.is_some_and(|c| SAFE_APP_AUTH_CODES.contains(&c)) => code.map(str::to_owned),
         403 if category == Refusal::Authentication
@@ -434,7 +438,7 @@ pub(super) fn refusal_message(refusal: Refusal, reason: Option<&str>, status: u1
         ),
         Refusal::Authorization => match reason
             .filter(|_| status == 403)
-            .and_then(project_scoped_403_next_action)
+             .and_then(scoped_403_next_action)
         {
             Some(next_action) => format!(
                 "the remote refused this action as not permitted ({category}, HTTP {status}{code}); \
