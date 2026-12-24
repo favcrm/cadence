@@ -255,7 +255,10 @@ fn the_tree_and_limits_are_enforced() {
             .collect::<Vec<_>>()
     );
     v["createSurface"]["dataModel"]["projects"] = json!(["h0"]);
-    assert!(check(&v).is_ok(), "14 options (e.g. Chinese birth hours) should be accepted");
+    assert!(
+        check(&v).is_ok(),
+        "14 options (e.g. Chinese birth hours) should be accepted"
+    );
 
     let mut v = weekly();
     components(&mut v).retain(|c| c["id"] != "send" && c["id"] != "send_label");
