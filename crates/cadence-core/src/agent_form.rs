@@ -35,7 +35,7 @@ pub const BASIC_CATALOG: &str = "https://a2ui.org/specification/v1_0/catalogs/ba
 pub const MAX_BYTES: usize = 32 * 1024;
 pub(crate) const MAX_COMPONENTS: usize = 40;
 pub(crate) const MAX_DEPTH: usize = 4;
-pub(crate) const MAX_OPTIONS: usize = 12;
+pub(crate) const MAX_OPTIONS: usize = 20;
 const MAX_CHECKS: usize = 8;
 pub(crate) const MAX_CONTEXT: usize = 16;
 pub(crate) const MAX_TEXT: usize = 2000;
@@ -539,7 +539,7 @@ fn text_of(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
 }
 
-/// 1-12 `{value, label}` entries with unique values, copied as `{label, value}`.
+/// 1-20 `{value, label}` entries with unique values, copied as `{label, value}`.
 fn compile_options(v: &Value, at: &str) -> Result<Value> {
     let list = v.as_array().ok_or_else(|| refuse(at, "must be a list"))?;
     if list.is_empty() || list.len() > MAX_OPTIONS {

@@ -242,11 +242,23 @@ fn the_tree_and_limits_are_enforced() {
 
     let mut v = weekly();
     components(&mut v)[3]["options"] = json!(
-        (0..13)
+        (0..21)
             .map(|i| json!({"label": format!("o{i}"), "value": format!("o{i}")}))
             .collect::<Vec<_>>()
     );
-    refused(&v, "/options: takes 1-12 entries");
+    refused(&v, "/options: takes 1-20 entries");
+
+    let mut v = weekly();
+    components(&mut v)[3]["options"] = json!(
+        (0..14)
+            .map(|i| json!({"label": format!("時辰{i}"), "value": format!("h{i}")}))
+            .collect::<Vec<_>>()
+    );
+    v["createSurface"]["dataModel"]["projects"] = json!(["h0"]);
+    assert!(
+        check(&v).is_ok(),
+        "14 options (e.g. Chinese birth hours) should be accepted"
+    );
 
     let mut v = weekly();
     components(&mut v).retain(|c| c["id"] != "send" && c["id"] != "send_label");
