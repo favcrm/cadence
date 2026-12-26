@@ -1212,9 +1212,6 @@ function MasterHome({
               </button>
             </div>
           )}
-          {!loaded && thread.status !== "failed" && (
-            <p className="text-label text-ink-500 pt-3">{t("Reading the thread…")}</p>
-          )}
 
           <div className="chat-scroll-wrap">
             <div
@@ -1225,6 +1222,9 @@ function MasterHome({
               data-chat-scroll
             >
               <div className="chat-scroll-content" ref={contentRef} data-scroll-content>
+                {!loaded && thread.status !== "failed" && (
+                  <p className="text-label text-ink-500">{t("Reading the thread…")}</p>
+                )}
                 <CloudContentNotice withheld={thread.data?.cloudWithheld} />
                 {showHomeWaPair && roleHint === "whatsapp-cs" && (
                   <HomeWhatsAppPairCard defaultOpen disabled={!!block || preparing} />
@@ -1264,7 +1264,6 @@ function MasterHome({
                   </div>
                 )}
 
-                <CredentialRequestList conversationId={homeConversation} enabled={credentialRequestsEnabled} className="mx-1" />
                 <ImageConversation.Provider value={homeConversation ?? null}>
                 <AgentSurfaceScopeContext.Provider value={agentSurfaceScope}>
                 <PrivateRemindersContext.Provider value={reminderDeliveries}>
@@ -1305,6 +1304,7 @@ function MasterHome({
                 </PrivateRemindersContext.Provider>
                 </AgentSurfaceScopeContext.Provider>
                 </ImageConversation.Provider>
+                <CredentialRequestList conversationId={homeConversation} enabled={credentialRequestsEnabled} className="mx-1" />
                 <PrivateAppReviewCards enabled={decisions && !effectiveReadOnly && hosted === true} revision={lastSeq(thread.data) ?? 0} />
                 {sessionReset && (
                   <div className="day-sep" data-session-reset>

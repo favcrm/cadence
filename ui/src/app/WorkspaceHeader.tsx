@@ -136,6 +136,7 @@ export function WorkspaceHeader({
       {humanThreadsAvailable(meta) && (
         <NotificationInbox
           authEpoch={authEpoch}
+          reserveBell={meta?.signed_in === true}
           localAssignmentTodos={privateAssistantView ? undefined : localAssignmentTodos}
           assignmentStatus={assignmentStatus}
           onOpenIssue={onOpenHomeWork}

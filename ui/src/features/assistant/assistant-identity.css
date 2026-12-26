@@ -71,6 +71,7 @@
   align-items: center;
   gap: 0.375rem;
   margin-left: auto;
+  min-height: 2rem;
 }
 
 .assistant-scope {
@@ -330,6 +331,15 @@
   gap: 0.5rem;
 }
 
+@media (min-width: 1024px) {
+  /* Reserve space for the workspace scope descriptor while identity loads so
+     the thread scroller below does not drop once /api/master/state settles. */
+  .home-master .assistant-heading[data-identity-state="loading"],
+  .home-master .assistant-heading[data-assistant-identity="workspace"] {
+    min-height: 4.375rem;
+  }
+}
+
 /* Keep the Home chat header compact on narrow screens. */
 @media (max-width: 1023.98px) {
   .home-master .assistant-heading {
@@ -342,18 +352,11 @@
     align-items: center;
     gap: 0.5rem;
     min-width: 0;
-    flex: 1;
+    flex: 1 1 0%;
   }
-  .master-heading.assistant-heading:has(.home-conversation-id) {
-    flex-wrap: wrap;
-  }
-  .master-heading.assistant-heading:has(.home-conversation-id) .assistant-heading-text {
-    flex-basis: auto;
-  }
-  .master-heading.assistant-heading:has(.home-conversation-id) .assistant-heading-actions {
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    max-width: 100%;
+  .home-master .assistant-heading-actions {
+    flex-shrink: 0;
+    min-height: 2.75rem;
   }
   .home-master .assistant-heading-name { flex-wrap: nowrap; gap: 0.4rem; min-width: 0; }
   .home-master .assistant-heading-name h1 { font-size: 1rem; }

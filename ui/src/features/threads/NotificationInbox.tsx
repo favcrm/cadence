@@ -68,11 +68,14 @@ const DEVICE_KEY = "cadence.push.device";
  */
 export default function NotificationInbox({
   authEpoch,
+  reserveBell = false,
   localAssignmentTodos,
   assignmentStatus,
   onOpenIssue,
 }: {
   authEpoch: string;
+  /** Reserve the bell slot while the signed-in inbox loads so header search does not shift. */
+  reserveBell?: boolean;
   localAssignmentTodos?: readonly HostedLocalAssignmentTodo[];
   assignmentStatus?: AssignmentReadStatus;
   onOpenIssue?: (id: string) => void;
@@ -83,6 +86,7 @@ export default function NotificationInbox({
     tRef.current = t;
   }, [t]);
   const [inbox, setInbox] = useState<Inbox | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
   const [readAssignmentKeys, setReadAssignmentKeys] = useState<Set<string>>(() => new Set());
   const [filter, setFilter] = useState<"unread" | "all">("unread");
   const [notice, setNotice] = useState<string | null>(null);
@@ -162,6 +166,7 @@ export default function NotificationInbox({
     closeDesktopNotifications();
     toast.clear();
     setChannelsUnread(0);
+    setUnavailable(false);
     setInbox(null);
     setNotice(null);
     setPreferenceNotice(null);
@@ -278,6 +283,7 @@ export default function NotificationInbox({
           await linkBeforeFeed();
           if (!active || sent !== latest || generation.current !== started) return;
           known.current = next.human.id;
+          setUnavailable(false);
           setInbox(next);
           setChannelsUnread(next.unread_total);
           surfaceNew(next, toast, tRef.current);
@@ -301,6 +307,7 @@ export default function NotificationInbox({
             settings.current?.close();
             if (known.current !== null) releaseDevice();
             known.current = null;
+            setUnavailable(true);
             setInbox(null);
             return;
           }
@@ -414,7 +421,11 @@ export default function NotificationInbox({
     };
   }, [popoverOpen, settingsOpen]);
 
-  if (inbox === null) return null;
+  if (inbox === null) {
+    return reserveBell && !unavailable ? (
+      <span className="notification-anchor notification-placeholder" aria-hidden="true" />
+    ) : null;
+  }
   const browserAlertsAvailable = inbox.push.available && pushSupported();
   const assignmentAlerts = (localAssignmentTodos ?? []).map((item) => {
     const key = localAssignmentFingerprint(item);
