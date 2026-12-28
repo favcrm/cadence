@@ -359,7 +359,18 @@
     min-height: 2.75rem;
   }
   .home-master .assistant-heading-name { flex-wrap: nowrap; gap: 0.4rem; min-width: 0; }
-  .home-master .assistant-heading-name h1 { font-size: 1rem; }
+  .home-master .assistant-heading-name h1 { font-size: 1rem; min-width: 0; }
+  .home-master .assistant-about-trigger.assistant-identity-trigger {
+    justify-content: flex-start;
+  }
+  .home-master .assistant-identity-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .home-master .assistant-identity-chevron {
+    flex-shrink: 0;
+  }
   /* Only the header's own scope line: the About dialog keeps its descriptor. */
   .home-master .assistant-heading-text > .assistant-scope { display: none; }
   .assistant-heading-name > .master-chips { display: none; }
