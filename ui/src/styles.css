@@ -6386,7 +6386,12 @@ button.turnsource:hover {
   align-items: center;
   gap: .375rem;
   min-width: 0;
+  min-height: 1.625rem;
   flex-wrap: nowrap;
+}
+.composer-model-controls:not(.compact) .composer-pill-wrap:has([data-composer-model]) .composer-pill {
+  min-width: 7.5rem;
+  justify-content: space-between;
 }
 .composer-pill-wrap {
   position: relative;
@@ -6628,6 +6633,7 @@ button.turnsource:hover {
     display: flex;
     align-items: center;
     gap: .375rem;
+    min-height: 2rem;
     padding: .125rem .375rem .25rem;
   }
   .home-master [data-composer-block] {

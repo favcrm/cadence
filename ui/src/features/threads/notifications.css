@@ -12,6 +12,10 @@
   line-height: 1;
 }
 .notification-anchor { position: relative; display: flex; }
+.notification-placeholder { width: 2.125rem; height: 1.5rem; flex: none; }
+@media (width < 640px) {
+  .notification-placeholder { width: 2.75rem; height: 2.25rem; }
+}
 .bell-button { position: relative; }
 .bell-button .notification-count {
   position: absolute;

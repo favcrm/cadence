@@ -234,9 +234,6 @@ export default function MemberChatView({
             <button className="lnk" onClick={onRefreshHistory}>{t("Retry")}</button>
           </div>
         )}
-        {!loaded && history.error?.kind !== "failed" && (
-          <p className="text-label text-ink-500 pt-3">{t("Reading the thread…")}</p>
-        )}
         {interrupted && (
           <div className="pt-2">
             <StreamBanner progress={interrupted} onRetry={onRetryActivity} />
@@ -246,6 +243,9 @@ export default function MemberChatView({
         <div className="chat-scroll-wrap">
           <div className="chat-scroll min-h-0 flex-1 overflow-y-auto pt-3" ref={scrollRef} onScroll={chatScroll.onScroll} data-chat-scroll>
             <div className="chat-scroll-content" ref={contentRef} data-scroll-content>
+              {!loaded && history.error?.kind !== "failed" && (
+                <p className="text-label text-ink-500">{t("Reading the thread…")}</p>
+              )}
               {showBootstrapCard && identity.state === "ready" && (
                 <AssistantBootstrapCard
                   identity={identity.identity}
