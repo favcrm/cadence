@@ -1416,6 +1416,7 @@ test("screen-audio.v2 negotiates mutually exclusively with v1, validates audioSe
 
   await assert.rejects(receiver.audioSession({ action: "unknown" }), TypeError);
   await assert.rejects(receiver.audioSession({ action: "start", language: "fr" }), TypeError);
+  await assert.rejects(receiver.audioSession({ action: "start", language: "yue-HK" }), TypeError);
   await assert.rejects(receiver.audioSession({ action: "pause", extra: true }), TypeError);
   await assert.rejects(
     receiver.audioSession({ action: "upload", bytes: new ArrayBuffer(0), mimeType: "audio/wav" }),
@@ -1479,6 +1480,41 @@ test("screen-audio.v2 negotiates mutually exclusively with v1, validates audioSe
   const uploadDone = sessionSnapshot({ mode: "upload", phase: "ready", transcript: "Uploaded clip." });
   host.postMessage({ v: 2, op: "audio-session-reply", id: uploadMsg.id, ok: true, data: uploadDone });
   assert.deepEqual(await uploading, uploadDone);
+
+  // Cantonese language hints ("zh-HK" and "yue") round-trip on start and upload.
+  for (const cantonese of ["zh-HK", "yue"]) {
+    const startIdCount = inbox.filter((m) => m.op === "audio-session").length;
+    const hkStart = receiver.audioSession({ action: "start", language: cantonese });
+    const hkStartMsg = await waitFor(
+      () => inbox.filter((m) => m.op === "audio-session").at(startIdCount),
+      `${cantonese} start request`,
+    );
+    assert.deepEqual(hkStartMsg, {
+      v: 2,
+      op: "audio-session",
+      id: hkStartMsg.id,
+      action: "start",
+      language: cantonese,
+    });
+    host.postMessage({ v: 2, op: "audio-session-reply", id: hkStartMsg.id, ok: true, data: sessionSnapshot() });
+    assert.equal((await hkStart).phase, "recording");
+
+    const uploadIdCount = inbox.filter((m) => m.op === "audio-session").length;
+    const hkBuf = vm.runInNewContext("new Uint8Array([5, 6, 7, 8]).buffer");
+    const hkUpload = receiver.audioSession({
+      action: "upload",
+      bytes: hkBuf,
+      mimeType: "audio/wav",
+      language: cantonese,
+    });
+    const hkUploadMsg = await waitFor(
+      () => inbox.filter((m) => m.op === "audio-session").at(uploadIdCount),
+      `${cantonese} upload request`,
+    );
+    assert.equal(hkUploadMsg.language, cantonese);
+    host.postMessage({ v: 2, op: "audio-session-reply", id: hkUploadMsg.id, ok: true, data: uploadDone });
+    assert.deepEqual(await hkUpload, uploadDone);
+  }
   assert.deepEqual(errors, []);
 
   // Malformed audio-session-event tears down the port.

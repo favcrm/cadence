@@ -406,11 +406,13 @@ async function pumpQueue(sessionId: string): Promise<void> {
     for (;;) {
       const latest = sessions.get(sessionId);
       const lang = latest?.language;
+      const normalizedLang = lang && lang !== "auto" && SPEECH_LANGUAGE_HINT.test(lang) ? lang : undefined;
       const payload: Record<string, unknown> = {
         session_id: sessionId,
         request_id: currentRequestId,
         audio_base64: queued.audioBase64,
-        ...(lang && lang !== "auto" && SPEECH_LANGUAGE_HINT.test(lang) ? { language: lang } : {}),
+        ...(normalizedLang ? { language: normalizedLang } : {}),
+        ...(normalizedLang === "zh-HK" || normalizedLang === "yue" ? { output_script: "zh-Hant-HK" } : {}),
       };
       const res = await activeDeps.postJson("/api/chat-audio/transcribe", payload, abort.signal);
       if (abort.signal.aborted) return;

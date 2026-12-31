@@ -388,6 +388,7 @@ export function createScreenAudioSession({
               request_id: next.requestId,
               audio_base64: next.chunk.base64,
               ...(language ? { language } : {}),
+              ...(language === "zh-HK" || language === "yue" ? { output_script: "zh-Hant-HK" } : {}),
             }),
           });
           const body = (await res.json().catch(() => null)) as TranscribeReply | Record<string, unknown> | null;

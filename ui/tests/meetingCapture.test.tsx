@@ -79,6 +79,7 @@ async function main() {
     parseTimestampTokenMs,
     resetMeetingCaptureStore,
     setMeetingCaptureDeps,
+    setMeetingLanguage,
     syncMinutesMarkers,
     toggleMeetingRowMarker,
   } = require("../src/features/home/meetingCaptureStore") as typeof import("../src/features/home/meetingCaptureStore");
@@ -149,6 +150,7 @@ async function main() {
   let transcribeSuccessCount = 0;
   const sentMessages: { text: string; conversation?: string }[] = [];
   const quotePayloads: unknown[] = [];
+  const transcribePayloads: Record<string, unknown>[] = [];
 
   setMeetingCaptureDeps({
     startLiveMic: async (opts) => {
@@ -180,6 +182,7 @@ async function main() {
         return { ok: true, status: 200, body: { available: true, max_duration_seconds: 120, unavailable_reason: null } };
       }
       if (path === "/api/chat-audio/transcribe") {
+        transcribePayloads.push(body);
         if (String(body.request_id).endsWith("_1")) {
           chunk1Attempt += 1;
           if (chunk1Attempt === 1) {
@@ -304,6 +307,9 @@ async function main() {
     });
     await renderView();
     check(container.querySelector("[data-tr-live-tail]") !== null, "Live listening tail row renders while recording");
+    const firstTranscribe = transcribePayloads[0];
+    equal(firstTranscribe?.language, "zh-HK", "zh-HK session sends language hint");
+    equal(firstTranscribe?.output_script, "zh-Hant-HK", "zh-HK session sends output_script zh-Hant-HK");
 
     // Pause and Resume
     await act(async () => {
@@ -625,6 +631,7 @@ async function main() {
     const scrollCard = container.querySelector<HTMLElement>('.mc-card[data-session-id="mc_7a91b2c3d4e5f60718293a4c"]')!;
     const beforeScrollCount = transcribeSuccessCount;
     await act(async () => {
+      setMeetingLanguage("mc_7a91b2c3d4e5f60718293a4c", "yue");
       scrollCard.querySelector<HTMLButtonElement>("[data-mc-start]")!.click();
       await waitUntil(() => canvasSnapshot().active === "transcript:mc_7a91b2c3d4e5f60718293a4c", "Opens scroll test transcript tab");
     });
@@ -649,6 +656,9 @@ async function main() {
       await waitUntil(() => transcribeSuccessCount >= beforeScrollCount + 1, "Scroll test chunk 0 settles");
     });
     check(scrollContainer.scrollTop >= 800, "Live chunk auto-scrolls transcript container to latest");
+    const yueTranscribe = transcribePayloads.at(-1);
+    equal(yueTranscribe?.language, "yue", "yue session sends language hint");
+    equal(yueTranscribe?.output_script, "zh-Hant-HK", "yue session sends output_script zh-Hant-HK");
 
     // Scrolling up > 48px pauses auto-follow and surfaces Jump to live pill with unseen count
     scrollContainer.scrollTop = 40;
@@ -684,6 +694,52 @@ async function main() {
     check(!minDocBlock.includes("68ch") && !minDocBlock.includes("margin: 0 auto"), ".cv-minutes-doc fills full Canvas pane width");
     const minNavBlock = /\.cv-min-nav\s*\{([^}]*)\}/.exec(canvasCss)?.[1] ?? "";
     check(minNavBlock.includes("margin: 0 -12px 14px") && minNavBlock.includes("background: var(--color-ink-900)"), ".cv-min-nav is opaque and full-bleed inside .cv-body");
+
+    // Non-Cantonese (en) session omits output_script on /api/chat-audio/transcribe.
+    const enEntry = entryOf(
+      {
+        ...validFixture,
+        payload: { ...validFixture.payload, session_id: "mc_7a91b2c3d4e5f60718293a4d", title: "EN Sync", language: "en" },
+      },
+      100,
+    );
+    await act(async () => {
+      root.render(
+        React.createElement(
+          LocaleProvider,
+          null,
+          React.createElement(
+            WriteGate.Provider,
+            { value: null },
+            React.createElement(
+              "div",
+              null,
+              React.createElement(MeetingCaptureCard, { entry: enEntry }),
+              React.createElement(CanvasDrawer),
+            ),
+          ),
+        ),
+      );
+    });
+    const enCard = container.querySelector<HTMLElement>('.mc-card[data-session-id="mc_7a91b2c3d4e5f60718293a4d"]')!;
+    const beforeEnCount = transcribeSuccessCount;
+    await act(async () => {
+      enCard.querySelector<HTMLButtonElement>("[data-mc-start]")!.click();
+      await waitUntil(() => canvasSnapshot().active === "transcript:mc_7a91b2c3d4e5f60718293a4d", "Opens EN test transcript tab");
+    });
+    await act(async () => {
+      micCallbacks!.onSegment({
+        index: 0,
+        frames: 16000,
+        durationMs: 10000,
+        wavBytes: new Uint8Array([1, 2, 3]),
+        base64: "AQID",
+      });
+      await waitUntil(() => transcribeSuccessCount >= beforeEnCount + 1, "EN test chunk 0 settles");
+    });
+    const enTranscribe = transcribePayloads.at(-1);
+    equal(enTranscribe?.language, "en", "en session sends language hint");
+    equal(enTranscribe?.output_script, undefined, "en session omits output_script");
 
     console.log("meetingCapture checks passed");
   } finally {
