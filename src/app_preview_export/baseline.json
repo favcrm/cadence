@@ -21,7 +21,7 @@
     },
     {
       "path": "ui/src/features/workspace-apps/screen/screenProtocol.ts",
-      "sha256": "a18fb16b20997b2197a76f3b42d84529ed1e2b0c99ed340fc2c37f214a0d229d"
+      "sha256": "0ea37e04821628cf6ee46659a1fef1474fadba9a22a14472071f204e3417af4d"
     },
     {
       "path": "ui/src/lib/api/http.ts",
