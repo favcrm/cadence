@@ -849,7 +849,7 @@ mod tests {
         assert!(SKILL_NAMES.contains(&"meeting-minutes"));
         match show("meeting-minutes", Some("SKILL.md")).unwrap() {
             ShowOutput::File(text) => {
-                assert!(text.contains("meeting_capture"));
+                assert!(text.contains("meeting-minutes"));
                 assert!(text.contains("artifact_put"));
             }
             ShowOutput::Manifest(_) => panic!("file expected"),

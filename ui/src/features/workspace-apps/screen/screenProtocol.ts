@@ -379,7 +379,7 @@ export const SCREEN_AUDIO_V1 = "screen-audio.v1";
 export const SCREEN_AUDIO_V2 = "screen-audio.v2";
 export type ScreenAudioMode = "record" | "upload";
 export type ScreenAudioSource = "recording" | "upload";
-export type ScreenAudioLanguage = "" | "en" | "zh";
+export type ScreenAudioLanguage = "" | "en" | "zh" | "zh-HK" | "yue";
 export type ScreenAudioSessionPhase =
   | "idle"
   | "starting"
@@ -540,7 +540,8 @@ export function parseScreenAudioCapture(value: unknown): ScreenAudioCapture | nu
 /** Larger envelopes are admitted only after verified records negotiation and rights. */
 export function recordArgsLimit(verb: string): number {
   return ["records.csv.preview", "records.csv.import", "records.csv.confirm"].includes(verb) ? 327680
-    : ["records.create", "records.update", "records.batch", "minutes.review", "content.save", "screen.preview.show", "whatsapp.reply.prepare", "whatsapp.reply.send", "whatsapp.template.prepare", "whatsapp.template.send"].includes(verb) ? 49152
+    : ["records.create", "records.update", "minutes.review"].includes(verb) ? 131072
+    : ["records.batch", "content.save", "screen.preview.show", "whatsapp.reply.prepare", "whatsapp.reply.send", "whatsapp.template.prepare", "whatsapp.template.send"].includes(verb) ? 49152
     : ["works.create", "works.patch"].includes(verb) ? 81920
     : verb === "whatsapp.broadcast.draft" ? 196608 : ACTION_ARGS_BYTES;
 }
@@ -1071,7 +1072,7 @@ export function parseChild(data: unknown, records?: readonly string[], drawer: b
   if (d.v === 2 && d.op === "audio-session" && typeof d.id === "string" && ACTION_ID.test(d.id)) {
     const keys = Object.keys(d).sort().join();
     const validLanguage = (lang: unknown): lang is ScreenAudioLanguage =>
-      lang === "" || lang === "en" || lang === "zh";
+      lang === "" || lang === "en" || lang === "zh" || lang === "zh-HK" || lang === "yue";
     if (d.action === "start" && (keys === "action,id,op,v" || (keys === "action,id,language,op,v" && validLanguage(d.language)))) {
       return d.language !== undefined
         ? { v: 2, op: "audio-session", id: d.id, action: "start", language: d.language as ScreenAudioLanguage }
@@ -1236,7 +1237,7 @@ export function parseChild(data: unknown, records?: readonly string[], drawer: b
     validLinkedMediaId(d.conversation_id) &&
     validLinkedMediaId(d.message_id) &&
     (d.provider === undefined || d.provider === "linked" || d.provider === "official") &&
-    (d.language === undefined || d.language === "" || d.language === "en" || d.language === "zh")
+    (d.language === undefined || d.language === "" || d.language === "en" || d.language === "zh" || d.language === "zh-HK" || d.language === "yue")
   ) {
     return {
       v: 2,

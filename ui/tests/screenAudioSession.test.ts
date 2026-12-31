@@ -11,7 +11,10 @@ import {
   normalizeRefusalCode,
   readErrorCode,
 } from "../src/features/workspace-apps/screen/screenAudioSession";
-import type { ScreenAudioSessionSnapshot } from "../src/features/workspace-apps/screen/screenProtocol";
+import {
+  parseChild,
+  type ScreenAudioSessionSnapshot,
+} from "../src/features/workspace-apps/screen/screenProtocol";
 
 declare const process: { exit(code: number): never };
 
@@ -193,6 +196,60 @@ void (async () => {
 
     const firstLiveTranscribe = fetchCalls.find((c) => c.url === "/api/app-screen-audio/transcribe");
     check(firstLiveTranscribe?.body.language === "zh", "language hint forwarded to transcribe endpoint");
+    check(firstLiveTranscribe?.body.output_script === undefined, "non-Cantonese zh omits output_script");
+
+    // 2b. Protocol parsing and Cantonese output_script transmission (zh-HK and yue).
+    for (const cantonese of ["zh-HK", "yue"] as const) {
+      const parsedStart = parseChild({ v: 2, op: "audio-session", id: "hk_s", action: "start", language: cantonese });
+      check(
+        parsedStart?.op === "audio-session" && parsedStart.action === "start" && parsedStart.language === cantonese,
+        `audio-session start accepts ${cantonese}`,
+      );
+      const parsedUpload = parseChild({
+        v: 2,
+        op: "audio-session",
+        id: "hk_u",
+        action: "upload",
+        bytes: makeCanonicalWavBuffer(0.25),
+        mime_type: "audio/wav",
+        language: cantonese,
+      });
+      check(
+        parsedUpload?.op === "audio-session" && parsedUpload.action === "upload" && parsedUpload.language === cantonese,
+        `audio-session upload accepts ${cantonese}`,
+      );
+      const parsedWa = parseChild({
+        v: 2,
+        op: "whatsapp-media-transcribe",
+        id: "hk_w",
+        conversation_id: "c1",
+        message_id: "m1",
+        language: cantonese,
+      });
+      check(
+        parsedWa?.op === "whatsapp-media-transcribe" && parsedWa.language === cantonese,
+        `whatsapp-media-transcribe accepts ${cantonese}`,
+      );
+
+      const hkRes = await session.dispatch(
+        {
+          v: 2,
+          op: "audio-session",
+          id: `u_${cantonese.replace(/[^a-z0-9]/gi, "")}`,
+          action: "upload",
+          bytes: makeCanonicalWavBuffer(1),
+          mime_type: "audio/wav",
+          language: cantonese,
+        },
+        callAbort.signal,
+      );
+      check(hkRes.ok, `upload with ${cantonese} resolves ok`);
+      const hkTranscribe = fetchCalls.filter((c) => c.url === "/api/app-screen-audio/transcribe").at(-1);
+      check(
+        hkTranscribe?.body.language === cantonese && hkTranscribe?.body.output_script === "zh-Hant-HK",
+        `${cantonese} upload forwards language and output_script zh-Hant-HK`,
+      );
+    }
 
     // 3. Inline upload with last_modified + retry preserving idempotent request_id.
     transcribeMode = "fail_once";

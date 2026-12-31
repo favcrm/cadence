@@ -29,7 +29,7 @@ export type ScreenSurfaceRole = "primary" | "drawer" | "canvas";
 export type ScreenLocale = "en" | "zh-TW";
 export type ScreenAudioMode = "record" | "upload";
 export type ScreenAudioSource = "recording" | "upload";
-export type ScreenAudioLanguage = "" | "en" | "zh";
+export type ScreenAudioLanguage = "" | "en" | "zh" | "zh-HK" | "yue";
 export type ScreenAudioSessionPhase =
   | "idle"
   | "starting"

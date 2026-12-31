@@ -7,19 +7,22 @@ description: Stage in-thread meeting recording cards, consolidate live transcrip
 
 Use this workflow when the user asks to record a meeting, transcribe a call, take live meeting notes, upload a meeting audio file, or turn a transcript into structured Meeting Minutes.
 
-## 1. Staging the capture card (`meeting_capture`)
+## 1. Starting meeting capture (Meeting Minutes app)
 
-- Call `meeting_capture` with:
-  - `title`: a concise meeting title (up to 120 chars; infer from user prompt or conversation context, e.g. `Weekly Product Sync`).
-  - `language` (optional BCP-47 hint): pick the most appropriate hint when known:
-    - `zh-HK` or `yue` for Cantonese / Hong Kong bilingual meetings
-    - `zh-CN` for Mandarin
-    - `en` for English
-- `meeting_capture` only stages the interactive **Meeting Minutes** Action Card in the thread. The user controls the microphone and audio upload directly from the card, and live transcription streams into Canvas.
+- The `meeting_capture` core tool has been retired. Do **not** attempt to call `meeting_capture`.
+- Instead, direct the user to open the installed **`meeting-minutes`** workspace app (or use an existing **Meeting Minutes** card already in the thread) to:
+  - record live audio with the microphone,
+  - upload an existing audio recording, or
+  - paste a transcript directly.
+- When recommending a language setting in the app, suggest the most appropriate hint when known:
+  - `zh-HK` or `yue` for Cantonese / Hong Kong bilingual meetings
+  - `zh-CN` for Mandarin
+  - `en` for English
+- The user controls the microphone and audio upload directly from the Meeting Minutes app or card, and live transcription streams into Canvas.
 
 ## 2. Consent & honesty rules (strict)
 
-- **Never claim recording has started** right after calling `meeting_capture`. Tell the user in one clear line that the capture card is ready and they can press **Start recording** (or upload an audio file).
+- **Never claim recording has started** when directing the user to the **Meeting Minutes** app or card. Tell the user in one clear line that they can open **Meeting Minutes** (or use the card) and press **Start recording**, upload an audio file, or paste a transcript.
 - **Never fabricate or guess** audio URLs, transcript quotes, speakers, timestamps, owners, or due dates.
 - **Never claim raw audio was saved or stored** unless another tool explicitly stored an artifact/attachment. Only transcript segments returned by the host audio broker exist.
 - If some chunks failed to transcribe (`[untranscribed ...]` notes or failed markers), call that out explicitly rather than papering over the gap.

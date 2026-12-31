@@ -138,7 +138,10 @@ async function run(): Promise<void> {
   const reviewReceipt = { ...receipt, operations: ["records.show", review] };
   assert.ok(parseMount(reviewReceipt, "app"), "the mounted host admits the declared review verb");
   assert.equal(readOnlyReceipt(reviewReceipt).operations?.includes(review), false, "read-only frames cannot draft or approve minutes");
-  assert.equal(recordArgsLimit(review), 49152, "review keeps the normal record-write size limit");
+  assert.equal(recordArgsLimit(review), 131072, "review matches the 128 KiB server record-write limit");
+  assert.equal(recordArgsLimit("records.create"), 131072, "records.create matches the 128 KiB server limit");
+  assert.equal(recordArgsLimit("records.update"), 131072, "records.update matches the 128 KiB server limit");
+  assert.equal(recordArgsLimit(BATCH), 49152, "records.batch stays at 48 KiB");
   const draftArgs = { op: "draft", record_id: "mtg_demo", expected_revision: 4, request_id: "49d47b31-26ff-4d68-8280-a36bb4bae717", locale: "en" };
   assert.equal(parseChild({ v: 2, op: "call", id: "minutes", verb: review, args: draftArgs }, ["records.show"]), null, "an ungranted review is not parsed");
   const parsed = parseChild({ v: 2, op: "call", id: "minutes", verb: review, args: draftArgs }, [review]);

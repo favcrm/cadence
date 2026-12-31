@@ -923,14 +923,14 @@ export function createScreenReceiver(options = {}) {
       if (wait !== undefined && !(Number.isSafeInteger(wait) && wait > 0 && wait <= 2147483647)) {
         return Promise.reject(new TypeError("audioSession timeoutMs must be a positive integer"));
       }
-      const validLanguage = (lang) => lang === "" || lang === "en" || lang === "zh";
+      const validLanguage = (lang) => lang === "" || lang === "en" || lang === "zh" || lang === "zh-HK" || lang === "yue";
       let body = null;
       if (action === "start") {
         if (!exactKeys(command, ["action", "language", "timeoutMs"])) {
           return Promise.reject(new TypeError("audioSession start accepts only action, language and timeoutMs"));
         }
         if (command.language !== undefined && !validLanguage(command.language)) {
-          return Promise.reject(new TypeError('audioSession language must be "", "en" or "zh"'));
+          return Promise.reject(new TypeError('audioSession language must be "", "en", "zh", "zh-HK" or "yue"'));
         }
         body = {
           action: "start",
@@ -965,7 +965,7 @@ export function createScreenReceiver(options = {}) {
           return Promise.reject(new TypeError("audioSession upload lastModified must be a non-negative safe integer"));
         }
         if (command.language !== undefined && !validLanguage(command.language)) {
-          return Promise.reject(new TypeError('audioSession language must be "", "en" or "zh"'));
+          return Promise.reject(new TypeError('audioSession language must be "", "en", "zh", "zh-HK" or "yue"'));
         }
         body = {
           action: "upload",
